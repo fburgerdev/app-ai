@@ -2135,3 +2135,21 @@ html.is-arranging .out-folded-list { max-height: 60vh; overflow: auto; }
 @media (hover: none) { .msg-copy { opacity: 0.8; } }
 .btn-retry { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); color: var(--bad); }
 .btn-retry:hover { background: color-mix(in srgb, var(--bad) 10%, transparent); }
+
+/* Stacks: a lead thread and its subthreads (server/stack.js). In the inbox the lead shows as a
+   stack of cards; in its head, one quiet line with a chip per subthread. */
+.item.is-stack { box-shadow: 3px 3px 0 -1px var(--rail), 3px 3px 0 0 var(--line); }
+.tag-stack { background: transparent; border: 1px solid var(--line); color: var(--muted); }
+.stack-strip { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; font-size: 12px; }
+.stack-lead, .stack-chip { font: inherit; color: var(--muted); background: transparent; border: 1px solid var(--line); padding: 2px 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.stack-lead { border-color: transparent; padding-left: 0; }
+.stack-lead:hover, .stack-chip:hover { color: var(--text); background: var(--panel); }
+.stack-lead.is-here, .stack-chip.is-here { color: var(--text); border-color: var(--muted); }
+.stack-dot { width: 6px; height: 6px; background: var(--faint); flex: none; }
+.stack-chip.is-running .stack-dot { background: var(--s-working); }
+.stack-chip.is-working .stack-dot { animation: stack-pulse 1.6s ease-in-out infinite; }
+.stack-chip.is-merged .stack-dot, .stack-chip.is-done .stack-dot { background: var(--s-ready); }
+.stack-chip.is-stuck .stack-dot { background: var(--bad); }
+.stack-chip.is-dropped { text-decoration: line-through; opacity: 0.6; }
+@keyframes stack-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .stack-chip.is-working .stack-dot { animation: none; } }

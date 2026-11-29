@@ -63,6 +63,8 @@ The order is worked out in the background, so moving on never waits for a model.
 
 You can also ask for a spin-off in the message itself: "…also spin off a new task only about the mail draft". Claude then starts that thread, which works in parallel, and carries on with the rest of your message where you are. It does this only when you ask.
 
+**Stacks.** When you ask a thread on a repo to build several things at once, it can lead a stack: it cuts the work into tasks, and hidden subthreads build them side by side, each in a worktree of its own, merging into a branch of the stack. In the inbox the lead looks like a small stack of cards with how many tasks are in ("Stack 2/3"). While it waits for its subthreads it stays out of your queue; it comes back when it has something for you. Under its title, a line shows each subthread: click one to watch it (you cannot write there, you tell the lead). Once all are in, the stack goes into main by itself, as one piece. Subthreads are saved nowhere and go once you close the lead. Details in [repos](repos.md#stacks-one-thread-leading-several).
+
 **Try again**, in the header of a thread that stopped with an error, runs it once more from where it stopped, without your having to write. **Copy**, under a reply when the pointer is on it, copies the reply as Claude wrote it.
 
 **Delete**, in a thread's header, removes it for good after a second click: for chats that were a test, random, or nothing for the brain. What an update already filed from it stays in the brain.

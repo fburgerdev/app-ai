@@ -129,7 +129,8 @@ export function exportThreads(vaultDir) {
   const out = { total: 0, written: 0, renamed: 0 };
   const threads = store.listThreads().slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   for (const thread of threads) {
-    if (thread.kind === 'card') continue;
+    // Neither are a stack's subthreads written to Threads/: only the lead's conversation counts.
+    if (thread.kind === 'card' || thread.stackOf) continue;
     const messages = store.readMessages(thread.id);
     if (!isExported(thread, messages)) continue;
     out.total += 1;

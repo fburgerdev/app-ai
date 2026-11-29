@@ -616,7 +616,7 @@ async function breaches(threadId) {
 
 // ---------- the thread's branch ----------
 
-const slug = (s) => String(s).toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/[\s_]+/g, '-').replace(/-+/g, '-').slice(0, 40).replace(/-$/, '') || 'work';
+export const slug = (s) => String(s).toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/[\s_]+/g, '-').replace(/-+/g, '-').slice(0, 40).replace(/-$/, '') || 'work';
 
 async function identity(dir) {
   const name = (await git(dir, ['config', 'user.name']).catch(() => '')).trim();
@@ -732,6 +732,8 @@ export async function openFor(threadId, full, { exclusive = false, check = true,
   if (beforeOpen && (await beforeOpen(full, thread?.title || '').catch(() => null))?.saved?.length) {
     ({ dir, base } = await ensure(full));   // main moved on with that commit: the thread starts from it
   }
+  // A stack's subthread starts from the stack's branch and goes back into it (server/stack.js).
+  if (thread?.stackBase) base = thread.stackBase;
   if (!isParallel(full)) {
     // The repo is one thread at a time, but this thread still has a worktree from when it
     // was not: its work goes onto its branch and the worktree goes, so the branch can be
@@ -744,7 +746,8 @@ export async function openFor(threadId, full, { exclusive = false, check = true,
   // two threads opening at once cannot both take the main copy.
   const k = key(full);
   const user = mainUser.get(k);
-  const own = fs.existsSync(path.join(worktreeOf(full, threadId), '.git'));
+  // A part of a stack always works in a worktree of its own, so the main copy stays free.
+  const own = fs.existsSync(path.join(worktreeOf(full, threadId), '.git')) || Boolean(thread?.stackOf);
   const busy = Boolean(user && user !== threadId && holds(full, user));
   if (!own && !busy) mainUser.set(k, threadId);
   const result = own || busy ? await openWorktree(threadId, full, dir, base, { current }) : await openMain(threadId, full, dir, base, { share: true, current });
@@ -1035,7 +1038,9 @@ export async function merge(threadId, { locked = false, full: which = '' } = {})
   if (thread.state === 'working') throw new Error('Claude is still working in this thread. Merge when it is done.');
   if (!(await acquire(full, threadId, { wait: false, mode: 'shared' }))) throw new Error(`${(holderName(full, threadId) || 'A thread waiting to work in it alone').replace(/^the /, 'The ')} ${holders(full).length ? 'is working' : 'goes first'} in ${full} right now. Merge when it is done.`);
   try {
-    const { dir, base } = await ensure(full);
+    const { dir, base: main } = await ensure(full);
+    // A stack's subthread merges into the stack's branch, not into main (server/stack.js).
+    const base = thread.stackBase || main;
     const parallel = isParallel(full);
     const run = () => serial(full, async () => {
       const branch = branchIn(thread, full);
@@ -1076,6 +1081,57 @@ export async function merge(threadId, { locked = false, full: which = '' } = {})
   } finally {
     release(full, threadId);
   }
+}
+
+// ---------- stacks: a branch the subthreads of one lead thread merge into ----------
+
+// The stack's branch, made on GitHub from main as it is now, unless it is there already.
+export async function startStackBranch(full, branch) {
+  const { dir, base } = await ensure(full);
+  await serial(full, async () => {
+    if (await hasRef(dir, `refs/remotes/origin/${branch}`)) return;
+    await git(dir, ['push', '--quiet', 'origin', `refs/remotes/origin/${base}:refs/heads/${branch}`], { timeout: 180_000 });
+    await git(dir, ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
+  });
+  log(`repos: started the stack branch ${branch} in ${full} from ${base}`);
+  return { base };
+}
+
+// The local branch made the same as GitHub's, so merging it (ship.js) sees what GitHub tested.
+export async function syncBranch(full, branch) {
+  await ensure(full);
+  const dir = dirOf(full);
+  return serial(full, async () => {
+    if (!(await hasRef(dir, `refs/remotes/origin/${branch}`))) return false;
+    const out = await git(dir, ['worktree', 'list', '--porcelain']).catch(() => '');
+    let at = null;
+    let cur = null;
+    for (const l of out.split('\n')) {
+      if (l.startsWith('worktree ')) cur = l.slice(9).trim();
+      if (l.trim() === `branch refs/heads/${branch}`) at = cur;
+    }
+    if (at) await git(at, ['merge', '--ff-only', '--quiet', `origin/${branch}`]).catch(() => {});
+    else await git(dir, ['branch', '-f', branch, `origin/${branch}`]);
+    return true;
+  });
+}
+
+// How many commits `branch` has that `base` on GitHub does not; -1 when either is missing.
+export async function aheadCount(full, branch, base) {
+  const dir = dirOf(full);
+  if (!branch || !(await hasRef(dir, `refs/heads/${branch}`)) || !(await hasRef(dir, `refs/remotes/origin/${base}`))) return -1;
+  return Number((await git(dir, ['rev-list', '--count', `origin/${base}..${branch}`]).catch(() => '-1')).trim());
+}
+
+// The files a thread's branch changed against the branch it goes into.
+export async function changedFiles(threadId) {
+  const t = store.getThread(threadId);
+  if (!t?.repo || !t.repoBranch) return [];
+  const dir = dirFor(threadId, t.repo);
+  return serial(t.repo, async () => {
+    const out = await git(dir, ['diff', '--name-only', `origin/${t.repoMain || 'main'}...${t.repoBranch}`]).catch(() => '');
+    return out.split('\n').map((l) => l.trim()).filter(Boolean);
+  });
 }
 
 // ---------- GitHub itself: renaming, creating, describing ----------

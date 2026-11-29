@@ -10,6 +10,7 @@ import { loadConfig, log, DATA_DIR } from './config.js';
 import * as brain from './brain.js';
 import * as store from './store.js';
 import * as runner from './runner.js';
+import * as stack from './stack.js';
 import * as extraction from './extract.js';
 import * as google from './google.js';
 import { initReads, logRead } from './reads.js';
@@ -524,6 +525,7 @@ app.get('/api/threads/:id', (req, res) => {
     messages: store.readMessages(thread.id),
     live: runner.liveParts(thread.id) || extraction.liveParts(thread.id),
     artifacts: store.listArtifacts(thread.id),
+    stack: stack.summary(thread.id),
   });
 });
 
@@ -540,6 +542,8 @@ app.post('/api/threads/:id/messages', (req, res) => {
   link.setFinalize(false); // he is working again
   const thread = need(req, res);
   if (!thread) return;
+  // A stack's subthread is only watched: he tells its lead (Florian, 29-11-2026).
+  if (thread.stackOf) return res.status(409).json({ error: 'A subthread only shows what it does. Write to its lead thread instead.' });
   const typed = cleanText(req.body.text);
   const answers = cleanAnswers(req.body.answers);
   const text = answers.length ? runner.answersText(answers, typed) : typed;
@@ -1196,6 +1200,7 @@ cards.setMayRun(link.mayRunBackground);
 // Turns and brain updates held by the usage limit start again when it lifts, on the
 // computer that does the work then.
 runner.watchHolds(link.mayRunBackground);
+stack.watch(link.mayRunBackground);
 extraction.watchHold(link.mayRunBackground);
 // A message that no turn took up (sent while the work moved between the computers) is
 // answered after all.
