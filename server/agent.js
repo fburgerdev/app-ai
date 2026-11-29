@@ -184,7 +184,7 @@ export function buildPolicy({ mode, cwd, artifactsDir, workDir = '', readDirs = 
 const ok = (text) => ({ content: [{ type: 'text', text }] });
 const fail = (err) => ({ content: [{ type: 'text', text: err.message || String(err) }], isError: true });
 
-async function buildAppServer({ spinOff, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain }) {
+async function buildAppServer({ spinOff, stackTools, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain }) {
   const { createSdkMcpServer, tool } = await import('@anthropic-ai/claude-agent-sdk');
   const { z } = await import('zod');
   return createSdkMcpServer({
@@ -253,6 +253,27 @@ async function buildAppServer({ spinOff, repoTools, showFile, piShell, moveEvent
           why: z.string().describe('One short line, the reason'),
         },
         async (args) => { try { return ok(markPressing(args)); } catch (err) { return fail(err); } })] : []),
+      ...(stackTools ? [
+        tool('stack_task', 'Start a subthread of this thread\'s stack: a hidden thread that builds one task in the repo, in a worktree of its own, from this brief alone (it does not see this conversation). Its branch goes into the stack\'s branch, and once every task is in and a turn of yours ends, the stack goes into main by itself. Use it when Florian wants features built and they split into parts that can be built side by side. Cut the parts along the code\'s boundaries (the architecture docs, where the repo has them) so no two tasks change the same files; a part that reshapes what others build on (a rename, a migration) is a task of its own that the others wait for. At most three run at once; more wait their turn. You write no code for the tasks yourself.',
+          {
+            title: z.string().describe('A short name, at most six words'),
+            goal: z.string().describe('What to build and why, complete enough for a thread that knows nothing else: the behaviour wanted, the constraints Florian named, where it fits'),
+            files: z.array(z.string()).optional().describe('The files and folders this task owns, as paths or globs ("server/talk.ts", "client/**"); changes outside them are reported to you'),
+            done: z.string().optional().describe('What counts as done: what works, which tests pass'),
+            repo: z.string().optional().describe('owner/name or name; leave out for this thread\'s repo'),
+          },
+          async (args) => { try { return ok(await stackTools.task(args)); } catch (err) { return fail(err); } }),
+        tool('stack_message', 'Write to one of this stack\'s subthreads: answer what it asked in its report, correct it, or give a stuck one another try. It works on it at once.',
+          { task: z.string().describe('The task\'s title (or part of it)'), text: z.string().describe('What it should know or do') },
+          async (args) => { try { return ok(await stackTools.message(args)); } catch (err) { return fail(err); } }),
+        tool('stack_drop', 'Give up one of this stack\'s tasks: it stops, and its work stays out of the stack.',
+          { task: z.string().describe('The task\'s title (or part of it)') },
+          async (args) => { try { return ok(await stackTools.drop(args)); } catch (err) { return fail(err); } }),
+        tool('stack_status', 'Where this thread\'s stack stands: each task, its state and its last report.', {},
+          async () => { try { return ok(await stackTools.status()); } catch (err) { return fail(err); } }),
+        tool('stack_wait', 'Wait for the stack: this thread stays at work, out of Florian\'s inbox, until a subthread finishes; then the app starts a turn here with its report. Call it after starting tasks when you have nothing for Florian yet, then end the turn.', {},
+          async () => { try { return ok(await stackTools.wait()); } catch (err) { return fail(err); } }),
+      ] : []),
       tool('spin_off', 'Start a new thread that begins as a copy of this conversation and works on one task by itself. Use it only when Florian asks in his message for something to be spun off into its own thread or task. The new thread sees the conversation so far and its files, then gets `task` as its instruction, so write `task` to stand alone: what to do, what to hand back, and what to leave to this thread.',
         { title: z.string().describe('A short name for the new thread, at most eight words'), task: z.string().describe('The complete instruction for the new thread') },
         async (args) => {
@@ -329,6 +350,11 @@ export function describeTool(name, input = {}, cwd = '') {
     case 'mcp__app__github_create_repo': return `Created the repo ${input.name}`;
     case 'mcp__app__github_describe_repo': return `Described the repo ${input.repo}`;
     case 'mcp__app__spin_off': return `Spun off a thread: ${clip(input.title, 60)}`;
+    case 'mcp__app__stack_task': return `Started the subthread "${clip(input.title, 60)}"`;
+    case 'mcp__app__stack_message': return `Wrote to the subthread "${clip(input.task, 60)}"`;
+    case 'mcp__app__stack_drop': return `Dropped the subthread "${clip(input.task, 60)}"`;
+    case 'mcp__app__stack_status': return 'Looked at the stack';
+    case 'mcp__app__stack_wait': return 'Waits for the stack';
     case 'mcp__app__move_event': return `Moved ${input.event ? `the event "${clip(input.event, 50)}"` : 'this event'} in Events`;
     case 'mcp__app__run_brain_update_again': return 'Runs the brain update again';
     case 'mcp__app__mark_pressing': return input.pressing ? `Marked the reply as pressing: ${clip(input.why || '', 60)}` : 'Marked the reply as not pressing';
@@ -392,8 +418,8 @@ export async function runAgent(params) {
   }
 }
 
-async function runReal({ prompt, cwd, resume, systemAppend, model, effort, mode, artifactsDir, readDirs, protectedPaths, shell, artifactsShell, workDir, showFile, piShell, moveEvent, signal, title, onEvent, mcpServers: givenServers, spinOff, repoTools, repoDir, reposDir, repoRoots, repoShared, secretsKey, useDocument, continueLater, steer, markPressing, vaultWrite, rerunBrain }) {
-  const mcpServers = spinOff && mode === 'thread' ? { ...(givenServers || {}), app: await buildAppServer({ spinOff, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain }) } : givenServers;
+async function runReal({ prompt, cwd, resume, systemAppend, model, effort, mode, artifactsDir, readDirs, protectedPaths, shell, artifactsShell, workDir, showFile, piShell, moveEvent, signal, title, onEvent, mcpServers: givenServers, spinOff, stackTools, repoTools, repoDir, reposDir, repoRoots, repoShared, secretsKey, useDocument, continueLater, steer, markPressing, vaultWrite, rerunBrain }) {
+  const mcpServers = spinOff && mode === 'thread' ? { ...(givenServers || {}), app: await buildAppServer({ spinOff, stackTools, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain }) } : givenServers;
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
   const abortController = new AbortController();
   if (signal) {
@@ -673,7 +699,7 @@ function resultText(content) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fakeBrainLimited = false;
 
-async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: givenMode, artifactsDir, workDir, readDirs, signal, onEvent, spinOff, repoTools, showFile, moveEvent, continueLater, steer, title, markPressing, vaultWrite, rerunBrain }) {
+async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: givenMode, artifactsDir, workDir, readDirs, signal, onEvent, spinOff, stackTools, repoTools, showFile, moveEvent, continueLater, steer, title, markPressing, vaultWrite, rerunBrain }) {
   // In the no-tools modes the instructions are the system prompt; the stand-in reads both.
   const mode = givenMode === 'lookup' ? 'plain' : givenMode;
   const prompt = mode === 'plain' ? `${systemAppend || ''}\n${userPrompt}` : userPrompt;
@@ -883,11 +909,21 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
       // "REPO-EXCL": the repo alone, as the real Claude asks for it with exclusive: true.
       const r = await repoTools.open(repoAsk[1], { exclusive: /REPO-EXCL/.test(newest) });
       // "REPO-OWN": each thread writes a file of its own, so two branches in one repo do not clash.
-      fs.writeFileSync(path.join(r.dir, /REPO-OWN/.test(newest) ? `CHANGED-BY-${(title || 'thread').replace(/[^\w]+/g, '-')}.md` : 'CHANGED-BY-CLAUDE.md'), `Changed in a turn at ${new Date().toISOString()}\n`);
+      fs.writeFileSync(path.join(r.dir, /REPO-OWN/.test(newest) ? `CHANGED-BY-${(title || 'thread').replace(/[^\w]+/g, '-')}.md` : /STACK-SAME/.test(newest) ? 'CHANGED-BY-STACK.md' : 'CHANGED-BY-CLAUDE.md'), /STACK-SAME/.test(newest) ? `Changed by ${title}\n` : `Changed in a turn at ${new Date().toISOString()}\n`);
       // "REPO-HOLD=name": stay in the repo for as long as the file hold-<name> is in the data
       // folder, so a test decides when the turn ends instead of racing a clock.
       const hold = /REPO-HOLD=([\w-]+)/.exec(newest);
       for (let i = 0; hold && i < 3000 && fs.existsSync(path.join(DATA_DIR, `hold-${hold[1]}`)); i += 1) await new Promise((res) => setTimeout(res, 100));
+    } catch (err) { onEvent?.({ type: 'activity', text: err.message }); }
+  }
+  // The app's turn to fix a clash: the stand-in brings the branch it goes into in, its own side winning.
+  const fixAsk = repoTools && /could not merge this thread's branch `[^`]+` into (\S+) of [\w./-]+: \S+ has changed in a way that clashes/.exec(newest);
+  if (fixAsk) {
+    try {
+      const r = await repoTools.open();
+      const { execFileSync } = await import('node:child_process');
+      execFileSync('git', ['-c', 'user.name=Claude', '-c', 'user.email=claude@localhost', 'merge', '-X', 'ours', '--no-edit', `origin/${fixAsk[1]}`], { cwd: r.dir, stdio: 'ignore' });
+      onEvent?.({ type: 'tool', name: 'Bash', summary: `Ran git merge origin/${fixAsk[1]}` });
     } catch (err) { onEvent?.({ type: 'activity', text: err.message }); }
   }
   const renameAsk = repoTools && /RENAME-TEST ([\w./-]+) ([\w.-]+)/.exec(newest);
@@ -926,6 +962,20 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
   if (markPressing && /PRESSING-TEST/.test(newest)) {
     onEvent?.({ type: 'tool', name: 'mcp__app__mark_pressing', summary: 'Marked the reply as pressing: call today' });
     markPressing({ pressing: true, why: 'call with them today' });
+  }
+  // "STACK-TASKS=a,b": the lead starts a subthread per name, each changing a file of its own
+  // ("STACK-CLASH": all the same file, so the second clashes); "STACK-WAIT": it waits for them.
+  const stackAsk = stackTools && /STACK-TASKS=([\w,-]+)/.exec(newest);
+  if (stackAsk) {
+    for (const name of stackAsk[1].split(',').filter(Boolean)) {
+      onEvent?.({ type: 'tool', name: 'mcp__app__stack_task', summary: `Started the subthread "${name}"` });
+      await stackTools.task({ title: name, goal: `Build ${name}. REPO-TEST ${/STACK-CLASH/.test(newest) ? 'STACK-SAME' : 'REPO-OWN'}${/STACK-SLOW/.test(newest) ? ' REPO-HOLD=stack' : ''}`, files: [`CHANGED-BY-${name}.md`], repo: /STACK-REPO=([\w./-]+)/.exec(newest)?.[1] || '' }).catch((err) => onEvent?.({ type: 'activity', text: err.message }));
+    }
+  }
+  if (stackTools && /STACK-WAIT/.test(newest)) {
+    onEvent?.({ type: 'tool', name: 'mcp__app__stack_wait', summary: 'Waits for the stack' });
+    const said = await say(await stackTools.wait());
+    return { sessionId, text: said, finalText: said, error: '', aborted: false };
   }
   const wanted = spinOff && /spin off (?:a |another )?(?:new )?(?:task|thread)s? (?:only )?(?:about|for|on) ([^.\n]+)/i.exec(newest);
   if (wanted) {

@@ -33,6 +33,7 @@ import { limitLabel, resumeAt, clock } from './limits.js';
 import * as retry from './retry.js';
 import { supervise } from './supervise.js';
 import * as gate from './gate.js';
+import * as stack from './stack.js';
 
 let config;
 const running = new Map(); // threadId -> { abort: AbortController, parts: [] }
@@ -43,6 +44,7 @@ export function initRunner(cfg) {
   config = cfg;
   ship.onMergeFailed(mergeFailed);
   repos.onGranted((full, threadId) => resumeParked(full, threadId));
+  stack.initStack(cfg, { send: sendMessage, stop: stopTurn, isRunning });
 }
 
 // "Run it again" in a brain update's thread: extract.js says how (it imports this file,
@@ -852,6 +854,23 @@ async function runTurn(threadId, prompt) {
     return `Started the thread "${copy.title}". It works by itself from here, and Florian finds it in his inbox when it is ready. Do not do that task in this thread.`;
   };
 
+  // A stack (stack.js): the lead cuts the work into subthreads. Not for a subthread itself,
+  // nor for a brain update's thread.
+  const stackTools = stack.isPart(thread) || thread.filesItself ? undefined : {
+    task: async (args) => {
+      const t = await stack.addTask(threadId, args);
+      return `Started the subthread "${t.title}" (${t.taskState === 'running' ? 'at work now' : 'waits for a free place: at most three run at once'}). Its branch goes into the stack's branch ${t.stackBase}. ${stack.busyLine(threadId)}.`;
+    },
+    message: async ({ task, text }) => `Sent to "${stack.messageTask(threadId, task, text).title}"; it works on it now.`,
+    drop: async ({ task }) => `Dropped "${stack.dropTask(threadId, task).title}". ${stack.busyLine(threadId)}.`,
+    status: async () => stack.statusText(threadId),
+    wait: async () => {
+      if (!stack.busy(threadId)) return 'Nothing in the stack is at work or waiting, so there is nothing to wait for.';
+      run.stackWait = true;
+      return 'End this turn now, with one line at most, unless you have a question for Florian. The thread stays at work until a subthread finishes; then the app starts a turn here with its report.';
+    },
+  };
+
   // Code. A thread on a project with a `repo:` line starts out with that repo; Claude
   // opens it (or any other repo of Florian's) when the work needs the code. Opening it
   // takes it for this turn: alone, or, in a repo that lets threads work side by side,
@@ -961,7 +980,9 @@ async function runTurn(threadId, prompt) {
 
     const base = {
       cwd: brain.brainDir(),
-      systemAppend: thread.filesItself ? `${threadInstructions(store.getThread(threadId))}\n\n${FILING_SYSTEM}` : threadInstructions(store.getThread(threadId)),
+      systemAppend: thread.filesItself ? `${threadInstructions(store.getThread(threadId))}\n\n${FILING_SYSTEM}`
+        : stack.isPart(thread) ? `${threadInstructions(store.getThread(threadId))}\n\n${readPrompt(thread.kind === stack.MERGE ? 'stack-merge.md' : 'stack-task.md', { lead: thread.lead || '', branch: thread.stackBase || thread.repoBranch || '', repo: thread.repo || '' })}`
+          : threadInstructions(store.getThread(threadId)),
       repoDir,
       reposDir: config.reposDir,
       repoRoots: [repos.dirsForPolicy().worktrees, repos.dirsForPolicy().shared],
@@ -989,6 +1010,7 @@ async function runTurn(threadId, prompt) {
       fake: config.fake,
       onEvent,
       spinOff,
+      stackTools,
       continueLater,
       steer: run.steer,
       // A reply to a mail says whether it has to go out today, so it reaches him in Focus.
@@ -1071,6 +1093,8 @@ async function runTurn(threadId, prompt) {
     // Florian does next (another repo, merging) meets a turn still holding it.
     // The branch goes to GitHub by itself, so the work is not on this computer only.
     await repos.saveWork(threadId).catch(() => {});
+    // A subthread's changes outside the files its brief gave it, for its lead (stack.js).
+    if (thread.kind === stack.TASK) await stack.checkScope(threadId).catch(() => {});
     await repos.autoPush(threadId).catch(() => {});
     repos.releaseAll(threadId, run.parkGranted ? run.park.repo : null);
     run.gaveBack = true;
@@ -1100,7 +1124,8 @@ async function runTurn(threadId, prompt) {
     // Ended on an error, Claude asked to look again later, or the reply only waited for a
     // go-ahead: it carries on by itself (retry.js), unless he added something meanwhile
     // (that goes first) or a safety handle is reached.
-    const goahead = verdict?.verdict === 'goahead' && !queued.length ? (verdict.why || 'it only asked for a go-ahead') : '';
+    // A lead waiting for its stack is woken by its subthreads, not by the supervisor.
+    const goahead = verdict?.verdict === 'goahead' && !queued.length && !run.stackWait ? (verdict.why || 'it only asked for a go-ahead') : '';
     const plan = !limited && !result.aborted && latest && !(latest.pending || []).length && !(clean && queued.length)
       ? retry.turnPlan({ auto: latest.auto, error: result.error, carryOn: run.carryOn, goahead, didWork, opts: config.autoRetry })
       : null;
@@ -1148,6 +1173,12 @@ async function runTurn(threadId, prompt) {
     // With a follow-up the slot stays taken until the cleanup hands it over, so a message
     // sent meanwhile is added to it rather than starting a second turn.
     const followsUp = pending.length && !result.aborted;
+    // A lead that waits for its stack stays at work until a subthread finishes (stack.js).
+    if (!followsUp && run.stackWait && !result.aborted && !result.error && stack.busy(threadId)) {
+      running.delete(threadId);
+      holdAuto(threadId, { kind: 'stack', until: Date.now() + 30 * 24 * 60 * 60_000, reason: stack.busyLine(threadId), prompt, tier: tier.name, tries: 0 });
+      return;
+    }
     if (!followsUp) running.delete(threadId);
     if (followsUp) {
       // What he added while Claude was working belongs to that work: it runs on the
@@ -1172,7 +1203,9 @@ async function runTurn(threadId, prompt) {
       });
       // Named and sorted after the first answer, and once more when it closes.
       if (!result.error && !result.aborted) sign(threadId, { again: close }).catch(() => {});
-      if (close) return;
+      // All of its stack is in: it goes into main by itself (stack.js).
+      if (!result.error && !result.aborted) stack.leadEnded(threadId);
+      if (close || stack.isPart(fresh)) return;
       const walking = Date.now() - voiceActivity.at < 2 * 60 * 60_000;
       if (config.voice.enabled || walking) spokenDigest(threadId, walking ? voiceActivity.lang : 'en').catch(() => {});
     }
@@ -1306,7 +1339,7 @@ export function spokenDigest(threadId, lang = 'en') {
 
 export const THREAD_TYPES = ['thinking', 'mail', 'build', 'document', 'question'];
 const signing = new Set();
-const NO_GUESS = new Set(['card', 'brain-update']);
+const NO_GUESS = new Set(['card', 'brain-update', stack.TASK, stack.MERGE]);
 
 const speaker = (m) => (m.role === 'user' ? (m.auto ? 'The app' : 'Florian') : 'Claude');
 const firstOwnLine = (messages) => messages.find((m) => m.role === 'user' && !m.auto);

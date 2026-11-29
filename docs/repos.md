@@ -92,6 +92,33 @@ take turns). A repo can opt out, and name its shared folders, in a file on its m
     the app also checks what changed; a turn that broke the rules, or changed `.app/repo.json`
     without the repo to itself, is noted in the thread and not merged until you have written there.
 
+## Stacks: one thread leading several
+
+Florian's decisions, 29-11-2026. Threads side by side in one repo clashed at merge time
+(12 of 19 Cruise Game threads), because nothing coordinated them. A stack does: one lead thread
+cuts the work into tasks, and each task is built by a subthread of its own.
+
+- **The lead** is an ordinary thread on the repo, the only one you write to. It starts tasks with
+  `stack_task` (a brief that stands alone: the goal, the files the task owns, what counts as
+  done), waits with `stack_wait`, and hears of each subthread when it finishes, with its report.
+  It answers or corrects one with `stack_message` and gives one up with `stack_drop`. While it
+  waits, it stays "working" and out of your inbox.
+- **Subthreads** are hidden threads (`kind: stack-task`). Each works in a worktree of its own,
+  gets only its brief, and never asks you anything. At most three run at once
+  (`"stack": { "maxRunning": 3 }` in `config.json`); the rest wait their turn. You can open one
+  from the lead's stack line to watch it, but not write in it. What it changed outside the files
+  it owns is named to the lead.
+- **The stack's branch.** The first task makes `stack/<lead>-<id>` on GitHub from main. Each
+  subthread's branch is tested and merged into it, one at a time, exactly as a branch into main;
+  a clash is fixed by the subthread that came second, with the usual fix turn.
+- **Into main as one.** When every task is in and a turn of the lead ends without waiting, the
+  stack's branch goes into main by itself (tested on GitHub, main brought in, merged), through a
+  hidden merger thread (`kind: stack-merge`) that also fixes a clash with main. The lead gets a
+  note. Main never holds half a round. A new task after that starts the next round.
+- **Saved nowhere.** Subthreads and the merger are not written to the vault's `Threads/`, not
+  filed by the brain update, and not in the daily report; only the lead's conversation counts.
+  Once the lead is closed and its stack is through, they are deleted with their worktrees.
+
 ## Into main by itself
 
 When a turn that changed a repo ends, the app, in the background:

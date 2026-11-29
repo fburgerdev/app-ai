@@ -350,6 +350,8 @@ function heldText(held) {
   if (held.kind === 'merge') return `Could not merge · Claude fixes it by itself at ${at}`;
   // Parked for a repo: it carries on when the repo is free, not by the clock (its `until` is a week away).
   if (held.kind === 'repo') return `Waiting for ${held.repo || held.reason}${held.holder ? `, held by ${held.holder}` : ''} · carries on by itself when it is free`;
+  // A lead waiting for its stack: it carries on when a subthread finishes (server/stack.js).
+  if (held.kind === 'stack') return `Its stack is at work (${held.reason || 'subthreads running'}) · carries on when a subthread finishes`;
   if (held.kind === 'goahead') return `Claude only needed a go-ahead · the supervisor carries on at ${at}`;
   return `Held by the ${LIMIT_NAMES[held.type] || 'usage limit'} · carries on at ${at}`;
 }
@@ -477,6 +479,32 @@ function kindLabel(t) {
   return KIND[t.kind] || TYPE[t.type] || '';
 }
 
+// ---------- stacks: a lead thread and its subthreads (server/stack.js) ----------
+
+// The subthreads of a lead's current round, oldest first.
+function stackTasks(lead) {
+  if (!lead?.stack) return [];
+  return [...S.threads.values()].filter((x) => x.stackOf === lead.id && x.kind === 'stack-task' && x.round === lead.stack.round).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+}
+const TASK_WORDS = { queued: 'waits its turn', running: 'at work', merged: 'in the stack', done: 'done, nothing changed', stuck: 'stuck', dropped: 'dropped' };
+function stackCount(lead) {
+  const tasks = stackTasks(lead).filter((x) => x.taskState !== 'dropped');
+  return { tasks, done: tasks.filter((x) => x.taskState === 'merged' || x.taskState === 'done').length };
+}
+// One line under the head: the stack's state, and a chip per subthread that opens it.
+function stackStrip(lead, here = '') {
+  const { tasks, done } = stackCount(lead);
+  if (!tasks.length) return null;
+  const state = { building: `${done} of ${tasks.length} in`, merging: 'going into main', merged: `in ${lead.stack.main || 'main'}`, stuck: 'could not go into main' }[lead.stack.state] || lead.stack.state;
+  return h('div', { class: 'stack-strip', role: 'list', 'aria-label': 'The stack' },
+    h('button', { class: `stack-lead${here === lead.id ? ' is-here' : ''}`, type: 'button', title: `The lead thread. Its stack works on the branch ${lead.stack.branch}.`, onclick: () => openThread(lead.id) }, `Stack · ${state}`),
+    ...tasks.map((x) => h('button', {
+      class: `stack-chip is-${x.taskState}${x.state === 'working' ? ' is-working' : ''}${here === x.id ? ' is-here' : ''}`, type: 'button', role: 'listitem',
+      title: `${x.title}: ${TASK_WORDS[x.taskState] || x.taskState}${x.state === 'working' && x.activity ? ` (${x.activity})` : ''}${x.outside?.length ? `. Changed outside its files: ${x.outside.join(', ')}` : ''}. Click to watch it; you write to its lead.`,
+      onclick: () => openThread(x.id),
+    }, h('span', { class: 'stack-dot', 'aria-hidden': 'true' }), x.title)));
+}
+
 // ---------- the inbox ----------
 
 function railItem(t) {
@@ -484,6 +512,7 @@ function railItem(t) {
   const gated = t.state === 'working' && t.held?.kind === 'gate';
   if (gated) sub = `${gateText(t.held)}${t.doneAfter ? ', closes when finished' : ''}`;
   else if (t.state === 'working' && t.held?.kind === 'repo') sub = `Waiting for ${String(t.held.repo || t.held.reason).split('/').pop()} · carries on by itself`;
+  else if (t.state === 'working' && t.held?.kind === 'stack') sub = 'Its stack is at work · back when a subthread finishes';
   else if (t.state === 'working' && t.held) sub = `${t.held.kind && t.held.kind !== 'limit' ? 'Carries on by itself' : 'Held: carries on'} at ${holdClock(t.held.until)}${t.doneAfter ? ', closes when finished' : ''}`;
   else if (t.state === 'working') sub = `${t.activity || 'Working'}${t.activityAt && Date.now() - t.activityAt > 60_000 ? ` · ${ago(t.activityAt)}` : ''}${t.doneAfter ? ', closes when finished' : ''}`;
   // Cut off by a restart of the app: no error of the turn, and it carries on by itself.
@@ -491,8 +520,10 @@ function railItem(t) {
   else if (t.state === 'ready') sub = t.error ? 'Stopped with an error' : `waiting ${ago(t.queuedAt)}`;
   else sub = isUnfiled(t) ? 'not in the brain yet' : 'in the brain, archived with the next update';
   const label = kindLabel(t);
+  // A lead with a stack in the works shows as a stack of cards, with how far it is.
+  const stack = t.stack && t.stack.state !== 'merged' ? stackCount(t) : null;
   return h('button', {
-    class: `item item-${t.state}${t.id === S.current ? ' is-current' : ''}${t.error && !t.interrupted ? ' has-error' : ''}${t.kind === 'card' ? ' is-card' : ''}${t.later === true ? ' is-later' : ''}${gated ? ' is-gated' : ''}`,
+    class: `item item-${t.state}${stack?.tasks.length ? ' is-stack' : ''}${t.id === S.current ? ' is-current' : ''}${t.error && !t.interrupted ? ' has-error' : ''}${t.kind === 'card' ? ' is-card' : ''}${t.later === true ? ' is-later' : ''}${gated ? ' is-gated' : ''}`,
     type: 'button',
     title: t.title,
     dataset: { id: t.id },
@@ -501,7 +532,7 @@ function railItem(t) {
     h('span', { class: 'item-mark', 'aria-hidden': 'true' }),
     h('span', { class: 'item-text' },
       h('span', { class: 'item-title' }, t.title),
-      h('span', { class: 'item-sub' }, label ? h('span', { class: 'tag' }, label) : null, t.kind === 'mail-reply' && t.pressing && t.state !== 'done' ? h('span', { class: 'tag tag-today', title: `Has to go out today${t.pressingWhy ? `: ${t.pressingWhy}` : ''}. Reaches you in Focus too.` }, 'Today') : null, t.project ? `${t.project}, ` : '', sub),
+      h('span', { class: 'item-sub' }, label ? h('span', { class: 'tag' }, label) : null, stack?.tasks.length ? h('span', { class: 'tag tag-stack', title: 'A stack: this thread leads subthreads that build in parallel' }, `Stack ${stack.done}/${stack.tasks.length}`) : null, t.kind === 'mail-reply' && t.pressing && t.state !== 'done' ? h('span', { class: 'tag tag-today', title: `Has to go out today${t.pressingWhy ? `: ${t.pressingWhy}` : ''}. Reaches you in Focus too.` }, 'Today') : null, t.project ? `${t.project}, ` : '', sub),
     ),
   );
 }
@@ -1826,6 +1857,21 @@ function renderHead() {
     ].filter(Boolean));
     return;
   }
+  // A subthread or the merger of a stack: only watched, with the way back to its lead.
+  if (t.stackOf) {
+    const lead = S.threads.get(t.stackOf);
+    const what = t.kind === 'stack-merge' ? 'Merges the stack into main' : `Subthread · ${TASK_WORDS[t.taskState] || t.taskState || ''}`;
+    const status = t.state === 'working'
+      ? h('span', { class: 'status status-working' }, h('span', { class: 'pulse' }), t.held ? heldText(t.held) : (t.activity || 'Claude is working'))
+      : h('span', { class: 'status status-done' }, what);
+    els.head.replaceChildren(...[
+      h('h1', { class: 'thread-title is-static' }, t.title),
+      status,
+      h('div', { class: 'head-actions' }, lead ? h('button', { class: 'btn btn-quiet', type: 'button', title: 'You write to the lead thread; it tells its subthreads.', onclick: () => openThread(lead.id) }, `← ${lead.title}`) : null),
+      lead ? stackStrip(lead, t.id) : null,
+    ].filter(Boolean));
+    return;
+  }
   const title = h('input', {
     class: 'thread-title', 'aria-label': 'Thread name', spellcheck: 'false',
     onchange: (e) => api('POST', `/api/threads/${t.id}/title`, { title: e.target.value }).catch((err) => toast(err.message)),
@@ -1922,7 +1968,7 @@ function renderHead() {
   if (t.state !== 'working') actions.push('delete', deleteButton(t));
   const place = rowOrder('head');
   const sorted = keyed.sort((a, b) => place.indexOf(a[0]) - place.indexOf(b[0])).map(([, el]) => el);
-  els.head.replaceChildren(...[title, status, h('div', { class: 'head-actions' }, sorted), t.kind === 'card' ? null : pathEl(t.project)].filter(Boolean));
+  els.head.replaceChildren(...[title, status, h('div', { class: 'head-actions' }, sorted), t.kind === 'card' ? null : pathEl(t.project), t.stack ? stackStrip(t, t.id) : null].filter(Boolean));
   markGated(t);
 }
 
@@ -1944,7 +1990,8 @@ function markGated(t) {
 
 function renderComposer() {
   const t = S.current ? S.threads.get(S.current) : null;
-  els.composer.hidden = Boolean(S.pad) || t?.kind === 'card';
+  // A stack's subthread has no reply box: he tells its lead.
+  els.composer.hidden = Boolean(S.pad) || t?.kind === 'card' || Boolean(t?.stackOf);
   // A spin-off needs a thread to start from.
   els.spin.hidden = !t;
   // Both wordings; the styles show the short one where the thread's column is narrow.
@@ -2387,7 +2434,7 @@ async function openThread(id, { keepPanel = false, byQueue = false } = {}) {
   saveDraft();
   closeTierAsk(); // a question about the message in the thread he is leaving
   if (phone.matches) setRail(false);
-  if (!byQueue && meta.state === 'ready' && inbox()[0]?.id !== id) api('POST', '/api/queue/opened', { id }).catch(() => {});
+  if (!byQueue && !meta.stackOf && meta.state === 'ready' && inbox()[0]?.id !== id) api('POST', '/api/queue/opened', { id }).catch(() => {});
   const token = ++openToken;
   S.pad = null;
   S.current = id;
@@ -4686,7 +4733,7 @@ function onThread(t) {
   renderRail();
   renderComposer();
   if (t.id === S.current && !S.pad) {
-    if (!before || before.state !== t.state || before.title !== t.title || before.archived !== t.archived || before.project !== t.project || before.repo !== t.repo || before.repoBranch !== t.repoBranch) {
+    if (!before || before.state !== t.state || before.title !== t.title || before.archived !== t.archived || before.project !== t.project || before.repo !== t.repo || before.repoBranch !== t.repoBranch || JSON.stringify(before.stack || null) !== JSON.stringify(t.stack || null)) {
       const editing = document.activeElement?.classList.contains('thread-title');
       if (!editing) renderHead();
     }
@@ -4699,6 +4746,9 @@ function onThread(t) {
       if (!before || before.extractedCount !== t.extractedCount || before.state !== t.state) placeLevel();
     }
   }
+  // A subthread moved on: the stack line of its lead, or of a sibling being watched, follows.
+  const here = S.current && !S.pad ? S.threads.get(S.current) : null;
+  if (t.stackOf && t.id !== S.current && here && (here.id === t.stackOf || here.stackOf === t.stackOf) && (!before || before.taskState !== t.taskState || before.state !== t.state)) renderHead();
   // On the empty screen with nothing typed, the first thread to finish opens by itself.
   const arrived = t.state === 'ready' && (!before || before.state === 'working');
   // A pinned event or a thread waiting for later is not in the queue: nothing opens then.

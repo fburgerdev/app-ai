@@ -120,7 +120,7 @@ export function ofThread(thread, messages, { from, to }) {
 }
 
 // The threads that can hold something of that day: cards are in the card log.
-const threadsIn = ({ from, to }) => store.listThreads().filter((t) => t.kind !== 'card' && (t.createdAt || 0) < to && Math.max(t.updatedAt || 0, t.notes?.ts || 0) >= from);
+const threadsIn = ({ from, to }) => store.listThreads().filter((t) => t.kind !== 'card' && !t.stackOf && (t.createdAt || 0) < to && Math.max(t.updatedAt || 0, t.notes?.ts || 0) >= from);
 
 // Whether he did anything in the app in the window (cheap enough to ask now and then).
 function activeIn(win) {

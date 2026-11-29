@@ -172,8 +172,21 @@ const tail = (out) => {
   return failed.length ? `${failed.slice(0, 5).join('\n')}\n…\n${end}` : end;
 };
 
+// Told once a thread's branches have gone in, or could not (stack.js looks at its subthreads).
+// Called after the turn's own end has set the thread's state.
+let settledHook = null;
+export function onSettled(fn) { settledHook = fn; }
+
 // After a turn. Never throws; runs in the background.
 export async function afterTurn(threadId) {
+  try {
+    await shipAll(threadId);
+  } finally {
+    setImmediate(() => { try { settledHook?.(threadId); } catch (err) { log(`ship: after the merge: ${err.message}`); } });
+  }
+}
+
+async function shipAll(threadId) {
   const thread = store.getThread(threadId);
   if (!thread) return;
   // A repo with no branch of the thread's has nothing to merge.
@@ -289,7 +302,8 @@ ${out}` };
         if (store.getThread(threadId)?.state === 'working') return;
         const { base } = await repos.merge(threadId, { locked: true, full });
         done = true;
-        try { mergedHook?.(full); } catch { /* never in the way */ }
+        // Into a stack's branch is not into main: nothing new for the app's own update.
+        if (!now.stackBase) { try { mergedHook?.(full); } catch { /* never in the way */ } }
         const tested = !result.ran ? 'found no tests in this repo and'
           : onGithub ? 'had GitHub run the tests, they passed, and it' : 'ran the tests, they passed, and it';
         note(repair

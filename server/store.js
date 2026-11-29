@@ -199,6 +199,9 @@ export function getThread(id) {
 // True when Florian has said something in the thread that no brain update has seen,
 // his notes during an event included.
 export function isUnfiled(thread) {
+  // A stack's subthreads and merger are not load-bearing for the brain (Florian, 29-11-2026):
+  // only the lead's conversation is filed.
+  if (thread.stackOf) return false;
   return (thread.lastUserAt || 0) > (thread.extractedCount || 0)
     || Boolean(thread.notes?.text?.trim() && (thread.notes.ts || 0) > (thread.extractedAt || 0));
 }
