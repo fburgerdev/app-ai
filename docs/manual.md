@@ -4,7 +4,7 @@ Everything the app does, feature by feature. What it is, how to install it and w
 
 ## The screen
 
-- **The top bar** is always there: the inbox button with the number waiting, Focus, the daily reports, which computer does the work, what Claude used today, Video Kit, Talk, Search and Settings.
+- **The top bar** is always there: the inbox button with the number waiting, Focus, the daily reports, which computer does the work, what Claude used today, Video Kit, Code Kit, Talk, Search and Settings.
 - **The inbox** is out of the way until you want it: move the pointer to the left edge of the window and it slides in; move away and it leaves. Alt+L or the inbox button does the same, and "Keep open" at its top makes it a fixed column.
 - **The outline** on the right: projects and areas, People and Someday (see "The outline" below).
 - **Settings** opens as a window: General (light or dark, the colour of what is yours, the size of the text, what quick select starts on, sleep time), Layout (which parts of the page show, the order of the buttons, your own reply buttons), Queue (what the queue has learned), Shortcuts (the keys with Alt can be changed), Connections (Google, calling by phone), Stats, System (version and updates, backup to GitHub, where the app runs). Stats show the last count at once, with its time, and count again in the background at most every five minutes.
@@ -240,6 +240,10 @@ The brain keeps high-risk data only encrypted with age: `Core/Secrets.md.age` (o
 
 Video Kit, the player for your videos' scripts, versions and comments (repo `app-ytvideo-kit`), starts with the app on http://localhost:4400 and starts again if it stops; **Video Kit** in the top bar opens it. It runs from a copy of its own that always follows GitHub's main: every three minutes the app looks for a new version and, if there is one, starts Video Kit again on it, so a change merged into `app-ytvideo-kit` is live within minutes without restarting the app. It shows every `ytvideo-*` repo of yours: the app clones the ones not here yet, and keeps the copies no thread is working in on main and up to date (every ten minutes, and when Video Kit opens a video). What you type there (scripts, comments) is saved through the app: committed onto main and pushed, after the thread working in that repo, if any, is done. Renders and recordings are not in git; they stay in the copy on this computer. Turned off with `"videoKit": { "enabled": false }` in config.json; another port with `"port"`.
 
+## Code Kit
+
+Code Kit (repo `app-code-kit`) starts with the app on http://localhost:4600 and is kept on GitHub's main the same way as Video Kit; **Code Kit** in the top bar opens it. It shows every repo of yours with an architecture folder (`docs/architecture/` or `architecture/`) in two views: **Architecture**, the documents in order, and **Game**, where **Play** copies the version you picked (main, or any branch a thread pushed), installs, builds and runs it in the window. **Comment** or F8 pauses the game and writes your comment into the session's log; every comment is also collected in `codekit-data/logs/<repo>/comments.md` in the app's folder, which a thread reads when you say "look at the comments". What a repo has to do for this is in Code Kit's README. Turned off with `"codeKit": { "enabled": false }` in config.json; another port with `"port"`.
+
 ## Talk: the host
 
 `/walk`, or **Talk** in the top bar. You speak or type to the **host**, a small model (Haiku) that sits between you and the threads. For everything you say it decides where it goes:
@@ -411,6 +415,7 @@ A computer that starts with an empty data folder takes over the saved state. Two
 | `voice` | off | `groqKey`, `speak`, `piper`, `openaiKey`: the Talk page's ear and voice ([voice.md](voice.md)). Calling through Twilio ([calling.md](calling.md)). Also `hostModel` (`haiku`) and `thinkModel` (`sonnet`). |
 | `pi` | on, SSH host `pi` | Claude's `pi_shell` tool; `"host"` names another SSH host, `"enabled": false` turns it off ([pi.md](pi.md)). |
 | `videoKit` | on | `"enabled": false` turns Video Kit off; `"port"` moves it. |
+| `codeKit` | on | `"enabled": false` turns Code Kit off; `"port"` moves it. |
 | `readLog` | `false` | Recording what is read from the vault (`reads.jsonl`, `npm run reads`). |
 
 ## Tests

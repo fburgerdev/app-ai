@@ -59,6 +59,7 @@ const PARTS = [
   { group: 'Top bar', key: 'computer', label: 'Which computer works (Laptop / Pi)', sel: '.laptop-wrap' },
   { group: 'Top bar', key: 'usage', label: 'What Claude used today', sel: '#usage' },
   { group: 'Top bar', key: 'videokit', label: 'Video Kit', sel: '#videokit-link' },
+  { group: 'Top bar', key: 'codekit', label: 'Code Kit', sel: '#codekit-link' },
   { group: 'Top bar', key: 'talk', label: 'Talk', sel: '#talk-link' },
   { group: 'Inbox drawer', key: 'new-thread', label: 'New thread button (Alt N still works)', sel: '#new-thread' },
   { group: 'Inbox drawer', key: 'coming', label: 'Events coming later', sel: '[data-part="coming"]' },
@@ -126,7 +127,7 @@ applyParts();
 const ROWS = {
   topbar: { label: 'Top bar', box: '.topbar', items: [
     ['inbox', 'Inbox', '#open-inbox'], ['gap', '↔ gap', '.top-space'], ['focus', 'Focus', '.focus-wrap'], ['reports', 'Reports', '#open-reports'],
-    ['computer', 'Laptop / Pi', '.laptop-wrap'], ['usage', 'Usage', '#usage'], ['videokit', 'Video Kit', '#videokit-link'], ['talk', 'Talk', '#talk-link'],
+    ['computer', 'Laptop / Pi', '.laptop-wrap'], ['usage', 'Usage', '#usage'], ['videokit', 'Video Kit', '#videokit-link'], ['codekit', 'Code Kit', '#codekit-link'], ['talk', 'Talk', '#talk-link'],
     ['search', 'Search', '#open-search'], ['settings', 'Settings', '#open-settings']] },
   composer: { label: 'Reply box', box: '.composer-foot', items: [
     ['attach', 'Attach', '#attach'], ['effort', 'Effort', '#tier'], ['gap', '↔ gap', '.foot-space'], ['replies', 'Your own buttons', '#replies'],
@@ -4925,13 +4926,15 @@ function boot() {
   }, 4000);
 }
 
-// Video Kit runs beside the app on this computer (server/videokit.js); the link is only
+// Video Kit and Code Kit run beside the app on this computer (server/videokit.js, server/codekit.js); the links are only
 // useful in this computer's own browser.
 if (['localhost', '127.0.0.1'].includes(location.hostname)) {
-  fetch('/api/videokit').then((r) => (r.ok ? r.json() : null)).then((v) => {
-    const a = document.getElementById('videokit-link');
-    if (v?.url && a) { a.href = v.url; a.hidden = false; }
-  }).catch(() => {});
+  for (const kit of ['videokit', 'codekit']) {
+    fetch(`/api/${kit}`).then((r) => (r.ok ? r.json() : null)).then((v) => {
+      const a = document.getElementById(`${kit}-link`);
+      if (v?.url && a) { a.href = v.url; a.hidden = false; }
+    }).catch(() => {});
+  }
 }
 
 boot();

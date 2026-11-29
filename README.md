@@ -103,6 +103,7 @@ Only the first row is required. Everything else adds one feature and can be left
 | Claude renaming and creating repos | Nothing if git on the machine is signed in; otherwise a GitHub token | [repos.md](docs/repos.md) |
 | Claude running commands on the Pi (`pi_shell`) | An SSH key from the laptop to the Pi, and a sudoers entry | [pi.md](docs/pi.md#claude-runs-the-pi) |
 | Video Kit (a player for video scripts) | The `app-ytvideo-kit` repo. It is specific to this setup: switch it off with `"videoKit": { "enabled": false }` | [manual](docs/manual.md#video-kit) |
+| Code Kit (a repo's architecture, its app at any version, comments while playing) | The `app-code-kit` repo. Switch it off with `"codeKit": { "enabled": false }` | [manual](docs/manual.md#code-kit) |
 
 ### With your own vault
 
