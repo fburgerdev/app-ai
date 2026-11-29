@@ -73,13 +73,21 @@ export function updateKit() {
     await git(dir, ['clean', '-fdq']).catch(() => {});
     log(`code kit: updated to ${want.slice(0, 7)}`);
     if (child) { restartNow = true; child.kill(); }
+    // Not running, because the version before could not start (no server.mjs yet): this one may.
+    else if (!stopped && !starting && config.codeKit?.enabled !== false && !config.fake) setTimeout(() => start().catch((e) => log(`code kit: could not start: ${e.message}`)), 500).unref?.();
     return true;
   })().finally(() => { updating = null; });
   return updating;
 }
 
+let starting = false;
 async function start() {
-  if (stopped || child) return;
+  if (stopped || child || starting) return;
+  starting = true;
+  try { await launch(); } finally { starting = false; }
+}
+
+async function launch() {
   await updateKit().catch((err) => log(`code kit: could not update its copy: ${err.message}`));
   const dir = RUN_DIR();
   if (await alreadyRunning()) {
