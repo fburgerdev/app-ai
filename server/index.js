@@ -19,6 +19,7 @@ import * as projects from './projects.js';
 import * as checkins from './checkins.js';
 import * as repos from './repos.js';
 import * as videokit from './videokit.js';
+import * as codekit from './codekit.js';
 import * as speech from './speech.js';
 import * as datasync from './datasync.js';
 import * as link from './link.js';
@@ -212,6 +213,8 @@ app.post('/api/sync/push', async (req, res) => {
 // Video Kit (server/videokit.js) runs on this computer and saves into the video repos here,
 // so these stay this computer's own even while the page talks to the Pi.
 app.get('/api/videokit', (req, res) => res.json({ url: videokit.videoKitUrl() }));
+// Code Kit (server/codekit.js) runs beside it on this computer: the top bar only needs its address.
+app.get('/api/codekit', (req, res) => res.json({ url: codekit.codeKitUrl() }));
 app.post('/api/videokit/refresh', express.json(), async (req, res) => {
   try { res.json(await videokit.refresh(repos.repoName(req.body?.repo))); } catch (err) { res.status(400).json({ error: err.message }); }
 });
@@ -1184,6 +1187,7 @@ onMerged(noteMerged);
 // The lock came on or went off (an update, a handover): the line at the top changes.
 gate.onChange(() => store.events.emit('update', updateView()));
 videokit.initVideoKit(config);
+codekit.initCodeKit(config);
 initPi(config);
 initLabels(config);
 brain.onBrainRetried(() => store.events.emit('brain', extraction.extractionStatus()));
