@@ -55,6 +55,29 @@ test('thread policy: shell only when switched on', async () => {
   assert.equal((await can('Bash', { command: 'ls' })).behavior, 'allow');
 });
 
+test('thread policy: never stops processes by name or the app itself (30-11-2026)', async () => {
+  const repo = path.resolve('/repos/app-piano');
+  const can = buildPolicy({ mode: 'thread', cwd: '/vault', artifactsDir: '/a', repoDir: () => repo });
+  const run = async (command, tool = 'PowerShell') => (await can(tool, { command })).behavior;
+  // What took the app down three times on 30-11-2026, straight and wrapped in Bash.
+  assert.equal(await run(`Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server*index.js*' -and $_.CommandLine -notlike '*app-ai\\server*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`), 'deny');
+  assert.equal(await run(`cd "${repo}" && git commit -qm x; powershell -NoProfile -Command "Get-CimInstance Win32_Process | ForEach-Object { Stop-Process -Id \\$_.ProcessId -Force }"`, 'Bash'), 'deny');
+  assert.equal(await run('Get-Process node | Stop-Process -Force'), 'deny');
+  assert.equal(await run('Stop-Process -Name node'), 'deny');
+  assert.equal(await run('taskkill /F /IM node.exe'), 'deny');
+  assert.equal(await run('pkill -f "node server"', 'Bash'), 'deny');
+  assert.equal(await run("ps aux | grep node | awk '{print $2}' | xargs kill", 'Bash'), 'deny');
+  // The app's own ports and its process id.
+  assert.equal(await run('Get-NetTCPConnection -LocalPort 4317 -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }'), 'deny');
+  assert.equal(await run(`Stop-Process -Id ${process.pid} -Force`), 'deny');
+  // What a thread may do: stop what it started, by its port or its PID.
+  assert.equal(await run('$c = Get-NetTCPConnection -LocalPort 4791 -State Listen -ErrorAction SilentlyContinue; if ($c) { $c | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force } }'), 'allow');
+  assert.equal(await run('Stop-Process -Id $p.Id -Force'), 'allow');
+  assert.equal(await run(`cd "${repo}" && kill $SERVER_PID`, 'Bash'), 'allow');
+  assert.equal(await run(`cd "${repo}" && npm test && git log --oneline -3`, 'Bash'), 'allow');
+  assert.equal(await run(`cd "${repo}" && python skill.py`, 'Bash'), 'allow', 'a word that only contains "kill"');
+});
+
 test('thread policy: without a repo, scripts run in the artifacts folder and nowhere else', async () => {
   const cwd = path.resolve('/vault');
   const artifactsDir = path.resolve('/data/threads/t1/artifacts');
