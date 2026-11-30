@@ -98,7 +98,7 @@ test('the app starts on Auto, with the five tiers', async () => {
   const s = await until(async () => { const x = await state(); return x?.brain.brain.ready ? x : null; }, 'brain ready');
   assert.equal(s.settings.tier, 'auto');
   assert.deepEqual(s.settings.tierNames, ['cheap', 'low', 'default', 'high', 'extra']);
-  assert.deepEqual(s.settings.tiers.cheap, { label: 'Cheap', model: 'opus', effort: 'low', about: s.settings.tiers.cheap.about });
+  assert.deepEqual(s.settings.tiers.cheap, { label: 'Cheap', model: 'haiku', effort: 'medium', about: s.settings.tiers.cheap.about });
   assert.deepEqual(s.settings.tiers.extra, { label: 'Extra', model: 'fable', effort: 'high', about: s.settings.tiers.extra.about });
   // One switch: Auto or quick select. A single tier is not a setting any more.
   assert.equal((await call('PUT', '/api/settings', { tier: 'ask' })).data.tier, 'ask');

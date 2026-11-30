@@ -34,6 +34,7 @@ import * as retry from './retry.js';
 import { supervise } from './supervise.js';
 import * as gate from './gate.js';
 import * as stack from './stack.js';
+import { planNow } from './plan.js';
 
 let config;
 const running = new Map(); // threadId -> { abort: AbortController, parts: [] }
@@ -1462,7 +1463,8 @@ function tierOf(name) { return { name, ...allTiers()[name] }; }
 // of everything threads used; stepping down from Fable to Opus for an easy message cost
 // more than the easy message saved. The effort can change freely (3 of 36 did).
 // So while a conversation of some size is still ready, Auto does not step down to the
-// cheaper model: it takes the current model's lowest tier instead. Stepping up stays, since
+// cheaper model: it takes the current model's lowest tier instead (Fable stays on Extra, Opus
+// on Default, Sonnet on Low). Stepping up stays, since
 // that is asked for by what the message needs. His own choice (quick select, "Again,
 // higher") is never touched.
 const READY_MS = 55 * 60_000;
@@ -1478,6 +1480,35 @@ export function stickyTier(pick, thread, now = Date.now()) {
   if (up) return pick;
   if (now - (thread.turnEndedAt || 0) > READY_MS || (thread.contextTokens || 0) < WORTH_KEEPING) return pick;
   return TIER_NAMES.find((n) => TIERS[n].model === lastModel) || pick;
+}
+
+// Fable, Florian's rule of 30-11-2026: "if i have a lot of tokens left, or for overnight
+// tasks where the usage limit is not used anyway". Overnight is his sleep time (Settings,
+// 00:00 to 08:00 by default). A lot left: the week used at most 60 % of what its elapsed
+// share would allow (counted from at least one day in), and the five-hour window under
+// half. Without a reading of the plan, Fable stays shut.
+const WEEK_MS = 7 * 24 * 3600_000;
+const minutesOf = (hhmm) => { const m = /^(\d\d):(\d\d)$/.exec(hhmm || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+export function inSleep(sleep, now = Date.now()) {
+  if (!sleep?.on) return false;
+  const from = minutesOf(sleep.from); const to = minutesOf(sleep.to);
+  if (from === null || to === null || from === to) return false;
+  const d = new Date(now); const at = d.getHours() * 60 + d.getMinutes();
+  return from < to ? at >= from && at < to : at >= from || at < to;
+}
+export function fableOpen({ plan, sleep, now = Date.now() } = {}) {
+  if (inSleep(sleep, now)) return true;
+  const wk = plan?.week;
+  if (!wk || !Number.isFinite(wk.pct) || !wk.resetsAt) return false;
+  const elapsed = Math.min(1, Math.max(1 / 7, 1 - Math.max(0, wk.resetsAt - now) / WEEK_MS));
+  return wk.pct <= elapsed * 100 * 0.6 && (plan.fiveHour?.pct ?? 0) < 50;
+}
+// The router never needs to name Fable: the hardest work ("high") goes onto it while it is
+// open, and nothing does while it is shut.
+export function withFable(pick, open) {
+  if (open && pick === 'high') return 'extra';
+  if (!open && pick === 'extra') return 'high';
+  return pick;
 }
 
 export async function tierFor(threadId, prompt) {
@@ -1500,9 +1531,10 @@ export async function tierFor(threadId, prompt) {
     } else {
       const result = await runAgent({
         prompt: readPrompt('route.md', {
-          tiers: TIER_NAMES.map((n) => `- ${n}: ${TIERS[n].about}`).join('\n'),
+          tiers: TIER_NAMES.filter((n) => n !== 'extra').map((n) => `- ${n}: ${TIERS[n].about}`).join('\n'),
           title: thread?.title || 'new',
           project: thread?.project || 'none',
+          repo: thread?.repo || 'none',
           history: earlier ? `What was said before:\n\n${earlier}` : 'Nothing was said before; this starts the thread.',
           message: String(prompt).slice(0, 4000),
         }),
@@ -1516,7 +1548,15 @@ export async function tierFor(threadId, prompt) {
       answer = String(result.finalText || result.text || '').trim().toLowerCase().replace(/[^a-z]/g, '');
     }
   } catch { /* the default carries the turn */ }
-  const pick = TIER_NAMES.includes(answer) ? answer : 'default';
+  let pick = TIER_NAMES.includes(answer) ? answer : 'default';
+  if (!config.fake) {
+    let open = false;
+    // A first reading takes about 3 s; a turn never waits longer than 5 s for it.
+    try { open = fableOpen({ plan: await Promise.race([planNow(), new Promise((r) => setTimeout(r, 5000, null).unref?.())]), sleep: getState().sleep }); } catch { /* shut */ }
+    const moved = withFable(pick, open);
+    if (moved !== pick) log(`thread "${thread?.title}": ${moved === 'extra' ? 'onto Fable, the plan has room' : 'Fable is shut, Opus high instead'} (Auto had picked ${pick})`);
+    pick = moved;
+  }
   const kept = stickyTier(pick, thread);
   if (kept !== pick) log(`thread "${thread?.title}": stays on ${TIERS[kept].model} (${Math.round((thread.contextTokens || 0) / 1000)}k tokens still ready); Auto had picked ${pick}`);
   return tierOf(kept);
