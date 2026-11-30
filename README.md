@@ -117,7 +117,8 @@ The defaults point to the author's private repos, so set your own before the fir
 The app expects a vault laid out like this. A missing file only switches off the part that reads it:
 
 ```
-CLAUDE.md                      how Claude should work with you
+AGENTS.md                      how the assistant should work with you (any agent reads it)
+CLAUDE.md                      one line, @AGENTS.md, so Claude Code reads it too
 Claude/Instructions.md         the rules, put into every thread
 Claude/Thinking With Me.md     how thinking sessions run, put into every thread
 Core/Projects/Projects Index.md   projects listed under "## [[Area]]" headings

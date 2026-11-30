@@ -1,410 +1,27 @@
-// Runs one turn of Claude through the Claude Agent SDK and reports what happens as
-// simple events. The rest of the app never touches the SDK directly, so an SDK change
-// lands in this one file.
-//
-// Permissions are decided here, in code, not by asking: nobody is sitting at a prompt.
-//   thread   reads the vault, searches the web, writes only into its artifacts folder
-//            (what Florian sees) and its workbench, and runs commands on the workbench
-//            (scripts that fill a PDF, edit a Word file); once it has opened a repo, also
-//            writes and runs commands in that repo. A brain update's thread (`vaultWrite`)
-//            also writes the vault, outside its protected paths, while its turn holds it
-//   extract  the brain update: reads and writes the vault, no web, no git history
-//   plain    no tools at all (used to turn a reply into something to listen to)
-//   lookup   like plain, but it may search and read the web (the voice host's harder questions)
+// Runs one turn on an AI provider (providers/, today Claude) and reports what happens as
+// simple events (docs/providers.md). The rest of the app calls runAgent and never touches
+// a provider's SDK. What a turn may do is decided in policy.js; the app's own tools are in
+// apptools.js and google.js, free of any SDK (mcptools.js).
 
 import { record as recordUsage } from './usage.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, log } from './config.js';
-import { fromEvent, limitOf, noteLimit } from './limits.js';
-import { notePlanEvent, planAfterRun } from './plan.js';
-import { withEnv } from './secrets.js';
+import { noteLimit } from './limits.js';
+import { getProvider, chooseProvider, DEFAULT_PROVIDER } from './providers/index.js';
+import { getState as loadState } from './state.js';
 
-const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
-const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS']);
-const FREE_TOOLS = new Set(['WebSearch', 'WebFetch', 'TodoWrite', 'Agent', 'Task', 'Skill', 'ToolSearch', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']);
-const SHELL_TOOLS = new Set(['Bash', 'PowerShell', 'BashOutput', 'KillShell', 'KillBash', 'Monitor']);
-const NEVER = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'CronCreate', 'CronDelete', 'CronList'];
-const GIT_HISTORY = /\bgit\b[^|;&\n]*\b(commit|push|pull|fetch|reset|rebase|checkout|switch|restore|clean|stash|merge|branch|remote|config)\b/;
-
-// In a repo, Claude commits on its own branch; pushing, switching branches and throwing
-// work away are the app's and Florian's.
-const REPO_FORBIDDEN = [
-  [/\bgit\b[^|;&\n]*\bpush\b/, 'Do not push yourself: when the turn ends the app pushes this thread\'s branch, tests it and merges it into main by itself.'],
-  [/\bgit\b[^|;&\n]*\b(switch|worktree)\b|\bgit\b[^|;&\n]*\bcheckout\b(?![^|;&\n]*\s--\s)/, 'Stay on this thread\'s branch: the app manages branches. To undo changes to a file use "git restore <file>".'],
-  [/\bgit\b[^|;&\n]*\b(reset\s+--hard|branch\s+-[dD]|remote\s+(add|remove|rm|rename|set-url|set-head|set-branches|prune|update)\b|filter-branch|clean\s+-[a-z]*f)/, 'That git command can lose work or change the repo\'s setup; the app does not allow it.'],
-  [/\bgh\b[^|;&\n]*\b(repo\s+(delete|rename|archive)|pr\s+(merge|create))/, 'Use the app\'s GitHub tools; deleting a repo is not possible at all.'],
-];
-
-// The app is a node.exe like every dev server a thread starts, so a command that stops
-// processes by name or by a pattern over all of them stops the app too, and every turn
-// with it. On 30-11-2026 a thread cleaned up its test server with "every node.exe whose
-// command line has server\index.js, except app-ai\server", and the app (started as the
-// relative "node server\index.js") went down three times. So a thread stops only what it
-// started: by the PID it got, or by the port it listens on, never the app's own ports.
-const OWN_PORTS = [4317, 4400, 4600]; // the app, Video Kit, Code Kit (config.js, videokit.js, codekit.js)
-const KILL_VERB = /\b(Stop-Process|spps|taskkill|pkill|killall|kill)\b|\.Kill\s*\(|\bTerminate\s*\(|\bcall\s+terminate\b/i;
-const BROAD_SELECT = /\b(Win32_Process|Get-WmiObject|gwmi|Get-CimInstance|gcim|Get-Process|gps|ps|tasklist|wmic|pgrep|pidof)\b|\/IM\b|-(Process)?Name\b|\bpkill\b|\bkillall\b/i;
-const STOP_RIGHT = 'Stop only the process you started: by the PID you got when you started it (PowerShell: $p = Start-Process node -ArgumentList ... -PassThru, later Stop-Process -Id $p.Id; Bash: cmd & echo $! , later kill <pid>), or by the port it listens on (Get-NetTCPConnection -LocalPort <port> -State Listen). Never by name or by searching all processes: Florian\'s app is a node.exe too, and stopping it ends every running turn.';
-export function killRefusal(command, { ports = OWN_PORTS, pid = process.pid } = {}) {
-  const c = String(command || '');
-  if (!KILL_VERB.test(c)) return null;
-  if (BROAD_SELECT.test(c)) return `That would stop processes by name or by a search over all of them, which takes down Florian's app. ${STOP_RIGHT}`;
-  const own = [...ports, pid].find((n) => new RegExp(`(^|\\D)${n}(\\D|$)`).test(c));
-  if (own) return `${own} is the app itself (or its Video Kit or Code Kit); a thread never stops it. ${STOP_RIGHT}`;
-  return null;
+// Which provider the small jobs run on (Settings → General). Claude if it cannot be read.
+function backgroundSetting() {
+  try { return loadState().background || DEFAULT_PROVIDER; } catch { return DEFAULT_PROVIDER; }
 }
+import { friendlyError } from './providers/claude.js';
 
-function isInside(file, root) {
-  const rel = path.relative(path.resolve(root), path.resolve(file));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-}
-
-// Whether a shell command starts by going into `dir` (or a folder inside it):
-// `cd "<dir>"`, `Set-Location`, `pushd`. That is where a thread without a repo runs its
-// scripts. It is a rule Claude is held to, not a sandbox: a script can still reach
-// other folders, so the vault's own safety net (stray changes are thrown away) stays.
-export function startsIn(command, dir) {
-  const m = /^\s*(?:cd|chdir|pushd|Set-Location|Push-Location|sl)\s+(?:\/d\s+)?(?:-(?:Literal)?Path\s+)?(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/i.exec(String(command || ''));
-  if (!m) return false;
-  let p = m[1] || m[2] || m[3];
-  // Git Bash writes C:\Users as /c/Users.
-  const drive = /^\/([a-zA-Z])\/(.*)$/.exec(p);
-  if (drive && process.platform === 'win32') p = `${drive[1]}:/${drive[2]}`;
-  return isInside(path.resolve(p), dir);
-}
-
-function allow(input) {
-  return { behavior: 'allow', updatedInput: input };
-}
-
-function deny(message) {
-  return { behavior: 'deny', message };
-}
-
-// What the file tools may do in a repo's shared folders (repos.js): read-only ones are
-// written only by an exclusive turn, add-only ones take new files but no change to an
-// existing one, and the repo's settings file is changed only by an exclusive turn.
-// Shell commands are not checked here; Windows' access rules and the check at the end of
-// the turn hold them. Returns a reason to refuse, or null.
-export function sharedRefusal(file, rules) {
-  if (!rules || rules.exclusive) return null;
-  if (rules.parallel && rules.settingsFile && path.resolve(file).toLowerCase() === path.resolve(rules.settingsFile).toLowerCase()) {
-    return 'The repo\'s settings (.app/repo.json) are changed only with the repo to yourself: open it again with open_repo and exclusive: true.';
-  }
-  if ((rules.readonly || []).some((d) => isInside(file, d))) return 'That folder is shared by every thread in this repo and read-only: nothing in it is changed, added or deleted, except by a turn that holds the repo alone (open_repo with exclusive: true).';
-  if ((rules.addonly || []).some((d) => isInside(file, d)) && fs.existsSync(file)) return 'That folder is shared by every thread in this repo and add-only: new files go in, but a file already there is never changed or deleted. Write a new file with a new name (a new version number), or work on a copy in a folder of this worktree.';
-  return null;
-}
-
-// Builds the function the SDK calls before every tool use that needs a decision.
-export function buildPolicy({ mode, cwd, artifactsDir, workDir = '', readDirs = [], protectedPaths = [], shell = false, artifactsShell = false, google = false, repoDir = () => null, reposDir = '', repoRoots = [], repoShared = () => null, secretsKey = '', vaultWrite = false }) {
-  const readable = [cwd, artifactsDir, workDir, ...readDirs, reposDir, ...repoRoots].filter(Boolean);
-  const target = (input) => {
-    const p = input.file_path || input.notebook_path || input.path;
-    return p ? path.resolve(cwd, String(p)) : null;
-  };
-
-  return async (toolName, input) => {
-    if (WRITE_TOOLS.has(toolName)) {
-      const file = target(input);
-      if (!file) return deny('No file path given.');
-      if (mode === 'thread') {
-        if (isInside(file, artifactsDir)) return allow(input);
-        if (workDir && isInside(file, workDir)) return allow(input);
-        const repo = repoDir();
-        if (repo && isInside(file, repo)) {
-          if (isInside(file, path.join(repo, '.git'))) return deny('The .git folder is the app\'s to manage.');
-          const refused = sharedRefusal(file, repoShared());
-          return refused ? deny(refused) : allow(input);
-        }
-        // A shared store reached by its own path rather than through the worktree's link.
-        const rules = repo ? repoShared() : null;
-        if (rules && [...(rules.readonly || []), ...(rules.addonly || [])].some((d) => isInside(file, d))) {
-          const refused = sharedRefusal(file, rules);
-          return refused ? deny(refused) : allow(input);
-        }
-        if ((reposDir && isInside(file, reposDir)) || repoRoots.some((r) => r && isInside(file, r))) return deny('Open that repo with open_repo first: only the repo this thread holds can be changed, in the folder open_repo names.');
-        if (vaultWrite && isInside(file, cwd)) {
-          if (isInside(file, path.join(cwd, '.git'))) return deny('The .git folder is the app\'s to manage.');
-          for (const p of protectedPaths) {
-            if (isInside(file, path.join(cwd, p))) return deny(`"${p}" is Florian's own or written by the app; it is never edited here.`);
-          }
-          return allow(input);
-        }
-        return deny(
-          `Threads in this app cannot write there. Write files only into the artifacts folder: ${artifactsDir}. ` +
-          'The vault is written by the brain update, which Florian starts himself.',
-        );
-      }
-      if (!isInside(file, cwd)) return deny('The brain update writes only inside the vault.');
-      for (const p of protectedPaths) {
-        if (isInside(file, path.join(cwd, p))) return deny(`"${p}" is Florian's own or shared; the brain update never writes it.`);
-      }
-      return allow(input);
-    }
-
-    if (READ_TOOLS.has(toolName)) {
-      const file = target(input);
-      if (!file || readable.some((root) => isInside(file, root))) return allow(input);
-      return deny('That path is outside the vault and this thread\'s folders.');
-    }
-
-    if (FREE_TOOLS.has(toolName)) {
-      if (mode === 'extract' && (toolName === 'WebSearch' || toolName === 'WebFetch')) {
-        return deny('The brain update works only from the transcripts and the vault.');
-      }
-      return allow(input);
-    }
-
-    if (SHELL_TOOLS.has(toolName)) {
-      if (mode === 'thread') {
-        const killing = killRefusal(input.command);
-        if (killing && (toolName === 'Bash' || toolName === 'PowerShell')) return deny(killing);
-        const repo = repoDir();
-        if (repo) {
-          const command = String(input.command || '');
-          for (const [pattern, why] of REPO_FORBIDDEN) if (pattern.test(command)) return deny(why);
-          return allow(input);
-        }
-        if (shell) return allow(input);
-        const bench = workDir || artifactsDir;
-        if (!artifactsShell || !bench) return deny('Shell commands work only in a repo: call open_repo first. Otherwise they are turned off for threads in this app.');
-        // Without a repo: scripts on the thread's own files, run from its workbench.
-        if (toolName !== 'Bash' && toolName !== 'PowerShell') return allow(input); // the output of a command already allowed, or stopping it
-        const command = String(input.command || '');
-        if (/(^|[\s;&|(])(git|gh)(\.exe)?\s/i.test(command)) return deny('No git here: the vault is the app\'s to manage, and code lives in repos. Call open_repo to work in one.');
-        if (!startsIn(command, bench)) return deny(`Without a repo, commands run on this thread's workbench: start the command with cd "${bench}". Keep scripts, libraries and everything made on the way there; write only the finished file into the artifacts folder, or hand it over with show_file. Never write into the vault.`);
-        // Florian's secrets, as APP_SECRET_<NAME> for this command only (a form a script
-        // fills). Only a path to a file holding them goes in front of the command.
-        if (secretsKey) return allow({ ...input, command: withEnv(command, secretsKey, toolName) });
-        return allow(input);
-      }
-      const command = String(input.command || '');
-      if (GIT_HISTORY.test(command)) {
-        return deny('Do not use git here beyond "git mv" and "git rm": the app commits and pushes when you finish.');
-      }
-      return allow(input);
-    }
-
-    // Gmail and Calendar: the app's own tools, which can read, draft and add, never send.
-    if (toolName.startsWith('mcp__google__')) {
-      return mode === 'thread' && google ? allow(input) : deny('Gmail and Calendar are not connected in this app.');
-    }
-
-    // The app's own tools for a thread (spinning off another thread).
-    if (toolName.startsWith('mcp__app__')) {
-      return mode === 'thread' ? allow(input) : deny('That is only available in a thread.');
-    }
-
-    return deny(`${toolName} is not available in this app.`);
-  };
-}
-
-// The app's own tools for a thread. `spinOff` starts a new thread from this one.
-const ok = (text) => ({ content: [{ type: 'text', text }] });
-const fail = (err) => ({ content: [{ type: 'text', text: err.message || String(err) }], isError: true });
-
-async function buildAppServer({ spinOff, stackTools, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain }) {
-  const { createSdkMcpServer, tool } = await import('@anthropic-ai/claude-agent-sdk');
-  const { z } = await import('zod');
-  return createSdkMcpServer({
-    name: 'app',
-    version: '1.0.0',
-    instructions: 'Tools of Florian\'s inbox app itself.',
-    tools: [
-      ...(repoTools ? [
-        tool('open_repo', 'Open one of Florian\'s GitHub repos to work in it during this turn: the app clones or updates it and puts this thread on its own branch. Call it before reading or changing the code, in every turn that needs the code. Most repos take one thread at a time; a repo whose .app/repo.json says "parallel": true lets threads work side by side, each in a worktree of its own. If the repo is in use, this waits a few minutes; after that the turn is parked: end it with one line, and the app starts it again by itself the moment the repo is free. Set exclusive: true when the work needs nobody else working in the repo at the same time: a migration, renaming or moving folders, a dependency upgrade, changing .app/repo.json, writing into a shared read-only folder. Take it on your own judgement, without asking Florian, and say in your reply that you took it and why. Returns the folder to work in.',
-          {
-            repo: z.string().optional().describe('owner/name or just the name (owner fburgerdev); leave out for this thread\'s own repo'),
-            exclusive: z.boolean().optional().describe('Hold the repo alone: other threads wait until this turn ends. Only for work that needs the repo quiet.'),
-          },
-          async ({ repo, exclusive }) => {
-            try {
-              const r = await repoTools.open(repo, { exclusive: exclusive === true });
-              const shared = r.shared && (r.shared.readonly.length || r.shared.addonly.length)
-                ? ` Shared folders, the same for every thread: ${[...r.shared.readonly.map((p) => `${p} (read-only${r.exclusive ? ', open to you while you hold the repo alone' : ''})`), ...r.shared.addonly.map((p) => `${p} (add-only: new files go in, an existing file is never changed or deleted)`)].join(', ')}.`
-                : '';
-              const how = r.parallel ? (r.exclusive ? ' You hold this repo alone until the turn ends; other threads wait.' : ' Other threads may work in this repo at the same time, each in a worktree of its own; this one is yours.') : '';
-              return ok(`Opened ${r.full} at ${r.dir}, on the branch ${r.branch} (made from ${r.base}).${how}${shared} Work only inside that folder: start shell commands with cd "${r.dir}". Commit as you go with clear messages. Do not push, merge or switch branches yourself: when the turn ends the app commits whatever you left uncommitted, pushes this branch, runs the repo's tests and, if they pass, merges it into main by itself. End the turn only with work that may go live.`);
-            } catch (err) { return fail(err); }
-          }),
-        tool('list_repos', 'List Florian\'s GitHub repos.', {}, async () => {
-          try { return ok((await repoTools.list()).join('\n') || 'No repos found.'); } catch (err) { return fail(err); }
-        }),
-        tool('github_rename_repo', 'Rename one of Florian\'s GitHub repos. Only when Florian asks for it. GitHub forwards the old address; the app moves its own copy and the threads that use it.',
-          { repo: z.string().describe('owner/name or name'), new_name: z.string().describe('the new name, without the owner') },
-          async (args) => { try { return ok(`Renamed to ${await repoTools.rename(args)}.`); } catch (err) { return fail(err); } }),
-        tool('github_create_repo', 'Create a new GitHub repo for Florian. Only after he agreed in this thread, to the repo and to its name (lowercase with hyphens: what it is first, then a very concise description, e.g. "website-mensa-mail", "ytvideo-gtd-framework"). Private unless he says otherwise. Open it with open_repo afterwards.',
-          { name: z.string(), private: z.boolean().optional(), description: z.string().optional() },
-          async (args) => { try { return ok(`Created ${await repoTools.create(args)}. Open it with open_repo to work in it.`); } catch (err) { return fail(err); } }),
-        tool('github_describe_repo', 'Set the description of one of Florian\'s GitHub repos.',
-          { repo: z.string(), description: z.string() },
-          async (args) => { try { return ok(`Description of ${await repoTools.describe(args)} set.`); } catch (err) { return fail(err); } }),
-      ] : []),
-      ...(piShell ? [tool('pi_shell', 'Run a shell command on Florian\'s Raspberry Pi, which is yours to administer: install and update software, read logs, manage the app\'s services (systemctl --user ... app-ai), check disk and memory. Runs as the user florian with passwordless sudo, in bash, from the home folder. Commands that would wipe a disk, delete a system or home folder, reboot it, or cut off SSH or Tailscale are refused until Florian has agreed in the thread; then call again with confirmed: true. Returns the exit code and the output.',
-        { command: z.string().describe('The bash command'), confirmed: z.boolean().optional().describe('Only after Florian agreed to a command that was refused'), timeout_minutes: z.number().optional().describe('Up to 60; default 10') },
-        async (args) => { try { return ok(await piShell(args)); } catch (err) { return fail(err); } })] : []),
-      ...(showFile ? [tool('show_file', 'Show Florian a file a script made: it is copied into this thread\'s artifacts folder and appears in the thread. Files you write into the artifacts folder with Write or Edit are shown already; use this for the finished result of a script (a filled PDF, an edited Word file, a chart). Only for files he should see: never for libraries, scripts or intermediate files.',
-        { path: z.string().describe('The file, absolute or relative to the workbench'), name: z.string().optional().describe('The name he sees, if different from the file\'s; a name he would recognise') },
-        async (args) => { try { return ok(await showFile(args)); } catch (err) { return fail(err); } })] : []),
-      ...(useDocument ? [tool('use_document', "Decrypt one of Florian's encrypted documents (a file in the vault's Files/ folder whose name ends in .age: a certificate, a contract, his signature) onto this thread's workbench, for a script that needs it (putting his signature into a form, attaching a certificate). Returns the path of the decrypted copy, which is deleted when the turn ends. Hand it to the script; do not read it yourself unless the task needs its content, and never copy what it holds into a reply or a file. To send a document by mail, use an `attach: Files/….age` line instead: the app decrypts it when the mail goes out.",
-        { path: z.string().describe('The document in the vault, like "Files/2026-11-14 Unterschrift Florian Burger.png.age"') },
-        async (args) => { try { return ok(await useDocument(args)); } catch (err) { return fail(err); } })] : []),
-      ...(moveEvent ? [tool('move_event', 'Move one of the app\'s events (the threads in Events, made from his calendar) to a new time. Call it as soon as Florian says an entry was postponed, moved or brought forward, in any thread, so Events shows the new time at once and the briefing opens by it. Without `event`, in an event\'s own thread, it moves that one. It changes only the app; it does not change Google Calendar.',
-        {
-          event: z.string().optional().describe('The event\'s thread id, or words from its title ("Blom"); leave out in the event\'s own thread'),
-          start: z.string().describe('The new start, ISO 8601 with offset'),
-          end: z.string().optional().describe('The new end; left out, the event keeps its length'),
-          where: z.string().optional().describe('The new place, if that changed too'),
-        },
-        async (args) => { try { return ok(moveEvent(args)); } catch (err) { return fail(err); } })] : []),
-      ...(continueLater ? [tool('continue_later', 'Have the app start a new turn in this thread by itself after `minutes`, to carry on with work that cannot finish in this turn because something is still running or not ready yet (a render, a build, an install, a long test run, a job on the Pi). Start such a job so it outlives this turn (in the background, writing to a log file) before you call this; then end the turn with one or two lines on where it stands. Use it instead of asking Florian to say "go on", "continue" or "try again". Do not use it to wait for Florian, and do not call it again if nothing has moved since your last look.',
-        {
-          minutes: z.number().describe('When to look again, in minutes (1 to 60): about how long the job still needs'),
-          why: z.string().describe('What you are waiting for, in a few words ("the v14 render", "npm install on the Pi")'),
-        },
-        async (args) => { try { return ok(await continueLater(args)); } catch (err) { return fail(err); } })] : []),
-      ...(rerunBrain ? [tool('run_brain_update_again', 'Run the brain update again in this thread, after it failed or when Florian asks for it ("retry"). It starts once this turn has ended; end the turn right after calling it, with one short line.',
-        {},
-        async () => { try { return ok(await rerunBrain()); } catch (err) { return fail(err); } })] : []),
-      ...(markPressing ? [tool('mark_pressing', 'In a thread answering a mail: say whether the reply has to go out today. A pressing reply reaches Florian even while he focuses on one project or on deep work; any other waits for Catch-up. Pressing means: a deadline today or tomorrow, a call or meeting with the sender today, or the sender already waiting longer than they should. Not pressing just because it is polite to answer soon. Call it once, after reading the mail, with a one-line reason he sees beside the thread ("call with her at 15:00"); call it again with pressing false if that changes.',
-        {
-          pressing: z.boolean().describe('true when the reply has to go out today'),
-          why: z.string().describe('One short line, the reason'),
-        },
-        async (args) => { try { return ok(markPressing(args)); } catch (err) { return fail(err); } })] : []),
-      ...(stackTools ? [
-        tool('stack_task', 'Start a subthread of this thread\'s stack: a hidden thread that builds one task in the repo, in a worktree of its own, from this brief alone (it does not see this conversation). Its branch goes into the stack\'s branch, and once every task is in and a turn of yours ends, the stack goes into main by itself. Use it when Florian wants features built and they split into parts that can be built side by side. Cut the parts along the code\'s boundaries (the architecture docs, where the repo has them) so no two tasks change the same files; a part that reshapes what others build on (a rename, a migration) is a task of its own that the others wait for. At most three run at once; more wait their turn. You write no code for the tasks yourself.',
-          {
-            title: z.string().describe('A short name, at most six words'),
-            goal: z.string().describe('What to build and why, complete enough for a thread that knows nothing else: the behaviour wanted, the constraints Florian named, where it fits'),
-            files: z.array(z.string()).optional().describe('The files and folders this task owns, as paths or globs ("server/talk.ts", "client/**"); changes outside them are reported to you'),
-            done: z.string().optional().describe('What counts as done: what works, which tests pass'),
-            repo: z.string().optional().describe('owner/name or name; leave out for this thread\'s repo'),
-          },
-          async (args) => { try { return ok(await stackTools.task(args)); } catch (err) { return fail(err); } }),
-        tool('stack_message', 'Write to one of this stack\'s subthreads: answer what it asked in its report, correct it, or give a stuck one another try. It works on it at once.',
-          { task: z.string().describe('The task\'s title (or part of it)'), text: z.string().describe('What it should know or do') },
-          async (args) => { try { return ok(await stackTools.message(args)); } catch (err) { return fail(err); } }),
-        tool('stack_drop', 'Give up one of this stack\'s tasks: it stops, and its work stays out of the stack.',
-          { task: z.string().describe('The task\'s title (or part of it)') },
-          async (args) => { try { return ok(await stackTools.drop(args)); } catch (err) { return fail(err); } }),
-        tool('stack_status', 'Where this thread\'s stack stands: each task, its state and its last report.', {},
-          async () => { try { return ok(await stackTools.status()); } catch (err) { return fail(err); } }),
-        tool('stack_wait', 'Wait for the stack: this thread stays at work, out of Florian\'s inbox, until a subthread finishes; then the app starts a turn here with its report. Call it after starting tasks when you have nothing for Florian yet, then end the turn.', {},
-          async () => { try { return ok(await stackTools.wait()); } catch (err) { return fail(err); } }),
-      ] : []),
-      tool('spin_off', 'Start a new thread that begins as a copy of this conversation and works on one task by itself. Use it only when Florian asks in his message for something to be spun off into its own thread or task. The new thread sees the conversation so far and its files, then gets `task` as its instruction, so write `task` to stand alone: what to do, what to hand back, and what to leave to this thread.',
-        { title: z.string().describe('A short name for the new thread, at most eight words'), task: z.string().describe('The complete instruction for the new thread') },
-        async (args) => {
-          try {
-            return { content: [{ type: 'text', text: await spinOff(args) }] };
-          } catch (err) {
-            return { content: [{ type: 'text', text: err.message }], isError: true };
-          }
-        }),
-    ],
-  });
-}
-
-// A shell command as Florian can read it in one line: the leading `cd` into the
-// workbench or repo goes (every command starts with one, and its long path filled the
-// line), and the absolute paths left are cut to the part that says something: relative
-// to the folder the thread works in, after the thread's id (work/…, artifacts/…), inside
-// a repo, or else the last two folders.
-export function shortCommand(command, cwd = '') {
-  let c = String(command || '').trim();
-  const cdLead = /^\s*(?:cd|chdir|pushd|Set-Location|Push-Location|sl)\s+(?:\/d\s+)?(?:-(?:Literal)?Path\s+)?(?:"[^"]+"|'[^']+'|[^\s;&|]+)\s*(?:&&|;|\n)\s*/i;
-  while (cdLead.test(c)) c = c.replace(cdLead, '');
-  const norm = (p) => p.replace(/\\/g, '/').replace(/^\/([a-z])\//i, '$1:/').replace(/\/+$/, '');
-  const base = norm(String(cwd || '')).toLowerCase();
-  const shorten = (p) => {
-    const n = norm(p);
-    if (base && (n.toLowerCase() === base)) return '.';
-    if (base && n.toLowerCase().startsWith(`${base}/`)) return n.slice(base.length + 1);
-    let m = /\/threads\/[^/]+\/((?:work|artifacts)(?:\/.*)?)$/i.exec(n);
-    if (m) return m[1];
-    m = /\/repos\/[^/]+\/[^/]+\/(.+)$/i.exec(n);
-    if (m) return m[1];
-    m = /\/repos\/[^/]+\/([^/]+)$/i.exec(n);
-    if (m) return m[1];
-    const parts = n.split('/').filter(Boolean);
-    return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : n;
-  };
-  // Quoted absolute paths first (they may hold spaces), then bare ones.
-  c = c.replace(/(["'])((?:[A-Za-z]:[\\/]|\/[a-z]\/|~\/|\/(?:home|Users|tmp|var|opt|srv)\/)[^"']*)\1/g, (_, q, p) => {
-    const s = shorten(p);
-    return /\s/.test(s) ? `${q}${s}${q}` : s;
-  });
-  c = c.replace(/(^|[\s=(])((?:[A-Za-z]:[\\/]|\/[a-z]\/|~\/|\/(?:home|Users|tmp|var|opt|srv)\/)[^\s"';&|)]*)/g, (_, pre, p) => pre + shorten(p));
-  return c.replace(/\s*\n\s*/g, ' ⏎ ').replace(/[ \t]+/g, ' ').trim();
-}
-
-// A short line for the interface saying what a tool call does.
-export function describeTool(name, input = {}, cwd = '') {
-  const rel = (p) => {
-    if (!p) return '';
-    const r = path.relative(cwd, path.resolve(cwd, String(p)));
-    return (r.startsWith('..') ? path.basename(String(p)) : r).split(path.sep).join('/');
-  };
-  const clip = (s, n = 90) => (String(s).length > n ? `${String(s).slice(0, n - 1)}…` : String(s));
-  switch (name) {
-    case 'Read': return `Read ${rel(input.file_path)}`;
-    case 'Write': return `Wrote ${rel(input.file_path)}`;
-    case 'Edit':
-    case 'MultiEdit': return `Edited ${rel(input.file_path)}`;
-    case 'Glob': return `Looked for files matching ${clip(input.pattern, 60)}`;
-    case 'Grep': return `Searched the vault for "${clip(input.pattern, 60)}"`;
-    case 'WebSearch': return `Searched the web for "${clip(input.query, 70)}"`;
-    case 'WebFetch': {
-      try { return `Read ${new URL(String(input.url)).hostname}`; } catch { return 'Read a web page'; }
-    }
-    case 'Bash':
-    case 'PowerShell': return `Ran ${clip(shortCommand(input.command, cwd) || input.description || 'a command', 110)}`;
-    case 'mcp__app__pi_shell': return `Ran on the Pi: ${clip(shortCommand(input.command, cwd) || 'a command', 100)}`;
-    case 'Agent':
-    case 'Task': return `Started a helper: ${clip(input.description || 'subtask', 70)}`;
-    case 'mcp__app__open_repo': return `Opened the repo ${input.repo || ''}`.trim();
-    case 'mcp__app__list_repos': return 'Listed the repos';
-    case 'mcp__app__github_rename_repo': return `Renamed the repo ${input.repo} to ${input.new_name}`;
-    case 'mcp__app__github_create_repo': return `Created the repo ${input.name}`;
-    case 'mcp__app__github_describe_repo': return `Described the repo ${input.repo}`;
-    case 'mcp__app__spin_off': return `Spun off a thread: ${clip(input.title, 60)}`;
-    case 'mcp__app__stack_task': return `Started the subthread "${clip(input.title, 60)}"`;
-    case 'mcp__app__stack_message': return `Wrote to the subthread "${clip(input.task, 60)}"`;
-    case 'mcp__app__stack_drop': return `Dropped the subthread "${clip(input.task, 60)}"`;
-    case 'mcp__app__stack_status': return 'Looked at the stack';
-    case 'mcp__app__stack_wait': return 'Waits for the stack';
-    case 'mcp__app__move_event': return `Moved ${input.event ? `the event "${clip(input.event, 50)}"` : 'this event'} in Events`;
-    case 'mcp__app__run_brain_update_again': return 'Runs the brain update again';
-    case 'mcp__app__mark_pressing': return input.pressing ? `Marked the reply as pressing: ${clip(input.why || '', 60)}` : 'Marked the reply as not pressing';
-    case 'mcp__app__continue_later': return `Carries on by itself in ${Math.round(Number(input.minutes) || 10)} min: ${clip(input.why || 'work still running', 60)}`;
-    case 'mcp__google__gmail_search': return `Searched your mail for "${clip(input.query, 70)}"`;
-    case 'mcp__google__gmail_read_thread': return 'Read a mail thread';
-    case 'mcp__google__gmail_download_attachment': return 'Downloaded a mail attachment';
-    case 'mcp__google__calendar_list': return 'Looked at your calendar';
-    case 'mcp__google__calendar_create': return `Added to your calendar: ${clip(input.title, 60)}${input.guests?.length ? `, inviting ${clip(input.guests.join(', '), 60)}` : ''}`;
-    case 'TodoWrite':
-    case 'TaskCreate':
-    case 'TaskUpdate':
-    case 'TaskList':
-    case 'TaskGet':
-    case 'ToolSearch': return null;
-    default: return name;
-  }
-}
-
-function friendlyError(text) {
-  const t = String(text || 'Claude stopped with an error.');
-  if (/login|api key|authenticat|unauthori[sz]ed|oauth|credential/i.test(t)) {
-    return `Claude is not signed in on this computer. Run "npm run login" in the app's folder, then send your message again. (${t.trim()})`;
-  }
-  if (/rate limit|usage limit|overloaded|quota/i.test(t)) {
-    return `Claude's usage limit was reached or the service is busy. Send your message again later. (${t.trim()})`;
-  }
-  return t.trim();
-}
+// Kept here so the app and its tests find them where they always were.
+export { buildPolicy, killRefusal, startsIn, sharedRefusal } from './policy.js';
+export { describeTool, shortCommand } from './activity.js';
+export { buildAppServer } from './apptools.js';
+export { turnOver, backgroundOutput } from './providers/claude.js';
 
 /**
  * Runs one turn.
@@ -414,302 +31,41 @@ function friendlyError(text) {
  */
 export async function runAgent(params) {
   const started = Date.now();
-  const run = params.fake ? runFake : runReal;
+  // The stand-in, or the provider the turn asks for: the one it names, else ChatGPT for
+  // the small jobs when Settings say so, else Claude.
+  let provider = params.fake ? null : getProvider(chooseProvider({ provider: params.provider, mode: params.mode, background: params.fake ? '' : backgroundSetting() }).name);
   try {
-    const out = await run(params);
+    let out = await (provider ? provider.run(params) : runFake(params));
+    // Chosen by the setting, but ChatGPT cannot run on this computer (not signed in, not
+    // installed) or is at its limit: the job is done on Claude rather than not at all.
+    if (out.unavailable && provider.name !== DEFAULT_PROVIDER && !params.provider) {
+      log(`${provider.label} is not available here (${out.error}); this ${params.mode} job runs on Claude`);
+      provider = getProvider(DEFAULT_PROVIDER);
+      out = await provider.run(params);
+    }
     const durationMs = Date.now() - started;
     // The stand-in reports a made-up amount, so the usage view has something to show.
     const usage = out.usage || (params.fake ? { input_tokens: 1200, output_tokens: Math.ceil((out.text || '').length / 4) } : null);
     // The SDK's price is the session's total so far; usage.js takes the earlier runs off.
     // Only a real run that keeps its session can be carried on, so only those are tracked.
     const kept = !params.fake && params.mode !== 'plain' && params.mode !== 'lookup';
-    recordUsage({ kind: params.usageKind || params.mode, model: params.model, usage, cost: out.cost || (params.fake ? 0.01 : 0), durationMs, sessionId: kept ? out.sessionId || '' : '', resumed: Boolean(params.resume) });
-    if (!params.fake) planAfterRun();
-    if (out.limit && !out.aborted) noteLimit(out.limit);
-    else if (!out.error && !out.aborted) noteLimit(null);
+    recordUsage({ kind: params.usageKind || params.mode, model: out.model || params.model, provider: provider?.name, usage, cost: out.cost || (params.fake ? 0.01 : 0), durationMs, sessionId: kept ? out.sessionId || '' : '', resumed: Boolean(params.resume) });
+    provider?.afterRun?.();
+    // The limits the app holds work for (limits.js) are Claude's; another provider's run
+    // neither sets nor lifts them.
+    const claudes = !provider || provider.name === DEFAULT_PROVIDER;
+    if (claudes && out.limit && !out.aborted) noteLimit(out.limit);
+    else if (claudes && !out.error && !out.aborted) noteLimit(null);
     return { ...out, durationMs };
   } catch (err) {
     if (params.signal?.aborted) {
       return { sessionId: params.resume || null, text: '', error: '', aborted: true, durationMs: Date.now() - started };
     }
     log(`agent error: ${err.stack || err.message}`);
-    const limit = limitOf({ error: err.message });
-    if (limit) noteLimit(limit);
-    return { sessionId: params.resume || null, text: '', error: friendlyError(err.message), aborted: false, limit, durationMs: Date.now() - started };
+    const limit = provider?.limitFromError?.(err.message) || null;
+    if (limit && (!provider || provider.name === DEFAULT_PROVIDER)) noteLimit(limit);
+    return { sessionId: params.resume || null, text: '', error: provider ? provider.friendlyError(err.message) : err.message, aborted: false, limit, durationMs: Date.now() - started };
   }
-}
-
-async function runReal({ prompt, cwd, resume, systemAppend, model, effort, mode, artifactsDir, readDirs, protectedPaths, shell, artifactsShell, workDir, showFile, piShell, moveEvent, signal, title, onEvent, mcpServers: givenServers, spinOff, stackTools, repoTools, repoDir, reposDir, repoRoots, repoShared, secretsKey, useDocument, continueLater, steer, markPressing, vaultWrite, rerunBrain }) {
-  const mcpServers = spinOff && mode === 'thread' ? { ...(givenServers || {}), app: await buildAppServer({ spinOff, stackTools, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain }) } : givenServers;
-  const { query } = await import('@anthropic-ai/claude-agent-sdk');
-  const abortController = new AbortController();
-  if (signal) {
-    if (signal.aborted) abortController.abort();
-    else signal.addEventListener('abort', () => abortController.abort(), { once: true });
-  }
-
-  const disallowedTools = [...NEVER];
-  if (mode === 'extract') disallowedTools.push('WebSearch', 'WebFetch');
-  // A thread that can open a repo keeps the shell tools: the policy allows them only once
-  // a repo is open (tests, builds, running the app). Taking them away
-  // here would leave repo threads able to change code but never run it.
-  if (mode === 'thread' && !shell && !repoTools) disallowedTools.push('Bash', 'PowerShell');
-
-  // "plain" is Claude with no tools and no vault: text in, text out. "lookup" adds the web.
-  const plain = mode === 'plain' || mode === 'lookup';
-  const web = mode === 'lookup' ? ['WebSearch', 'WebFetch'] : [];
-  const google = Boolean(mcpServers?.google);
-  const options = plain ? {
-    cwd,
-    abortController,
-    settingSources: [],
-    systemPrompt: systemAppend,
-    tools: web,
-    permissionMode: 'default',
-    canUseTool: async (name, input) => (web.includes(name) ? allow(input) : deny(`${name} is not available here.`)),
-    persistSession: false,
-  } : {
-    cwd,
-    abortController,
-    includePartialMessages: true,
-    // 'project' loads the vault's CLAUDE.md. The user's own Claude Code settings,
-    // plugins and MCP servers stay out, so a thread behaves the same every time.
-    settingSources: ['project'],
-    systemPrompt: { type: 'preset', preset: 'claude_code', append: systemAppend },
-    permissionMode: 'default',
-    canUseTool: buildPolicy({ mode, cwd, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, google, repoDir, reposDir, repoRoots, repoShared, secretsKey: mode === 'thread' ? secretsKey : '', vaultWrite: mode === 'thread' && Boolean(vaultWrite) }),
-    additionalDirectories: [artifactsDir, workDir, ...(readDirs || [])].filter(Boolean),
-    disallowedTools,
-  };
-  if (!plain && mcpServers) options.mcpServers = mcpServers;
-  if (resume) options.resume = resume;
-  else if (title && !plain) options.title = title;
-  if (model) options.model = model;
-  if (effort && !plain) options.effort = effort;
-
-  // Background jobs Claude started (a render, a long build) keep the turn going: Claude
-  // Code wakes Claude when one ends. The SDK stops waiting for that after 10 minutes and
-  // closes the line to Claude Code, after which every tool call failed with "Stream
-  // closed" (22-11-2026, hour-long renders). Its ceiling goes up, and the line is kept open
-  // by the app itself until Claude Code says the session is idle (input() below).
-  //
-  // What still closed it (found 25-11-2026 with a real run): Claude Code does not say
-  // "idle" unless asked to, so the app took every reply for the end and closed the line
-  // while a job still ran. Any word from Claude before a job ended did that, and the next
-  // tool call after the job failed with "Stream closed". And "idle" itself comes right
-  // after the reply, jobs or not. So: the state reports are asked for, and the line closes
-  // only when the reply is in AND no background job is left (turnOver below).
-  if (!plain) options.env = { ...process.env, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(BG_WAIT_MS), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(options.env || {}) };
-
-  // The prompt as a stream that stays open while the turn runs: what Florian adds
-  // mid-turn ("Add") goes in here, and Claude reads it at its next step.
-  const queue = [];
-  let wake = null;
-  let closed = false;
-  const close = () => { closed = true; wake?.(); };
-  async function* input() {
-    yield { type: 'user', message: { role: 'user', content: prompt }, parent_tool_use_id: null, session_id: resume || '' };
-    while (true) {
-      while (queue.length) yield queue.shift();
-      if (closed) return;
-      await new Promise((r) => { wake = r; });
-      wake = null;
-    }
-  }
-  if (abortController.signal.aborted) close();
-  else abortController.signal.addEventListener('abort', close, { once: true });
-  if (steer) {
-    steer.push = (text) => {
-      if (closed || plain) return false;
-      queue.push({ type: 'user', message: { role: 'user', content: String(text) }, parent_tool_use_id: null, session_id: sessionId || resume || '', priority: 'next' });
-      resultSeen = false; // the session runs on with it
-      wake?.();
-      return true;
-    };
-  }
-
-  let sessionId = resume || null;
-  let text = '';
-  let lastText = '';
-  let error = '';
-  let sawDelta = false;
-  let usage = null;
-  let cost = 0;
-  let raw = ''; // the error as Claude Code worded it
-  let code = ''; // its kind, e.g. 'rate_limit'
-  let rejected = null; // the last limit Claude Code reported as reached
-  let context = 0; // how many tokens the conversation held at Claude's last step
-  let resultSeen = false; // Claude's reply is in and it has not started on anything since
-  let broken = ''; // set when the app ends the run itself: the line broke, or nothing moved
-  let lastAt = Date.now();
-  const began = Date.now();
-  const inFlight = new Set(); // tool calls Claude is waiting on
-  const outputs = new Map(); // tool_use_id -> the file a background command writes to
-  const taskFiles = new Map(); // task_id -> that file
-  const taskOfTool = new Map(); // tool_use_id -> the task it started
-  let background = [];
-  const reportBackground = () => onEvent?.({ type: 'background', tasks: background.map((t) => ({ ...t, outputFile: taskFiles.get(t.id) || '' })) });
-  const endRun = (why) => { if (broken) return; broken = why; log(`run ended by the app: ${why}`); abortController.abort(); };
-
-  // Nothing at all from Claude Code for a long time, while it waits on no tool and no
-  // background job: it hangs. Ended, so the app tries again (retry.js).
-  const watchdog = plain ? null : setInterval(() => {
-    const quiet = Date.now() - lastAt;
-    // The reply is in and the last background job has ended, but Claude Code did not wake
-    // Claude for it (it does within a second when it is going to): the turn is over.
-    if (turnOver({ resultSeen, background: background.length, inFlight: inFlight.size, queued: queue.length, quietMs: quiet })) close();
-    // Background jobs that never end (a watch nobody stopped) do not hold the turn forever.
-    const limit = background.length ? (resultSeen ? BG_WAIT_MS : Infinity) : inFlight.size ? WATCHDOG_TOOL_MS : WATCHDOG_MS;
-    if (quiet > limit) endRun(`No sign of life from Claude Code for ${Math.round(quiet / 60_000)} minutes, so the app ended the run.`);
-  }, 15_000);
-  watchdog?.unref?.();
-
-  try {
-  for await (const msg of query({ prompt: input(), options })) {
-    lastAt = Date.now();
-    if (msg.session_id && msg.session_id !== sessionId) {
-      sessionId = msg.session_id;
-      onEvent?.({ type: 'session', sessionId });
-    }
-    if (msg.type === 'system') {
-      if (msg.subtype === 'init' || (msg.subtype === 'session_state_changed' && msg.state !== 'idle')) {
-        // Claude Code starts on something again (a job ended and woke Claude, or he added
-        // a message): the reply seen before is no longer the last word.
-        resultSeen = false;
-      } else if (msg.subtype === 'session_state_changed') {
-        // Idle after the reply, and no job left that could wake Claude: the turn is over.
-        if (turnOver({ resultSeen, background: background.length, inFlight: inFlight.size, queued: queue.length, idle: true })) close();
-      } else if (msg.subtype === 'background_tasks_changed' && Array.isArray(msg.tasks)) {
-        background = msg.tasks.filter((t) => !t.ambient && !t.parent_task_id).map((t) => ({ id: t.task_id, description: t.description || t.task_type || 'a job', type: t.task_type || '' }));
-        reportBackground();
-      } else if (msg.subtype === 'task_started' && msg.tool_use_id) {
-        // The task and the tool result that names its file arrive in either order.
-        taskOfTool.set(msg.tool_use_id, msg.task_id);
-        if (outputs.has(msg.tool_use_id)) { taskFiles.set(msg.task_id, outputs.get(msg.tool_use_id)); reportBackground(); }
-      }
-      continue;
-    }
-    if (msg.type === 'rate_limit_event') {
-      // Which limit, and exactly when it lifts. A later "allowed" takes it back.
-      rejected = fromEvent(msg.rate_limit_info);
-      notePlanEvent(msg.rate_limit_info);
-    } else if (msg.type === 'stream_event') {
-      if (msg.parent_tool_use_id) continue; // a helper's own text is not shown
-      resultSeen = false; // Claude is writing again
-      const ev = msg.event;
-      if (ev.type === 'content_block_start' && ev.content_block?.type === 'text') {
-        lastText = '';
-        onEvent?.({ type: 'text-start' });
-      } else if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') {
-        sawDelta = true;
-        text += ev.delta.text;
-        lastText += ev.delta.text;
-        onEvent?.({ type: 'text', delta: ev.delta.text });
-      } else if (ev.type === 'content_block_start' && ev.content_block?.type === 'thinking') {
-        onEvent?.({ type: 'activity', text: 'Thinking' });
-      }
-    } else if (msg.type === 'assistant') {
-      if (msg.error) {
-        error = friendlyError(msg.error);
-        code = msg.error;
-        raw = (msg.message?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join(' ') || msg.error;
-      } else if (!msg.parent_tool_use_id) {
-        code = '';
-      }
-      // What Claude read for this step plus what it wrote: the size of the conversation now.
-      const u = !msg.parent_tool_use_id && msg.message?.usage;
-      if (u) context = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0);
-      for (const block of msg.message?.content || []) {
-        if (block.type === 'tool_use') {
-          if (!msg.parent_tool_use_id) inFlight.add(block.id);
-          const summary = describeTool(block.name, block.input, cwd);
-          onEvent?.({ type: 'tool-input', name: block.name, input: block.input || {} });
-          if (summary) onEvent?.({ type: 'tool', name: block.name, summary, helper: Boolean(msg.parent_tool_use_id) });
-        } else if (block.type === 'text' && !msg.parent_tool_use_id && !sawDelta) {
-          // No partial messages arrived for this block: show it whole.
-          text += block.text;
-          lastText = block.text;
-          onEvent?.({ type: 'text-start' });
-          onEvent?.({ type: 'text', delta: block.text });
-        }
-      }
-      sawDelta = false;
-    } else if (msg.type === 'user' && !msg.parent_tool_use_id) {
-      for (const block of Array.isArray(msg.message?.content) ? msg.message.content : []) {
-        if (block.type !== 'tool_result') continue;
-        inFlight.delete(block.tool_use_id);
-        const said = resultText(block.content);
-        // A command sent to the background says where its output goes.
-        const file = backgroundOutput(said);
-        if (file) {
-          outputs.set(block.tool_use_id, file);
-          const task = taskOfTool.get(block.tool_use_id);
-          if (task) { taskFiles.set(task, file); reportBackground(); }
-        }
-        // The line to Claude Code broke: nothing Claude does from here can work. The run
-        // ends as an error, and the app starts it again by itself (retry.js).
-        if (block.is_error && STREAM_CLOSED.test(said)) {
-          // Logged with what the app knew at that moment: why the line breaks is still open (24-11-2026).
-          log(`stream closed: "${said.slice(0, 200)}" after ${Math.round((Date.now() - began) / 1000)} s; reply seen: ${resultSeen}, input closed by the app: ${closed}, background jobs: ${background.length}, tools in flight: ${inFlight.size}`);
-          endRun('Stream closed: the line between the app and Claude Code broke mid-turn.');
-        }
-      }
-      onEvent?.({ type: 'tool-result' });
-    } else if (msg.type === 'result') {
-      resultSeen = true;
-      // Nothing runs in the background: the reply is the end. With a job still running the
-      // line stays open, Claude is woken when it ends, and the next reply comes back here.
-      if (turnOver({ resultSeen, background: background.length, inFlight: inFlight.size, queued: queue.length, idle: true })) close();
-      if (msg.is_error || msg.subtype !== 'success') {
-        raw = msg.result || (msg.errors || []).join(' ') || raw || msg.subtype;
-        error = friendlyError(raw);
-      } else {
-        // A turn whose last word was "limit reached" did not finish, whatever the result says.
-        if (code !== 'rate_limit') { error = ''; raw = ''; }
-        if (!lastText && msg.result) lastText = msg.result;
-      }
-      usage = msg.usage || null;
-      cost = msg.total_cost_usd || 0;
-    }
-  }
-  } catch (err) {
-    if (!broken) throw err;
-  } finally {
-    clearInterval(watchdog);
-    close();
-    if (steer) steer.push = () => false;
-  }
-  if (broken) return { sessionId, text, finalText: lastText, error: broken, aborted: false, usage, cost, limit: null, context };
-  const limit = error ? limitOf({ error: raw, code, seen: rejected }) : null;
-  return { sessionId, text, finalText: lastText, error, aborted: abortController.signal.aborted, usage, cost, limit, context };
-}
-
-const BG_WAIT_MS = 3 * 3600_000;
-const WATCHDOG_MS = 20 * 60_000;
-const WATCHDOG_TOOL_MS = 70 * 60_000; // a tool may run long (pi_shell up to 60 minutes)
-const STREAM_CLOSED = /stream closed|Tool permission (stream closed|request failed)/i;
-const WAKE_GRACE_MS = 30_000;
-
-// Whether the app may close its line to Claude Code: Claude's reply is in, he has nothing
-// waiting to go in, no tool call is open and no background job is left that would wake
-// Claude again. Right after the reply (or on "idle") that is enough. When the last job
-// ended after the reply, Claude Code wakes Claude within a second; only when nothing has
-// come for a while was there no wake, and the turn is over.
-export function turnOver({ resultSeen, background = 0, inFlight = 0, queued = 0, idle = false, quietMs = 0 }) {
-  if (!resultSeen || background || inFlight || queued) return false;
-  return idle || quietMs > WAKE_GRACE_MS;
-}
-
-// Where a command sent to the background writes its output, from what the tool said.
-export function backgroundOutput(said) {
-  const m = /Output is being written to:?\s*(\S+)/i.exec(said) || /((?:[A-Za-z]:[\\/]|\/)[^\s"'`]*?\.output)\b/.exec(said);
-  return m ? m[1].replace(/[.,;)`]+$/, '') : '';
-}
-
-function resultText(content) {
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) return content.map((c) => (typeof c === 'string' ? c : c?.text || '')).join(' ');
-  return '';
 }
 
 // ---------- a stand-in for Claude, for trying the app without an account ----------
@@ -795,7 +151,7 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
   }
 
   if (mode === 'extract') {
-    onEvent?.({ type: 'tool', name: 'Read', summary: 'Read CLAUDE.md' });
+    onEvent?.({ type: 'tool', name: 'Read', summary: 'Read AGENTS.md' });
     await sleep(150 * speed);
     const dir = path.join(cwd, fs.existsSync(path.join(cwd, 'Brain')) && !fs.existsSync(path.join(cwd, 'Core')) ? 'Brain' : 'Core');
     fs.mkdirSync(dir, { recursive: true });

@@ -1,6 +1,6 @@
 CARDS-RUN. This is the card run of Florian's inbox app. Nobody is watching: never ask a question and never wait. Today is {{today}}.
 
-You are in the app's clone of his vault, already up to date and read-only for you. Read `CLAUDE.md`, `Claude/Instructions.md`, `Claude/Finding Opportunities.md` and `Claude/Writing Mails.md` first.
+You are in the app's clone of his vault, already up to date and read-only for you. Read `AGENTS.md`, `Claude/Instructions.md`, `Claude/Finding Opportunities.md` and `Claude/Writing Mails.md` first.
 
 Your job has two parts: look at what is coming up in his calendar, and make up to {{count}} cards. If the number is 0, make no cards this time and only do the calendar part.
 

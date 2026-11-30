@@ -61,7 +61,12 @@ export function quickNames(quick = load().quick) {
   return quick.length ? quick.map((q) => q.id) : [...TIER_NAMES];
 }
 
+// Which AI runs the small jobs without tools (the queue, the router, digests, labels, the
+// daily report): Claude, or ChatGPT through Codex (providers/). Florian, 30-11-2026.
+export const BACKGROUND_PROVIDERS = ['claude', 'codex'];
+
 const DEFAULTS = {
+  background: 'claude',
   mood: '',
   model: 'opus',
   effort: 'high',
@@ -203,6 +208,7 @@ export function setState(patch) {
   if (MODELS.includes(patch.model)) next.model = patch.model;
   if (EFFORTS.includes(patch.effort)) next.effort = patch.effort;
   if (patch.tier === 'auto' || patch.tier === 'ask') next.tier = patch.tier;
+  if (BACKGROUND_PROVIDERS.includes(patch.background)) next.background = patch.background;
   if (Array.isArray(patch.quick)) next.quick = cleanQuick(patch.quick);
   if (typeof patch.askDefault === 'string' && Object.hasOwn(allTiers(next.quick), patch.askDefault)) next.askDefault = patch.askDefault;
   if (Number.isFinite(patch.mailLevel)) next.mailLevel = patch.mailLevel;

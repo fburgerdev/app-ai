@@ -3139,7 +3139,31 @@ function openSettings(tab = S.settingsTab) {
 
 // General: how the app looks on this device, what quick select starts on, and when it sends you to sleep.
 function fillGeneral(body) {
-  body.append(...lookFields(), ...tierFields(), ...sleepFields());
+  body.append(...lookFields(), ...tierFields(), ...backgroundFields(), ...sleepFields());
+}
+
+// Which AI runs the small jobs without tools: Claude, or ChatGPT through Codex
+// (server/providers/). Threads and brain updates stay on Claude.
+function backgroundFields() {
+  const now = S.settings.background || 'claude';
+  const note = h('p', { class: 'panel-note' }, 'The small jobs without tools: ordering the queue, picking a tier, digests, labels, the daily report. Threads and brain updates stay on Claude. Where ChatGPT is not signed in or at its limit, a job runs on Claude.');
+  const state = h('span', { class: 'status' });
+  const pick = h('select', { 'aria-label': 'Small jobs run on', onchange: (e) => {
+    S.settings = { ...S.settings, background: e.target.value };
+    api('PUT', '/api/settings', { background: e.target.value }).catch((err) => toast(err.message));
+    check();
+  } },
+  h('option', { value: 'claude', selected: now === 'claude' }, 'Claude'),
+  h('option', { value: 'codex', selected: now === 'codex' }, 'ChatGPT (Codex)'));
+  const check = () => {
+    if ((S.settings.background || 'claude') !== 'codex') { state.textContent = ''; return; }
+    state.textContent = 'checking…';
+    api('GET', '/api/providers').then((p) => {
+      state.textContent = p.codex?.signedIn ? 'signed in on this computer' : 'not signed in on this computer: run "npm run login -- codex" in the app\'s folder';
+    }).catch(() => { state.textContent = ''; });
+  };
+  check();
+  return [h('h3', { class: 'window-head' }, 'Small jobs run on ', state), note, h('div', { class: 'sleep-fields' }, pick)];
 }
 
 for (const b of els.settings.querySelectorAll('.window-tab')) b.addEventListener('click', () => openSettings(b.dataset.tab));

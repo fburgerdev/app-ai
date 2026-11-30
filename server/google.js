@@ -11,6 +11,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { GOOGLE_TOKEN_FILE, log } from './config.js';
+import { defineServer, defineTool } from './mcptools.js';
 
 const SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -489,8 +490,8 @@ export async function calendarCreate({ title, start, end, allDay, location, desc
 // `saveAttachment(file, { messageId, part })` keeps a downloaded attachment on the
 // thread's workbench and says where; without it there is no download tool.
 export async function buildGoogleServer({ onInvite, saveAttachment } = {}) {
-  const { createSdkMcpServer, tool } = await import('@anthropic-ai/claude-agent-sdk');
   const { z } = await import('zod');
+  const tool = defineTool;
   const reply = (value) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 1) }] });
   const guarded = (fn) => async (args) => {
     try {
@@ -499,7 +500,7 @@ export async function buildGoogleServer({ onInvite, saveAttachment } = {}) {
       return { content: [{ type: 'text', text: err.message }], isError: true };
     }
   };
-  return createSdkMcpServer({
+  return defineServer({
     name: 'google',
     version: '1.0.0',
     instructions: 'Florian\'s Gmail and Google Calendar. Mail can be searched and read here. A mail to send is written as a file; Florian puts it into Gmail or sends it himself with the buttons on that file.',
@@ -508,7 +509,7 @@ export async function buildGoogleServer({ onInvite, saveAttachment } = {}) {
         { query: z.string(), max: z.number().int().min(1).max(25).optional() }, guarded(gmailSearch)),
       tool('gmail_read_thread', 'Read every message of one mail thread, oldest first. A message with files lists them under `attachments` (part, name, type, size; `inline` for pictures inside the text, like a logo).',
         { threadId: z.string() }, guarded(gmailReadThread)),
-      ...(saveAttachment ? [tool('gmail_download_attachment', 'Download one attachment of a mail onto this thread\'s workbench, to read it (PDFs and images with Read, Word and Excel with a script), run a script on it, or hand it to Florian with show_file. The messageId and part come from gmail_read_thread. Download only what the task needs.',
+      ...(saveAttachment ? [tool('gmail_download_attachment', 'Download one attachment of a mail onto this thread\'s workbench, to read it (PDFs and images with your file-reading tool, Word and Excel with a script), run a script on it, or hand it to Florian with show_file. The messageId and part come from gmail_read_thread. Download only what the task needs.',
         { messageId: z.string(), part: z.string() }, guarded(async ({ messageId, part }) => saveAttachment(await gmailAttachment({ messageId, part }), { messageId, part })))] : []),
       tool('calendar_list', 'List the entries in Florian\'s calendar between two moments (ISO 8601).',
         { from: z.string(), to: z.string(), query: z.string().optional(), max: z.number().int().min(1).max(100).optional() }, guarded(calendarList)),

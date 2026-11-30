@@ -1,6 +1,6 @@
 This is one part of a "prune brain" pass that Florian scheduled to run at night on his Raspberry Pi. He is asleep: never ask a question during the run and never wait for an answer. Today is {{today}}.
 
-You are in the app's clone of his vault, already brought up to GitHub's state. Read `CLAUDE.md` and `Claude/Instructions.md` before anything else: "Prune Brain" there is the workflow you are running, and "What a Core file is for", "Stale Information in Core" and "Attribution: who said what" are the rules every edit follows.
+You are in the app's clone of his vault, already brought up to GitHub's state. Read `AGENTS.md` and `Claude/Instructions.md` before anything else: "Prune Brain" there is the workflow you are running, and "What a Core file is for", "Stale Information in Core" and "Attribution: who said what" are the rules every edit follows.
 
 ## This part
 
