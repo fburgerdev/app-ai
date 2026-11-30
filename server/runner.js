@@ -73,7 +73,7 @@ export function runPending(threadId) {
 // thrown away and the conversation stays unfiled, so the next brain update files it.
 
 const FILING_PROMPT = [
-  '[The app: this is the thread of a brain update (or of the night prune), so unlike other threads this turn writes the vault itself. What Florian says below answers the update\'s questions, corrects it, or adds something. File it now, directly in the vault (the folder you work in), with Write and Edit, under the vault\'s rules in `Claude/Instructions.md`: attribution, edit in place, and the four action files only with his confirmation; his answer to a question that proposed a line is that confirmation.',
+  '[The app: this is the thread of a brain update (or of the night prune), so unlike other threads this turn writes the vault itself. What Florian says below answers the update\'s questions, corrects it, or adds something. File it now, directly in the vault (the folder you work in), with your file tools, under the vault\'s rules in `Claude/Instructions.md`: attribution, edit in place, and the four action files only with his confirmation; his answer to a question that proposed a line is that confirmation.',
   '`Threads/` and `Archive/` are not yours to edit. You cannot move or delete files here; if something needs that, say so in one line and leave it for the next brain update. Do not commit or push: the app commits and pushes when this turn ends.',
   'If he wants the update run again ("retry", "try again"), call run_brain_update_again and end the turn. If he asks you to look into why it failed, do that like any thread (open the app\'s repo to fix code).',
   'Reply in one short sentence, plus a question only if one is still open. Do not say that the next brain update will file it: this turn does.]',
@@ -149,7 +149,7 @@ export function titleFrom(text) {
 function promptFor(threadId, text, files) {
   if (!files?.length) return text;
   const lines = files.map((f) => `- ${path.join(store.uploadsDir(threadId), f.name)}`);
-  return `${text || '(no text, only the files)'}\n\n[Florian attached ${files.length === 1 ? 'this file' : 'these files'} to his message. Read ${files.length === 1 ? 'it' : 'them'} with the Read tool; images and PDFs can be read too:\n${lines.join('\n')}\n]`;
+  return `${text || '(no text, only the files)'}\n\n[Florian attached ${files.length === 1 ? 'this file' : 'these files'} to his message. Read ${files.length === 1 ? 'it' : 'them'} with your file-reading tool; images and PDFs can be read too:\n${lines.join('\n')}\n]`;
 }
 
 // Florian sends a message. Returns the stored message.
