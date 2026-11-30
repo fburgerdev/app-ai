@@ -36,7 +36,7 @@ import { areaOfProject, areaRanks, repoOf } from './projects.js';
 import { gmailLink } from './mailhistory.js';
 import { redact } from './secrets.js';
 import { readPad, writePad } from './state.js';
-import { dateDMY, dateTimeDMY, readPrompt } from './util.js';
+import { dateDMY, dateTimeDMY, readPrompt, replaceFile } from './util.js';
 
 const execFileP = promisify(execFile);
 const DIR = path.join(DATA_DIR, 'reports');
@@ -79,7 +79,7 @@ function writeReport(day, report) {
   fs.mkdirSync(DIR, { recursive: true });
   const tmp = `${fileOf(day)}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, `${JSON.stringify(report, null, 2)}\n`);
-  fs.renameSync(tmp, fileOf(day));
+  replaceFile(tmp, fileOf(day));
 }
 function savedDays() {
   try { return fs.readdirSync(DIR).map((n) => /^(\d{4}-\d{2}-\d{2})\.json$/.exec(n)?.[1]).filter(Boolean); } catch { return []; }

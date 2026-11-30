@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { THREADS_DIR, log } from './config.js';
+import { replaceFile } from './util.js';
 
 export const events = new EventEmitter();
 events.setMaxListeners(100);
@@ -35,7 +36,7 @@ const versionsDir = (id) => path.join(threadDir(id), 'versions');
 function writeJson(file, value) {
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
-  fs.renameSync(tmp, file);
+  replaceFile(tmp, file);
 }
 
 function readJson(file, fallback) {
@@ -543,7 +544,7 @@ export function pruneArtifacts(id) {
     const kept = readMessages(id).map((m) => (m.parts ? { ...m, parts: m.parts.filter((p) => p.type !== 'artifact' || !gone.has(p.name)) } : m));
     const tmp = `${messagesFile(id)}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, kept.map((m) => JSON.stringify(m)).join('\n') + (kept.length ? '\n' : ''));
-    fs.renameSync(tmp, messagesFile(id));
+    replaceFile(tmp, messagesFile(id));
     log(`thread ${id}: ${drop.length} files a script had left were taken out of the shown files`);
     // Marked only when something was done: a thread with nothing to tidy is not
     // written at all (looking again at the next start costs one small read).

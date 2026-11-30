@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './config.js';
+import { replaceFile } from './util.js';
 
 const DIR = path.join(DATA_DIR, 'drafts');
 const KEEP_EMPTY = 30 * 24 * 3600_000; // how long an emptied draft is remembered
@@ -56,7 +57,7 @@ export function putDraft(key, text, at = Date.now()) {
   fs.mkdirSync(DIR, { recursive: true });
   const tmp = `${fileOf(key)}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify({ text, at }));
-  fs.renameSync(tmp, fileOf(key));
+  replaceFile(tmp, fileOf(key));
   return { text, at };
 }
 

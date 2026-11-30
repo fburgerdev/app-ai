@@ -5,6 +5,24 @@ import { buildPolicy, describeTool, shortCommand, startsIn } from '../server/age
 import { diffWords } from '../public/diff.js';
 import { parseRanks } from '../server/projects.js';
 import { IGNORE, clearStaleLock, pushTakingIn, whenUnlocked } from '../server/datasync.js';
+import { replaceFile } from '../server/util.js';
+
+test('saving a file: a target another program holds for a moment is tried again', () => {
+  const held = (code) => Object.assign(new Error(`${code}: operation not permitted, rename`), { code });
+  let calls = 0;
+  const waits = [];
+  const rename = () => { calls += 1; if (calls < 4) throw held(calls === 2 ? 'EBUSY' : 'EPERM'); };
+  replaceFile('a.tmp', 'a.json', { rename, wait: (ms) => waits.push(ms) });
+  assert.equal(calls, 4);
+  assert.deepEqual(waits, [20, 40, 80]);
+  // It gives up after its tries, and at once on any other error.
+  calls = 0;
+  assert.throws(() => replaceFile('a.tmp', 'a.json', { rename: () => { calls += 1; throw held('EPERM'); }, tries: 3, wait: () => {} }), /EPERM/);
+  assert.equal(calls, 3);
+  calls = 0;
+  assert.throws(() => replaceFile('a.tmp', 'a.json', { rename: () => { calls += 1; throw held('ENOENT'); }, wait: () => {} }), /ENOENT/);
+  assert.equal(calls, 1);
+});
 
 test('saving state: losing the race to the other computer twice still saves', async () => {
   let sends = 0;
