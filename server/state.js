@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './config.js';
 import { events } from './store.js';
+import { replaceFile } from './util.js';
 
 const FILE = path.join(DATA_DIR, 'state.json');
 
@@ -221,7 +222,7 @@ export function setState(patch) {
   state = next;
   const tmp = `${FILE}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n');
-  fs.renameSync(tmp, FILE);
+  replaceFile(tmp, FILE);
   events.emit('state', getState());
   return getState();
 }
@@ -255,6 +256,6 @@ export function writePad(name, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, String(text));
-  fs.renameSync(tmp, file);
+  replaceFile(tmp, file);
   return true;
 }

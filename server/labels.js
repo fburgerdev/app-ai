@@ -11,6 +11,7 @@ import path from 'node:path';
 import { DATA_DIR, log } from './config.js';
 import { runAgent } from './agent.js';
 import { events } from './store.js';
+import { replaceFile } from './util.js';
 
 const FILE = path.join(DATA_DIR, 'someday-labels.json');
 let config;
@@ -72,6 +73,6 @@ async function make(texts) {
   if (!made) return 0;
   const tmp = `${FILE}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(all, null, 2) + '\n');
-  fs.renameSync(tmp, FILE);
+  replaceFile(tmp, FILE);
   return made;
 }

@@ -4,6 +4,27 @@ import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+// Puts a freshly written temp file in the place of the real one. On Windows the rename
+// fails (EPERM, EBUSY, EACCES) while anything else holds the target open for a moment: a
+// virus scanner, the search indexer, a git or a script reading it. That passes within
+// milliseconds, so it is tried again for about two seconds before it counts as an error;
+// a turn once failed over it (30-11-2026).
+const HELD = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+export function replaceFile(tmp, file, { rename = fs.renameSync, tries = 12, wait = pause } = {}) {
+  for (let n = 1; ; n += 1) {
+    try {
+      return rename(tmp, file);
+    } catch (err) {
+      if (!HELD.has(err.code) || n >= tries) {
+        try { fs.unlinkSync(tmp); } catch { /* nothing left to clear away */ }
+        throw err;
+      }
+      wait(Math.min(20 * 2 ** (n - 1), 300));
+    }
+  }
+}
+
 const pad = (n) => String(n).padStart(2, '0');
 
 // The vault writes dates as DD-MM-YYYY, so the app does too.
