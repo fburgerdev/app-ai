@@ -11,6 +11,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { GOOGLE_TOKEN_FILE, log } from './config.js';
+import { defineServer, defineTool } from './mcptools.js';
 
 const SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -489,8 +490,8 @@ export async function calendarCreate({ title, start, end, allDay, location, desc
 // `saveAttachment(file, { messageId, part })` keeps a downloaded attachment on the
 // thread's workbench and says where; without it there is no download tool.
 export async function buildGoogleServer({ onInvite, saveAttachment } = {}) {
-  const { createSdkMcpServer, tool } = await import('@anthropic-ai/claude-agent-sdk');
   const { z } = await import('zod');
+  const tool = defineTool;
   const reply = (value) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 1) }] });
   const guarded = (fn) => async (args) => {
     try {
@@ -499,7 +500,7 @@ export async function buildGoogleServer({ onInvite, saveAttachment } = {}) {
       return { content: [{ type: 'text', text: err.message }], isError: true };
     }
   };
-  return createSdkMcpServer({
+  return defineServer({
     name: 'google',
     version: '1.0.0',
     instructions: 'Florian\'s Gmail and Google Calendar. Mail can be searched and read here. A mail to send is written as a file; Florian puts it into Gmail or sends it himself with the buttons on that file.',

@@ -124,7 +124,7 @@ test('a thread keeps a download on its workbench, once, and the update gets it e
 test('the download tool is offered only where there is a workbench to save to', async () => {
   const names = async (opts) => {
     const server = await google.buildGoogleServer(opts);
-    return Object.keys(server.instance._registeredTools);
+    return server.tools.map((t) => t.name);
   };
   const withSave = await names({ saveAttachment: async () => ({}) });
   const without = await names();
