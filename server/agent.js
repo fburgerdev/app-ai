@@ -8,7 +8,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, log } from './config.js';
 import { noteLimit } from './limits.js';
-import { getProvider } from './providers/index.js';
+import { getProvider, chooseProvider, DEFAULT_PROVIDER } from './providers/index.js';
+import { getState as loadState } from './state.js';
+
+// Which provider the small jobs run on (Settings → General). Claude if it cannot be read.
+function backgroundSetting() {
+  try { return loadState().background || DEFAULT_PROVIDER; } catch { return DEFAULT_PROVIDER; }
+}
 import { friendlyError } from './providers/claude.js';
 
 // Kept here so the app and its tests find them where they always were.
@@ -25,21 +31,31 @@ export { turnOver, backgroundOutput } from './providers/claude.js';
  */
 export async function runAgent(params) {
   const started = Date.now();
-  // The stand-in, or the provider the turn asks for (Claude unless it names another).
-  const provider = params.fake ? null : getProvider(params.provider);
-  const run = provider ? provider.run : runFake;
+  // The stand-in, or the provider the turn asks for: the one it names, else ChatGPT for
+  // the small jobs when Settings say so, else Claude.
+  let provider = params.fake ? null : getProvider(chooseProvider({ provider: params.provider, mode: params.mode, background: params.fake ? '' : backgroundSetting() }).name);
   try {
-    const out = await run(params);
+    let out = await (provider ? provider.run(params) : runFake(params));
+    // Chosen by the setting, but ChatGPT cannot run on this computer (not signed in, not
+    // installed) or is at its limit: the job is done on Claude rather than not at all.
+    if (out.unavailable && provider.name !== DEFAULT_PROVIDER && !params.provider) {
+      log(`${provider.label} is not available here (${out.error}); this ${params.mode} job runs on Claude`);
+      provider = getProvider(DEFAULT_PROVIDER);
+      out = await provider.run(params);
+    }
     const durationMs = Date.now() - started;
     // The stand-in reports a made-up amount, so the usage view has something to show.
     const usage = out.usage || (params.fake ? { input_tokens: 1200, output_tokens: Math.ceil((out.text || '').length / 4) } : null);
     // The SDK's price is the session's total so far; usage.js takes the earlier runs off.
     // Only a real run that keeps its session can be carried on, so only those are tracked.
     const kept = !params.fake && params.mode !== 'plain' && params.mode !== 'lookup';
-    recordUsage({ kind: params.usageKind || params.mode, model: params.model, usage, cost: out.cost || (params.fake ? 0.01 : 0), durationMs, sessionId: kept ? out.sessionId || '' : '', resumed: Boolean(params.resume) });
+    recordUsage({ kind: params.usageKind || params.mode, model: out.model || params.model, provider: provider?.name, usage, cost: out.cost || (params.fake ? 0.01 : 0), durationMs, sessionId: kept ? out.sessionId || '' : '', resumed: Boolean(params.resume) });
     provider?.afterRun?.();
-    if (out.limit && !out.aborted) noteLimit(out.limit);
-    else if (!out.error && !out.aborted) noteLimit(null);
+    // The limits the app holds work for (limits.js) are Claude's; another provider's run
+    // neither sets nor lifts them.
+    const claudes = !provider || provider.name === DEFAULT_PROVIDER;
+    if (claudes && out.limit && !out.aborted) noteLimit(out.limit);
+    else if (claudes && !out.error && !out.aborted) noteLimit(null);
     return { ...out, durationMs };
   } catch (err) {
     if (params.signal?.aborted) {
@@ -47,7 +63,7 @@ export async function runAgent(params) {
     }
     log(`agent error: ${err.stack || err.message}`);
     const limit = provider?.limitFromError?.(err.message) || null;
-    if (limit) noteLimit(limit);
+    if (limit && (!provider || provider.name === DEFAULT_PROVIDER)) noteLimit(limit);
     return { sessionId: params.resume || null, text: '', error: provider ? provider.friendlyError(err.message) : err.message, aborted: false, limit, durationMs: Date.now() - started };
   }
 }

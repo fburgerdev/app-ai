@@ -8,9 +8,9 @@ import { toSdkServers } from '../server/providers/claude.js';
 import { buildAppServer } from '../server/apptools.js';
 import * as google from '../server/google.js';
 
-test('Claude is the default provider, and an unknown one is refused by name', () => {
+test('Claude is the default provider, ChatGPT the second, and an unknown one is refused by name', () => {
   assert.equal(DEFAULT_PROVIDER, 'claude');
-  assert.deepEqual(providerNames(), ['claude']);
+  assert.deepEqual(providerNames(), ['claude', 'codex']);
   const claude = getProvider();
   assert.equal(claude.name, 'claude');
   for (const fn of ['run', 'friendlyError', 'afterRun', 'limitFromError', 'modelFor']) assert.equal(typeof claude[fn], 'function', fn);

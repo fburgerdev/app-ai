@@ -60,7 +60,7 @@ function readSessions() {
   try { return JSON.parse(fs.readFileSync(SESSIONS, 'utf8')); } catch { return {}; }
 }
 
-export function record({ kind, model, usage, cost, durationMs, sessionId = '', resumed = false }) {
+export function record({ kind, model, provider = '', usage, cost, durationMs, sessionId = '', resumed = false }) {
   if (!usage && !cost) return;
   const u = usage || {};
   const line = {
@@ -68,6 +68,7 @@ export function record({ kind, model, usage, cost, durationMs, sessionId = '', r
     in: u.input_tokens || 0, out: u.output_tokens || 0,
     cacheRead: u.cache_read_input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0,
     cost: Number(cost) || 0, ms: durationMs || 0, v: 2,
+    ...(provider && provider !== 'claude' ? { provider } : {}),
   };
   if (sessionId) {
     try {
