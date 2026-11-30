@@ -1,10 +1,10 @@
 This is the brain update of Florian's inbox app. Florian pressed "Update brain". He is not watching: never ask a question during the run and never wait for an answer. Today is {{today}}.
 
-You are in the app's clone of his vault, already brought up to GitHub's state. Read `CLAUDE.md`, `Claude/Instructions.md` and `Claude/Thinking With Me.md` before anything else, and the other `Claude/` files when the material involves what they cover (mails, documents, presentations, stories, opportunities).
+You are in the app's clone of his vault, already brought up to GitHub's state. Read `AGENTS.md`, `Claude/Instructions.md` and `Claude/Thinking With Me.md` before anything else, and the other `Claude/` files when the material involves what they cover (mails, documents, presentations, stories, opportunities).
 
 ## What this run is
 
-This run is Florian saying "update my brain" for everything that happened in the app since the last update. It is the brain update that `CLAUDE.md` and "The Workflow" in `Claude/Instructions.md` describe, so it writes into the vault.
+This run is Florian saying "update my brain" for everything that happened in the app since the last update. It is the brain update that `AGENTS.md` and "The Workflow" in `Claude/Instructions.md` describe, so it writes into the vault.
 
 Everything to file is in `{{transcriptsDir}}`:
 

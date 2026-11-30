@@ -80,7 +80,7 @@ export async function run({ prompt, cwd, resume, systemAppend, model, effort, mo
     cwd,
     abortController,
     includePartialMessages: true,
-    // 'project' loads the vault's CLAUDE.md. The user's own Claude Code settings,
+    // 'project' loads the vault's CLAUDE.md (which imports AGENTS.md). The user's own Claude Code settings,
     // plugins and MCP servers stay out, so a thread behaves the same every time.
     settingSources: ['project'],
     systemPrompt: { type: 'preset', preset: 'claude_code', append: systemAppend },

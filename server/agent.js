@@ -135,7 +135,7 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
   }
 
   if (mode === 'extract') {
-    onEvent?.({ type: 'tool', name: 'Read', summary: 'Read CLAUDE.md' });
+    onEvent?.({ type: 'tool', name: 'Read', summary: 'Read AGENTS.md' });
     await sleep(150 * speed);
     const dir = path.join(cwd, fs.existsSync(path.join(cwd, 'Brain')) && !fs.existsSync(path.join(cwd, 'Core')) ? 'Brain' : 'Core');
     fs.mkdirSync(dir, { recursive: true });
