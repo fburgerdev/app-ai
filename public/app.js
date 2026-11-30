@@ -1447,8 +1447,11 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
   const mail = parseMail(text);
   const sent = info?.mail?.sentAt;
   const latest = info?.versions.at(-1)?.v || 1;
-  const field = (label, key) => h('label', { class: 'mail-field' }, h('span', {}, label),
-    h('input', { type: 'text', value: mail[key], disabled: Boolean(sent), spellcheck: 'false', oninput: (e) => { mail[key] = e.target.value; changed(); } }));
+  const field = (label, key, placeholder = '') => h('label', { class: 'mail-field' }, h('span', {}, label),
+    h('input', { type: 'text', value: mail[key], placeholder, disabled: Boolean(sent), spellcheck: 'false', oninput: (e) => { mail[key] = e.target.value; changed(); } }));
+  // Without a `from:` line Gmail sends from the connected account, so that is what the card shows.
+  const account = S.connections?.google?.email || '';
+  const sender = () => mail.from.trim() || account || 'your Gmail account';
   const body = h('textarea', { class: 'mail-body', rows: '4', disabled: Boolean(sent), spellcheck: 'true', oninput: (e) => { mail.body = e.target.value; grow(e.target); changed(); } });
   body.value = mail.body;
   keepGrown(body);
@@ -1522,7 +1525,7 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
     }
     if (confirming) {
       actions.replaceChildren(
-        h('span', { class: 'mail-confirm' }, `Send to ${mail.to || '(no recipient)'} with the subject “${mail.subject}”${mail.attach.length ? ` and ${plural(mail.attach.length, 'file', 'files')} attached` : ''}?`),
+        h('span', { class: 'mail-confirm' }, `Send from ${sender()} to ${mail.to || '(no recipient)'}${mail.cc.trim() ? `, cc ${mail.cc.trim()}` : ''}${mail.bcc.trim() ? `, bcc ${mail.bcc.trim()}` : ''} with the subject “${mail.subject}”${mail.attach.length ? ` and ${plural(mail.attach.length, 'file', 'files')} attached` : ''}?`),
         h('button', { class: 'btn btn-send', type: 'button', onclick: () => act('send', 'Sent.') }, 'Send now'),
         h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => drawActions(false) }, 'Cancel'),
       );
@@ -1544,7 +1547,8 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
   }
   drawActions();
   const el = h('div', { class: `mail${sent ? ' is-sent' : ''}`, dataset: { name } },
-    field('To', 'to'), field('Subject', 'subject'), attached, body, actions);
+    field('From', 'from', account || 'your Gmail account'), field('To', 'to'), field('Cc', 'cc', 'nobody'),
+    mail.bcc ? field('Bcc', 'bcc') : null, field('Subject', 'subject'), attached, body, actions);
   requestAnimationFrame(() => grow(body));
   return el;
 }
@@ -3025,7 +3029,12 @@ async function showArtifact(panel) {
       text = await (await fetch(url)).text();
       if (S.panel !== panel) return;
       // A mail is shown without its header lines; they are on the card.
-      const shown = (t) => (parseMail(t) ? `To: ${parseMail(t).to}\nSubject: ${parseMail(t).subject}\n\n${parseMail(t).body}` : t);
+      const shown = (t) => {
+        const m = parseMail(t);
+        if (!m) return t;
+        const head = [m.from && `From: ${m.from}`, `To: ${m.to}`, m.cc && `Cc: ${m.cc}`, m.bcc && `Bcc: ${m.bcc}`, `Subject: ${m.subject}`].filter(Boolean);
+        return `${head.join('\n')}\n\n${m.body}`;
+      };
       if (panel.diff && v > versions[0]) {
         const prev = versions[versions.indexOf(v) - 1];
         const before = await (await fetch(`/api/threads/${threadId}/artifact?name=${encodeURIComponent(name)}&v=${prev}`)).text();

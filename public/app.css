@@ -1017,6 +1017,7 @@ a.wikilink-path code { color: var(--work); text-decoration: underline dashed rgb
 .mail-field { display: flex; align-items: baseline; gap: 10px; padding: 0 14px; border-bottom: 1px solid var(--line); }
 .mail-field span { flex: none; width: 3.6em; color: var(--faint); font-size: 12.5px; }
 .mail-field input { flex: 1; min-width: 0; border: 0; background: none; padding: 9px 0; color: var(--bright); font-weight: 550; }
+.mail-field input::placeholder { color: var(--faint); font-weight: 400; opacity: 1; }
 .mail-field input:focus, .mail-body:focus, .card-text:focus, .pad:focus { outline: none; }
 .mail-field:focus-within { border-bottom-color: var(--you); }
 .mail-attach { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 7px 14px; border-bottom: 1px solid var(--line); }
