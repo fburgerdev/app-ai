@@ -9,8 +9,21 @@ if not exist node_modules (
   call npm install
 )
 set "OPEN=--open"
+set "RESTARTS=0"
 :run
-node server\index.js %OPEN%
+rem By its full path, so its command line names app-ai\server and a command that stops
+rem other node servers can tell it apart.
+node "%~dp0server\index.js" %OPEN%
+set "CODE=%errorlevel%"
 rem 75: the app took a new version from GitHub and wants to be started again.
-if "%errorlevel%"=="75" ( set "OPEN=" & goto run )
+if "%CODE%"=="75" ( set "OPEN=" & goto run )
+rem 0 is a stop on purpose (or the app already running). Anything else (a crash, or the
+rem process stopped from outside) starts it again after a pause, up to 20 times.
+if not "%CODE%"=="0" if %RESTARTS% lss 20 (
+  set /a RESTARTS+=1
+  echo The app stopped unexpectedly ^(code %CODE%^); starting it again in 5 seconds...
+  ping -n 6 127.0.0.1 >nul
+  set "OPEN="
+  goto run
+)
 pause

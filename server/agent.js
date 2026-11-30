@@ -36,6 +36,25 @@ const REPO_FORBIDDEN = [
   [/\bgh\b[^|;&\n]*\b(repo\s+(delete|rename|archive)|pr\s+(merge|create))/, 'Use the app\'s GitHub tools; deleting a repo is not possible at all.'],
 ];
 
+// The app is a node.exe like every dev server a thread starts, so a command that stops
+// processes by name or by a pattern over all of them stops the app too, and every turn
+// with it. On 30-11-2026 a thread cleaned up its test server with "every node.exe whose
+// command line has server\index.js, except app-ai\server", and the app (started as the
+// relative "node server\index.js") went down three times. So a thread stops only what it
+// started: by the PID it got, or by the port it listens on, never the app's own ports.
+const OWN_PORTS = [4317, 4400, 4600]; // the app, Video Kit, Code Kit (config.js, videokit.js, codekit.js)
+const KILL_VERB = /\b(Stop-Process|spps|taskkill|pkill|killall|kill)\b|\.Kill\s*\(|\bTerminate\s*\(|\bcall\s+terminate\b/i;
+const BROAD_SELECT = /\b(Win32_Process|Get-WmiObject|gwmi|Get-CimInstance|gcim|Get-Process|gps|ps|tasklist|wmic|pgrep|pidof)\b|\/IM\b|-(Process)?Name\b|\bpkill\b|\bkillall\b/i;
+const STOP_RIGHT = 'Stop only the process you started: by the PID you got when you started it (PowerShell: $p = Start-Process node -ArgumentList ... -PassThru, later Stop-Process -Id $p.Id; Bash: cmd & echo $! , later kill <pid>), or by the port it listens on (Get-NetTCPConnection -LocalPort <port> -State Listen). Never by name or by searching all processes: Florian\'s app is a node.exe too, and stopping it ends every running turn.';
+export function killRefusal(command, { ports = OWN_PORTS, pid = process.pid } = {}) {
+  const c = String(command || '');
+  if (!KILL_VERB.test(c)) return null;
+  if (BROAD_SELECT.test(c)) return `That would stop processes by name or by a search over all of them, which takes down Florian's app. ${STOP_RIGHT}`;
+  const own = [...ports, pid].find((n) => new RegExp(`(^|\\D)${n}(\\D|$)`).test(c));
+  if (own) return `${own} is the app itself (or its Video Kit or Code Kit); a thread never stops it. ${STOP_RIGHT}`;
+  return null;
+}
+
 function isInside(file, root) {
   const rel = path.relative(path.resolve(root), path.resolve(file));
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
@@ -140,6 +159,8 @@ export function buildPolicy({ mode, cwd, artifactsDir, workDir = '', readDirs = 
 
     if (SHELL_TOOLS.has(toolName)) {
       if (mode === 'thread') {
+        const killing = killRefusal(input.command);
+        if (killing && (toolName === 'Bash' || toolName === 'PowerShell')) return deny(killing);
         const repo = repoDir();
         if (repo) {
           const command = String(input.command || '');

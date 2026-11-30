@@ -11,9 +11,12 @@ set "OUT=%DATA%\startup.txt"
 echo %date% %time% starting > "%OUT%"
 git pull --ff-only -q >> "%OUT%" 2>&1
 call npm install --no-audit --no-fund >> "%OUT%" 2>&1
+set "RESTARTS=0"
 :run
 echo %date% %time% app starts >> "%OUT%"
-node server\index.js >> "%OUT%" 2>&1
+rem By its full path, so its command line names app-ai\server and a command that stops
+rem other node servers can tell it apart.
+node "%CD%\server\index.js" >> "%OUT%" 2>&1
 set "CODE=%errorlevel%"
 if "%CODE%"=="75" goto run
 if exist "%DATA%\update-prev.txt" (
@@ -26,3 +29,10 @@ if exist "%DATA%\update-prev.txt" (
   goto run
 )
 echo %date% %time% app stopped with code %CODE% >> "%OUT%"
+rem 0 is a stop on purpose (or the app already running). Anything else (a crash, or the
+rem process stopped from outside) starts it again after a pause, up to 20 times.
+if not "%CODE%"=="0" if %RESTARTS% lss 20 (
+  set /a RESTARTS+=1
+  ping -n 6 127.0.0.1 >nul
+  goto run
+)
