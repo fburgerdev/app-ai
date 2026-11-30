@@ -414,18 +414,47 @@ test('Auto does not step down to the cheaper model while a big conversation is s
   const { stickyTier } = await import('../server/runner.js');
   const now = 1_800_000_000_000;
   const warm = { sessionId: 's', lastTier: 'extra', turnEndedAt: now - 10 * 60_000, contextTokens: 300_000 };
-  // Fable to Opus would read the whole conversation again: Fable's lowest tier instead.
-  assert.equal(stickyTier('cheap', warm, now), 'high');
-  assert.equal(stickyTier('default', warm, now), 'high');
-  // The effort moves freely, and stepping up is what the message asks for.
-  assert.equal(stickyTier('high', warm, now), 'high');
+  // Fable to Opus would read the whole conversation again: it stays on Fable.
+  assert.equal(stickyTier('cheap', warm, now), 'extra');
+  assert.equal(stickyTier('default', warm, now), 'extra');
+  // Opus to Haiku the same: Opus's lowest tier instead. The effort moves freely.
+  assert.equal(stickyTier('cheap', { ...warm, lastTier: 'high' }, now), 'default');
+  assert.equal(stickyTier('default', { ...warm, lastTier: 'high' }, now), 'default');
+  // Stepping up is what the message asks for.
   assert.equal(stickyTier('extra', { ...warm, lastTier: 'low' }, now), 'extra');
-  assert.equal(stickyTier('cheap', { ...warm, lastTier: 'default' }, now), 'cheap');
+  assert.equal(stickyTier('high', { ...warm, lastTier: 'cheap' }, now), 'high');
   // Nothing to keep: after an hour, in a short conversation, or in a new one.
   assert.equal(stickyTier('cheap', { ...warm, turnEndedAt: now - 70 * 60_000 }, now), 'cheap');
   assert.equal(stickyTier('cheap', { ...warm, contextTokens: 8000 }, now), 'cheap');
   assert.equal(stickyTier('cheap', { ...warm, sessionId: null }, now), 'cheap');
   assert.equal(stickyTier('cheap', { lastTier: 'extra', sessionId: 's' }, now), 'cheap', 'a thread from before this was measured');
+});
+
+test('Auto puts the hardest work on Fable only with room in the plan, or overnight', async () => {
+  const { fableOpen, withFable, inSleep } = await import('../server/runner.js');
+  const { TIERS } = await import('../server/state.js');
+  assert.deepEqual(['cheap', 'low', 'default', 'high', 'extra'].map((n) => TIERS[n].model), ['haiku', 'sonnet', 'opus', 'opus', 'fable']);
+  const day = 24 * 3600_000;
+  const noon = new Date(2026, 10, 30, 12, 0).getTime();
+  const night = new Date(2026, 10, 30, 2, 30).getTime();
+  const sleep = { on: true, from: '00:00', to: '08:00' };
+  const plan = (pct, daysLeft, h5 = 10) => ({ week: { pct, resetsAt: noon + daysLeft * day }, fiveHour: { pct: h5 } });
+  assert.equal(inSleep(sleep, night), true);
+  assert.equal(inSleep(sleep, noon), false);
+  assert.equal(inSleep({ on: true, from: '23:00', to: '07:00' }, new Date(2026, 10, 30, 23, 30).getTime()), true);
+  assert.equal(inSleep({ ...sleep, on: false }, night), false);
+  // Overnight: open whatever the plan says.
+  assert.equal(fableOpen({ plan: null, sleep, now: night }), true);
+  // Half the week gone, 20 % used: room. 40 % used: none. A busy five hours: none.
+  assert.equal(fableOpen({ plan: plan(20, 3.5), sleep, now: noon }), true);
+  assert.equal(fableOpen({ plan: plan(40, 3.5), sleep, now: noon }), false);
+  assert.equal(fableOpen({ plan: plan(20, 3.5, 70), sleep, now: noon }), false);
+  // The first day counts as a full day, and without a reading Fable stays shut.
+  assert.equal(fableOpen({ plan: plan(5, 6.9), sleep, now: noon }), true);
+  assert.equal(fableOpen({ plan: null, sleep, now: noon }), false);
+  assert.equal(withFable('high', true), 'extra');
+  assert.equal(withFable('extra', false), 'high');
+  assert.equal(withFable('default', true), 'default');
 });
 
 test('the calendar is worth a run only when it holds an entry no run has looked at', async () => {

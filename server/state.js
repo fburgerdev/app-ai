@@ -13,13 +13,17 @@ const FILE = path.join(DATA_DIR, 'state.json');
 export const MODELS = ['haiku', 'sonnet', 'opus', 'fable'];
 export const EFFORTS = ['low', 'medium', 'high'];
 
-// What Claude costs for one turn, as five steps. Florian's names, 13-11-2026.
+// What Claude costs for one turn, as five steps. Florian's names, 13-11-2026. The models
+// behind them are his split of 30-11-2026: Haiku for brainless tasks (a search that can
+// also do things), Sonnet for thinking things through without doing anything, Opus at
+// medium or high for complex considerations and for coding, Fable only when much of the
+// plan is left or overnight (Auto opens it by itself then: fableOpen in runner.js).
 export const TIERS = {
-  cheap: { label: 'Cheap', model: 'opus', effort: 'low', about: 'quick and mechanical: a short reply, a small edit, looking one thing up' },
-  low: { label: 'Low', model: 'opus', effort: 'medium', about: 'ordinary work: a normal mail, a small change, a clear question with a known answer' },
-  default: { label: 'Default', model: 'opus', effort: 'high', about: 'most real work: drafting something that matters, a few sources, a decision with context' },
-  high: { label: 'High', model: 'fable', effort: 'medium', about: 'hard: strategy, a tricky negotiation, a long document, code that has to be right' },
-  extra: { label: 'Extra', model: 'fable', effort: 'high', about: 'the hardest: a big piece of thinking or building, where getting it right is worth the wait' },
+  cheap: { label: 'Cheap', model: 'haiku', effort: 'medium', about: 'brainless: a search or lookup, a short factual answer, a small mechanical job (copy, rename, fill in, move, add an entry)' },
+  low: { label: 'Low', model: 'sonnet', effort: 'medium', about: 'thinking something through without doing anything: talking an idea over, weighing options, a question that needs judgement, reflecting back what he said' },
+  default: { label: 'Default', model: 'opus', effort: 'medium', about: 'doing real work: a mail or document that matters, a plan, a briefing from several sources, an ordinary change to code' },
+  high: { label: 'High', model: 'opus', effort: 'high', about: 'complex: a consideration with many parts, code that has to be right, a tricky negotiation, a long document' },
+  extra: { label: 'Extra', model: 'fable', effort: 'high', about: 'the hardest, on Fable: only when much of the plan is left, or overnight' },
 };
 export const TIER_NAMES = ['cheap', 'low', 'default', 'high', 'extra'];
 
