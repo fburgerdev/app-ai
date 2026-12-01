@@ -12,6 +12,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { runThread, decide, innerCommand, readPaths, toDynamicTools } from '../server/providers/codexthread.js';
 import { buildPolicy } from '../server/policy.js';
+import { setSecrets } from '../server/secrets.js';
 import { defineServer, defineTool, ok } from '../server/mcptools.js';
 import { cleanQuick, allTiers } from '../server/state.js';
 import { threadProvider } from '../server/providers/index.js';
@@ -56,6 +57,13 @@ rl.on('line', async (line) => {
   note('turn/started', { threadId: tid, turn: { id: 'tu-1' } });
   if (/SLOW/.test(prompt)) await new Promise((r) => { onSteer = r; });
   const said = [];
+  if (prompt === 'secret-check') {
+    const invoke = async (script) => ask('item/tool/call', { threadId: tid, turnId: 'tu-1', callId: 'probe', namespace: 'app', tool: 'run_workbench_script', arguments: { script, secrets: ['dummy'] } });
+    for (const script of ['probe.cjs', '../probe.cjs']) {
+      const result = await invoke(script);
+      said.push(String(result.success) + ' ' + result.contentItems[0].text);
+    }
+  }
   const change = async (id, file) => {
     note('item/started', { threadId: tid, item: { type: 'fileChange', id, changes: [{ path: file, kind: { type: 'add' }, diff: 'x' }], status: 'inProgress' } });
     const a = await ask('item/fileChange/requestApproval', { threadId: tid, turnId: 'tu-1', itemId: id });
@@ -103,6 +111,28 @@ test('a turn on ChatGPT: the policy answers, the tool is called, the text stream
   assert.ok(events.some((e) => e.type === 'tool-input' && e.name === 'Write' && e.input.file_path.endsWith('Mail.md')));
   assert.deepEqual(out.usage, { input_tokens: 600, output_tokens: 50, cache_read_input_tokens: 400, cache_creation_input_tokens: 0 });
   assert.equal(out.cost, 0);
+});
+
+test('a Codex workbench call injects only requested secrets and redacts both streams before returning', async () => {
+  const dummy = 'DummyKey1234';
+  setSecrets(new Map([['dummy', dummy], ['other', 'unused-test-value']]));
+  try {
+    fs.writeFileSync(path.join(work, 'probe.cjs'), `if (process.env.APP_SECRET_OTHER || !process.env.APP_SECRET_DUMMY) process.exit(1);
+      console.log('stdout', process.env.APP_SECRET_DUMMY);
+      console.error('stderr', process.env.APP_SECRET_DUMMY);`);
+    const options = params({ prompt: 'secret-check', artifactsShell: true, secretsKey: 'thread', mcpServers: { app: tools.test } });
+    const events = [];
+    const run = (extra) => runThread({ ...options, onEvent: e => events.push(e), ...extra }, { bin, slug: 'gpt-x', ...helpers });
+    const out = await run({});
+    assert.match(out.text, /true stdout \{\{secret:dummy\}\}/);
+    assert.match(out.text, /stderr \{\{secret:dummy\}\}/);
+    assert.match(out.text, /false Use a/);
+    assert.ok(!JSON.stringify([out, events]).includes(dummy));
+    const repo = await run({ repoDir: () => vault });
+    assert.match(repo.text, /false Requires a workbench/);
+  } finally {
+    setSecrets(new Map());
+  }
 });
 
 test('a message added mid-turn goes into the running turn', async () => {
