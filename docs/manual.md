@@ -303,6 +303,10 @@ It is made from your threads, the mails you sent, the cards you took, what the b
 
 From 00:00 to 08:00 the app shows a go-to-sleep screen instead of the queue. **Let me in anyway** gets you past it, but only for as long as the window stays open: opening the app again, or coming back after more than ten minutes away, shows it again. Change the hours or turn it off in Settings → General.
 
+## Pomodoro
+
+**Pomodoro** in the top bar starts 25 minutes of work; the button counts the minutes down. When they are up, the app covers itself like at sleep time, and you start the break yourself: **5 minutes**, and after every fourth pomodoro **1 hour**. The break covers the app too, with its countdown; when it is over, **Start pomodoro 2** (and so on) starts the next one. **Stop pomodoros** on the screen, or clicking the top-bar button twice, ends the round and the count starts at 1 again. The timer is kept in the app's state, so laptop, Pi and phone show the same one; the sleep screen comes before it. Hide the button in Settings → Layout.
+
 ## The laptop and the Pi
 
 The laptop does the work and is where the app is installed from (`http://localhost:4317`), so it opens whether or not the Pi is on. With the Pi's address as `remote` in the laptop's `config.json`, the app has **Hand over to the Pi** (for when the laptop sleeps; it waits for Claude to finish and then says when it is safe to suspend) and **Take back**. In between, both sides sync through the data repo every two minutes. Setup and the odd cases: [laptop.md](laptop.md).
