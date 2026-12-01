@@ -774,7 +774,7 @@ async function runTurn(threadId, prompt) {
   let turnProvider = 'claude';
   const onEvent = (ev) => {
     if (ev.type === 'session') {
-      store.updateThread(threadId, { sessionId: ev.sessionId, sessionProvider: turnProvider });
+      store.updateThread(threadId, { sessionId: ev.sessionId, sessionProvider: turnProvider, codexWorkbenchTool: Boolean(ev.codexWorkbenchTool) });
     } else if (ev.type === 'text-start') {
       run.parts.push({ type: 'text', text: '' });
       activity('Writing');
@@ -1052,7 +1052,10 @@ async function runTurn(threadId, prompt) {
     const sessionOf = (p) => ((thread.sessionProvider || 'claude') === p ? thread.sessionId || undefined : undefined);
     const turnOn = async (p) => {
       turnProvider = p;
-      const resume = sessionOf(p);
+      // Codex fixes the tool list at thread/start. Replay the transcript once when
+      // upgrading an existing session that now has access to the workbench tool.
+      const needsWorkbench = p === 'codex' && base.secretsKey && base.artifactsShell && !thread.codexWorkbenchTool;
+      const resume = needsWorkbench ? undefined : sessionOf(p);
       const cold = !resume && store.readMessages(threadId).length > 1;
       let out = await runAgent({ ...base, provider: p, prompt: cold ? recap(threadId, ask) : ask, resume });
       if (resume && out.error && /no conversation found|session.*(not found|does not exist)/i.test(out.error)) {
