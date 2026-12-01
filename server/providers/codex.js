@@ -3,15 +3,14 @@
 // ("npm run login -- codex"). Florian's decision, 30-11-2026: the app should not depend on
 // one AI provider, and ChatGPT runs through Codex.
 //
-// For now it runs only the small jobs without tools, `plain` and `lookup` (the queue's
-// pick, the router, digests, labels, the daily report, the voice host's questions). A
-// thread or a brain update needs what Codex does differently and the app has not mapped
-// yet: Codex guards files with a sandbox rather than asking before every call (policy.js),
-// takes no message in a running turn, and reaches the app's tools only over an MCP
-// transport. Asked for one of those, it refuses, and runAgent stays on Claude.
+// Two ways in. The small jobs without tools, `plain` and `lookup` (the queue's pick, the
+// router, digests, labels, the daily report, the voice host's questions), go through the
+// SDK's `codex exec`, when Settings → General say so. A thread whose quick select button
+// is a ChatGPT one (Florian's yes, 01-12-2026) goes through Codex's app server, which asks
+// the app before every command and file change (codexthread.js). Brain updates stay on
+// Claude: the adapter refuses `extract`.
 //
-// What it reports is the app's events (docs/providers.md). Codex sends a reply whole,
-// not word by word, so the text arrives in larger pieces than Claude's.
+// What it reports is the app's events (docs/providers.md).
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,7 +23,8 @@ import { describeTool } from '../activity.js';
 
 export const name = 'codex';
 export const label = 'ChatGPT';
-export const MODES = ['plain', 'lookup'];
+export const MODES = ['plain', 'lookup']; // what the background setting may send here
+export const THREAD_MODES = ['thread']; // what a ChatGPT button in quick select may
 const INLINE_MAX = 6000;
 
 // The app's model names (Claude's families, state.js) onto Codex's catalog as of
@@ -112,8 +112,13 @@ function forgetSession(id) {
   }
 }
 
-export async function run({ prompt, systemAppend, model, effort, mode, signal, onEvent }) {
-  if (!MODES.includes(mode)) throw new Error(`ChatGPT (Codex) runs only the small jobs without tools so far (${MODES.join(', ')}), not "${mode}".`);
+// What the app tells ChatGPT on top of a thread's instructions, which were written with
+// Claude Code's tools in mind.
+export const THREAD_NOTE = `You run as ChatGPT in Codex, inside Florian's app. Where the instructions name the app's tools (open_repo, show_file, spin_off, continue_later, pi_shell, the stack tools …), they are your tools in the namespace "app"; Gmail and Calendar are in "google". Read files with shell commands (cat, rg, ls, sed -n); write and change files with apply_patch. The app checks every command and file change against its rules and declines what breaks them, saying why: then do it the way the reason says. You have no background jobs that wake you and no sub-agents: start a long job detached with its output in a log file, call continue_later, and end the turn. To read a web page, use web search, or curl from the workbench.`;
+
+export async function run(params) {
+  const { prompt, systemAppend, model, effort, mode, signal, onEvent } = params;
+  if (!MODES.includes(mode) && !THREAD_MODES.includes(mode)) throw new Error(`ChatGPT (Codex) does not run "${mode}" turns; brain updates stay on Claude.`);
   const slug = modelFor(model);
   // Not signed in here: said at once, so runAgent hands the job to Claude, instead of
   // after Codex has tried to reach OpenAI for several seconds.
@@ -121,6 +126,10 @@ export async function run({ prompt, systemAppend, model, effort, mode, signal, o
   if (!login.signedIn) {
     const error = friendlyError(`Not logged in: ${login.how}`);
     return { sessionId: null, text: '', finalText: '', error, aborted: false, usage: null, cost: 0, limit: null, context: 0, model: slug, unavailable: true };
+  }
+  if (THREAD_MODES.includes(mode)) {
+    const { runThread } = await import('./codexthread.js');
+    return runThread(params, { bin: codexBin(), slug, reasoning: effortFor(model, effort), friendlyError, limitFromError, unavailable, codexNote: THREAD_NOTE });
   }
   const { Codex } = await import('@openai/codex-sdk');
   const instructions = String(systemAppend || '');

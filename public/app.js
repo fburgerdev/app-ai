@@ -3146,7 +3146,7 @@ function fillGeneral(body) {
 // (server/providers/). Threads and brain updates stay on Claude.
 function backgroundFields() {
   const now = S.settings.background || 'claude';
-  const note = h('p', { class: 'panel-note' }, 'The small jobs without tools: ordering the queue, picking a tier, digests, labels, the daily report. Threads and brain updates stay on Claude. Where ChatGPT is not signed in or at its limit, a job runs on Claude.');
+  const note = h('p', { class: 'panel-note' }, 'The small jobs without tools: ordering the queue, picking a tier, digests, labels, the daily report. A thread runs on ChatGPT when you send it with a ChatGPT button (Quick select, below); brain updates stay on Claude. Where ChatGPT is not signed in or at its limit, a job runs on Claude.');
   const state = h('span', { class: 'status' });
   const pick = h('select', { 'aria-label': 'Small jobs run on', onchange: (e) => {
     S.settings = { ...S.settings, background: e.target.value };
@@ -3485,6 +3485,10 @@ function lookFields() {
 // Florian, 25-11-2026: so that Low can be the default when he runs low on tokens.
 // Florian, 27-11-2026: his own buttons, each on the model and effort he gives it.
 const MODEL_LABELS = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
+// The same four steps on ChatGPT (server/state.js); a button runs on Claude or on ChatGPT
+// (Florian's yes, 01-12-2026).
+const CHATGPT_LABELS = { haiku: 'Luna', sonnet: 'Sol', opus: 'Astra', fable: 'Astra+' };
+const PROVIDER_LABELS = { claude: 'Claude', codex: 'ChatGPT' };
 function tierFields() {
   const box = h('div', { class: 'quick-fields' });
   const draw = () => {
@@ -3495,7 +3499,7 @@ function tierFields() {
       h('div', { class: 'sleep-fields ask-default' }, names.map((n) => h('label', { class: 'check', title: S.settings.tiers?.[n]?.about || '' },
         h('input', { type: 'radio', name: 'ask-default', value: n, checked: askDefault() === n, onchange: () => { closeTierAsk(); saveSetting({ askDefault: n }); } }), ` ${S.settings.tiers?.[n]?.label || n}`))),
       h('p', { class: 'panel-note' }, own
-        ? 'Your own buttons, in the order they stand over the box (1 to 9). Each runs on the model and effort you give it. Auto still picks from the five tiers.'
+        ? 'Your own buttons, in the order they stand over the box (1 to 9). Each runs on the AI, model and effort you give it; a ChatGPT button runs the thread on ChatGPT (Codex), and falls back to Claude where ChatGPT is not signed in or at its limit. Auto still picks from the five Claude tiers.'
         : 'Quick select shows the five tiers. Make your own buttons instead, each with its name, model and effort; Auto still picks from the five.'),
       quickRows(own ? S.settings.quick : null),
     );
@@ -3523,6 +3527,7 @@ function tierFields() {
     const collect = () => [...rows.children].map((r) => ({
       id: r.dataset.id, label: r.querySelector('.reply-label').value.trim(),
       model: r.querySelector('.quick-model').value, effort: r.querySelector('.quick-effort').value,
+      provider: r.querySelector('.quick-provider').value,
     }));
     const choice = (cls, aria, values, labels, now) => {
       const sel = h('select', { class: `select ${cls}`, 'aria-label': aria, onchange: () => save(collect()) },
@@ -3536,7 +3541,8 @@ function tierFields() {
       const move = (by) => { const all = collect(); const [it] = all.splice(i, 1); all.splice(i + by, 0, it); save(all); };
       return h('div', { class: 'reply-row', dataset: { id: q.id } },
         h('kbd', {}, String(i + 1)), label,
-        choice('quick-model', 'Model', S.settings.models || ['haiku', 'sonnet', 'opus', 'fable'], MODEL_LABELS, q.model),
+        choice('quick-provider', 'AI', ['claude', 'codex'], PROVIDER_LABELS, q.provider || 'claude'),
+        choice('quick-model', 'Model', S.settings.models || ['haiku', 'sonnet', 'opus', 'fable'], q.provider === 'codex' ? CHATGPT_LABELS : MODEL_LABELS, q.model),
         choice('quick-effort', 'Effort', S.settings.efforts || ['low', 'medium', 'high'], {}, q.effort),
         h('button', { class: 'btn btn-quiet btn-icon', type: 'button', 'aria-label': 'Move up', title: 'Move up', disabled: i === 0, onclick: () => move(-1) }, '↑'),
         h('button', { class: 'btn btn-quiet btn-icon', type: 'button', 'aria-label': 'Remove this button', title: 'Remove', onclick: () => save(collect().filter((_, k) => k !== i)) }, '×'));

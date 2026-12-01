@@ -88,8 +88,8 @@ test('a limit and a missing sign-in are said plainly and mark Codex unavailable'
   codex.forgetLoginStatus();
 });
 
-test('Codex refuses threads and brain updates, and the setting routes only the small jobs', async () => {
-  await assert.rejects(codex.run({ mode: 'thread', prompt: 'x' }), /only the small jobs/);
+test('Codex refuses brain updates, and the setting routes only the small jobs', async () => {
+  await assert.rejects(codex.run({ mode: 'extract', prompt: 'x' }), /brain updates stay on Claude/);
   assert.deepEqual(chooseProvider({ mode: 'plain', background: 'codex' }), { name: 'codex', chosen: true });
   assert.deepEqual(chooseProvider({ mode: 'lookup', background: 'codex' }), { name: 'codex', chosen: true });
   assert.equal(chooseProvider({ mode: 'thread', background: 'codex' }).name, 'claude');
