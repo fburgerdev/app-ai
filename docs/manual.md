@@ -305,7 +305,7 @@ From 00:00 to 08:00 the app shows a go-to-sleep screen instead of the queue. **L
 
 ## Pomodoro
 
-**Pomodoro** in the top bar starts 25 minutes of work; the button counts the minutes down. When they are up, the app covers itself like at sleep time, and you start the break yourself: **5 minutes**, and after every fourth pomodoro **1 hour**. The break covers the app too, with its countdown; when it is over, **Start pomodoro 2** (and so on) starts the next one. **Stop pomodoros** on the screen, or clicking the top-bar button twice, ends the round and the count starts at 1 again. The timer is kept in the app's state, so laptop, Pi and phone show the same one; the sleep screen comes before it. Hide the button in Settings → Layout.
+**Pomodoro** in the top bar starts 25 minutes of work; the button counts the minutes down. When they are up, the app covers itself like at sleep time, and you start the break yourself: **5 minutes**, and after every fourth pomodoro **1 hour**. The break covers the app too, with its countdown; when it is over, **Start pomodoro 2** (and so on) starts the next one. **Stop pomodoros** on the screen, or clicking the top-bar button twice, ends the round and the count starts at 1 again. The timer is kept in the app's state, so laptop, Pi and phone show the same one; the sleep screen comes before it. A soft chime rings when the 25 minutes or a break are up, on every device you have clicked in since it opened (browsers allow sound only after a click). Hide the button in Settings → Layout.
 
 ## The laptop and the Pi
 
