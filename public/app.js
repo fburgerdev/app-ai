@@ -428,6 +428,16 @@ const pinPlace = (t) => t.pinAt ?? t.event?.start ?? t.createdAt ?? 0;
 const pinnedEvents = () => all().filter((t) => isPinned(t) && t.event && t.state !== 'done').sort((a, b) => a.event.start - b.event.start);
 const pinnedThreads = () => all().filter((t) => isPinned(t) && !t.event && t.state !== 'done').sort((a, b) => pinPlace(a) - pinPlace(b));
 const pinned = () => [...pinnedEvents(), ...pinnedThreads()];
+// A pin of his own whose last turn he has not seen yet: one acknowledge-only line at the
+// top of Next up (server/pings.js). In Focus on one project, only that project's.
+const pinged = () => pinnedThreads().filter((t) => t.ping && !(focusOn() && isLater(t))).sort((a, b) => a.ping.at - b.ping.at);
+async function clearPing(t) {
+  if (!t?.ping) return;
+  S.threads.set(t.id, { ...t, ping: null }); // gone at once; the server's copy follows
+  renderRail();
+  try { S.threads.set(t.id, (await api('POST', `/api/threads/${t.id}/ping/clear`, {})).thread); } catch (err) { toast(err.message); }
+  renderRail();
+}
 // Catch-up (focus off) shows everything. Focus has two scopes (Florian, 23-11-2026):
 // deep work, his own threads on anything; or one project (an area brings its projects,
 // `members`). In both, events and mail replies marked pressing come through and cards
@@ -573,7 +583,14 @@ function queueLists() {
     h('button', { class: 'coming-head', type: 'button', 'aria-expanded': String(laterOpen), title: 'Outside your focus: started by the app (cards, proposals, questions, mail that can wait, check-ins), on another project, or marked "Later" by you. They come back into the queue in Catch-up. Drop a thread here to mark it "Later".', onclick: () => { laterOpen = !laterOpen; renderRail(); } },
       `${waits.length} waiting for later`, h('span', { class: 'coming-next' }, ' · focus')),
     h('div', { class: 'coming-list' }, ...waits.map(railItem))), 'later') : null;
-  parts.push(section('Next up', ready.length, [
+  // Pings first: each is one click (Florian, 01-12-2026). The row opens the pin; ✓ only clears.
+  const pings = pinged().map((t) => h('div', { class: 'ping-item', dataset: { ping: t.id } },
+    h('button', { class: 'ping-open', type: 'button', title: `${t.title}\nOpen the pin (clears this line)`, onclick: () => openThread(t.id) },
+      h('span', { class: 'ping-title' }, t.title),
+      h('span', { class: 'ping-text' }, t.ping.text)),
+    h('button', { class: 'ping-ok', type: 'button', title: 'Seen: clear this line, the pin stays quiet', 'aria-label': `Clear the ping of ${t.title}`, onclick: () => clearPing(t) }, '✓')));
+  parts.push(section('Next up', ready.length + pings.length, [
+    ...pings,
     note ? h('p', { class: 'group-note' }, note) : null,
     laterLine,
     ...(ready.length ? withDeepLabels(ready) : [h('p', { class: 'group-empty' }, busy.length ? 'Nothing yet. Claude is still working.' : 'Nothing is waiting.')]),
@@ -783,7 +800,9 @@ function pinnedSection() {
   const plain = (t) => {
     const row = railItem(t);
     row.classList.add('pin-item');
-    row.append(h('span', { class: `event-phase pin-state is-${t.state}` }, t.state === 'working' ? 'Claude…' : 'yours'));
+    // A pin is pull only: it says nothing while it rests, so it never reads as "waiting for you".
+    const state = t.state === 'working' ? 'Claude…' : t.ping ? 'new' : '';
+    if (state) row.append(h('span', { class: `event-phase pin-state is-${t.state}` }, state));
     return row;
   };
   const item = (t, soon) => (!t.event ? plain(t) : h('button', {
@@ -798,10 +817,11 @@ function pinnedSection() {
   soon ? null : h('span', { class: `event-phase is-${eventPhase(t.event).toLowerCase()}` }, t.state === 'working' ? 'Claude…' : t.state === 'ready' ? `${eventPhase(t.event)} · yours` : eventPhase(t.event))));
   return [section('Pinned', events.length + mine.length, [
     ...events.map((t) => item(t, false)),
-    coming.length ? hoverFold(h('div', { class: `coming${comingOpen || coming.some((t) => t.id === armedEvent) ? ' is-open' : ''}`, dataset: { part: 'coming' } },
-      h('button', { class: 'coming-head', type: 'button', 'aria-expanded': String(comingOpen), title: 'Events from your calendar that open by themselves later. Hover or click to see them.', onclick: () => { comingOpen = !comingOpen; renderRail(); } },
+    // Unfolds on a click only, not under the pointer (Florian, 01-12-2026).
+    coming.length ? h('div', { class: `coming is-click${comingOpen || coming.some((t) => t.id === armedEvent) ? ' is-open' : ''}`, dataset: { part: 'coming' } },
+      h('button', { class: 'coming-head', type: 'button', 'aria-expanded': String(comingOpen), title: 'Events from your calendar that open by themselves later. Click to see them.', onclick: () => { comingOpen = !comingOpen; renderRail(); } },
         `${coming.length} coming`, h('span', { class: 'coming-next' }, ` · next ${eventWhen(coming[0].event).toLowerCase()}`)),
-      h('div', { class: 'coming-list' }, ...coming.map((t) => item(t, true)))), 'coming') : null,
+      h('div', { class: 'coming-list' }, ...coming.map((t) => item(t, true)))) : null,
     (events.length || coming.length) && mine.length ? h('div', { class: 'pin-divide', role: 'separator' }) : null,
     ...mine.map((t) => item(t, false)),
   ], null, 'pin')];
@@ -2440,6 +2460,8 @@ async function openThread(id, { keepPanel = false, byQueue = false } = {}) {
   closeTierAsk(); // a question about the message in the thread he is leaving
   if (phone.matches) setRail(false);
   if (!byQueue && !meta.stackOf && meta.state === 'ready' && inbox()[0]?.id !== id) api('POST', '/api/queue/opened', { id }).catch(() => {});
+  // Opening a pin is seeing what its last turn did.
+  if (meta.ping) clearPing(meta);
   const token = ++openToken;
   S.pad = null;
   S.current = id;
@@ -2651,8 +2673,8 @@ async function send(done = false, tier = '', mode = '', say = '') {
     }
     S.attach.delete(from || 'new');
     if (done) toast(from && S.threads.get(from)?.state === 'working' ? 'Kept. The thread closes when this turn ends; Claude does not answer it.' : 'Kept for the brain update. Done, with no answer.');
-    // An event's thread is a session: it stays open while Claude answers.
-    if (!still || (!done && from && S.threads.get(from)?.kind === 'event')) { renderRail(); return; }
+    // An event's thread is a session, and so is a pin (offline mode): it stays open while Claude answers.
+    if (!still || (!done && from && (S.threads.get(from)?.kind === 'event' || isPinned(S.threads.get(from))))) { renderRail(); return; }
     advance(from);
   } catch (err) {
     toast(err.message);
@@ -4911,6 +4933,8 @@ function onThread(t) {
   S.threads.set(t.id, t);
   renderRail();
   renderComposer();
+  // A pin he is sitting in while Claude finishes: he sees the reply there, so no ping.
+  if (t.ping && t.id === S.current && !S.pad && !document.hidden) clearPing(t);
   if (t.id === S.current && !S.pad) {
     if (!before || before.state !== t.state || before.title !== t.title || before.archived !== t.archived || before.project !== t.project || before.repo !== t.repo || before.repoBranch !== t.repoBranch || JSON.stringify(before.stack || null) !== JSON.stringify(t.stack || null)) {
       const editing = document.activeElement?.classList.contains('thread-title');

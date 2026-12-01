@@ -384,6 +384,8 @@ export function updateThread(id, patch, { quiet = false } = {}) {
   // Closing or deferring a thread he pinned by hand takes the pin off. An event keeps
   // its place in case it is reopened.
   if (patch.state === 'done' && meta.pinned && meta.kind !== 'event') meta.pinned = false;
+  // A closed thread has nothing left to tell him: its ping goes too.
+  if (patch.state === 'done' && meta.ping) meta.ping = null;
   if (!quiet) writeJson(metaFile(id), meta);
   events.emit('thread', meta);
   return meta;

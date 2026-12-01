@@ -36,6 +36,7 @@ import * as gate from './gate.js';
 import * as stack from './stack.js';
 import { threadProvider } from './providers/index.js';
 import { planNow } from './plan.js';
+import { isOwnPin, pingLine } from './pings.js';
 
 let config;
 const running = new Map(); // threadId -> { abort: AbortController, parts: [] }
@@ -1214,7 +1215,10 @@ async function runTurn(threadId, prompt) {
       // "Send and done": the thread closes with Claude's answer in it. If the turn went
       // wrong or was stopped, it comes back to the inbox instead, so he sees it.
       const close = fresh.doneAfter && !result.error && !result.aborted && !fresh.queued?.length;
+      // A pin of his own: the reply reaches Next up as one acknowledge-only line (pings.js).
+      const ping = !close && !result.aborted && isOwnPin(fresh) ? { at: Date.now(), text: pingLine(lastText, { error: result.error }) } : null;
       store.updateThread(threadId, {
+        ...(ping ? { ping } : {}),
         state: close ? 'done' : 'ready',
         ...(close ? { doneAt: Date.now() } : { queuedAt: Date.now() }),
         doneAfter: false,

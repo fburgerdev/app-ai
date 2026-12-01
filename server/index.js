@@ -46,6 +46,7 @@ import * as secrets from './secrets.js';
 import { dateDMY, dateTimeDMY, readPrompt, todayLine } from './util.js';
 import { answerCall, attachVoice, voiceStatus, words as voiceWords } from './voice.js';
 import { ROOT } from './util.js';
+import { MAX_OWN_PINS, isOwnPin } from './pings.js';
 
 const config = loadConfig();
 const wantsOpen = process.argv.includes('--open');
@@ -644,9 +645,22 @@ app.post('/api/threads/:id/pin', (req, res) => {
   if (!thread) return;
   if (thread.kind === 'card') return res.status(409).json({ error: 'A card cannot be pinned.' });
   const pinned = req.body?.pinned !== false;
+  // Pins are for one deep project at a time: at most two of his own (events do not count).
+  if (pinned && thread.kind !== 'event' && !isOwnPin(thread)) {
+    const own = store.listThreads().filter((t) => t.id !== thread.id && isOwnPin(t)).length;
+    if (own >= MAX_OWN_PINS) return res.status(409).json({ error: `${MAX_OWN_PINS} pins at most: unpin one first.` });
+  }
   // A newly pinned thread goes below the ones already there.
   const last = Math.max(0, ...store.listThreads().filter((t) => t.id !== thread.id && store.isPinned(t)).map(store.pinPlace));
-  res.json({ thread: store.updateThread(thread.id, pinned ? { pinned: true, pinAt: last + 1, ...(thread.state === 'done' ? { state: 'ready', queuedAt: Date.now(), archived: false, deferred: false } : {}) } : { pinned: false, queuedAt: Date.now() }) });
+  // Unpinned, its ping goes too: the thread itself is back in the queue.
+  res.json({ thread: store.updateThread(thread.id, pinned ? { pinned: true, pinAt: last + 1, ...(thread.state === 'done' ? { state: 'ready', queuedAt: Date.now(), archived: false, deferred: false } : {}) } : { pinned: false, queuedAt: Date.now(), ping: null }) });
+});
+
+// He saw what a pin's last turn did: the ping leaves Next up and the pin is quiet again.
+app.post('/api/threads/:id/ping/clear', (req, res) => {
+  const thread = need(req, res);
+  if (!thread) return;
+  res.json({ thread: thread.ping ? store.updateThread(thread.id, { ping: null }) : thread });
 });
 
 // His correction of what waits in focus: `later` true puts the thread under "waiting for

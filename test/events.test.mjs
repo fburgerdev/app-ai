@@ -241,6 +241,34 @@ test('threads can be pinned, reordered and unpinned; events are pinned from the 
   assert.equal(closed.pinned, false);
 });
 
+test('pinned projects: two pins at most, a finished turn leaves one ping, cleared with one click', async () => {
+  const made = [];
+  for (const text of ['The EA video script', 'The book outline', 'A third deep project']) {
+    const t = (await call('POST', '/api/threads', { text })).data.thread;
+    await ready(t.id);
+    made.push(t);
+  }
+  const [script, book, third] = made;
+  assert.equal((await call('POST', `/api/threads/${script.id}/pin`, { pinned: true })).status, 200);
+  assert.equal((await call('POST', `/api/threads/${book.id}/pin`, { pinned: true })).status, 200);
+  const refused = await call('POST', `/api/threads/${third.id}/pin`, { pinned: true });
+  assert.equal(refused.status, 409, 'a third pin of his own is refused');
+  assert.match(refused.data.error, /unpin one/);
+  // A turn in a pin ends in a ping; the pin stays out of the queue.
+  const before = (await thread(script.id)).messages.length;
+  await call('POST', `/api/threads/${script.id}/messages`, { text: 'Here is the new opening, tighten it' });
+  const pinged = await until(async () => { const t = await thread(script.id); return t.thread.state === 'ready' && t.messages.length > before + 1 && t.thread.ping ? t.thread : null; }, 'the pin pinged');
+  assert.ok(pinged.ping.text.length > 0 && pinged.ping.text.length <= 140, 'one line');
+  assert.ok(!(await state()).queue.order.includes(script.id), 'still not in the queue');
+  // ✓ clears it.
+  assert.equal((await call('POST', `/api/threads/${script.id}/ping/clear`, {})).data.thread.ping, null);
+  // Unpinning frees a place, and closing clears what is left.
+  await call('POST', `/api/threads/${book.id}/pin`, { pinned: false });
+  assert.equal((await call('POST', `/api/threads/${third.id}/pin`, { pinned: true })).status, 200);
+  for (const t of [script, third]) await call('POST', `/api/threads/${t.id}/state`, { state: 'done' });
+  await call('POST', `/api/threads/${book.id}/state`, { state: 'done' });
+});
+
 test('a thread gets its type with its project, and a name he typed stands', async () => {
   const t = (await call('POST', '/api/threads', { text: 'Work out the strategy for the stall' })).data.thread;
   assert.equal(t.titleAuto, true);

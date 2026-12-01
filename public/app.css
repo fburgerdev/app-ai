@@ -1738,6 +1738,16 @@ a.chip:hover { border-color: var(--muted); }
 .coming.is-hover .coming-list, .coming:focus-within .coming-list, .coming.is-open .coming-list { max-height: 60vh; overflow: auto; }
 .coming.is-hover .coming-head, .coming.is-open .coming-head { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .coming-list { transition: none; } }
+/* "N coming" in Pinned opens on a click only: focus does not unfold it. */
+.coming.is-click:not(.is-open) .coming-list { max-height: 0; overflow: hidden; }
+/* A pin's ping in Next up: one line of what its last turn did, cleared with ✓. */
+.ping-item { display: flex; align-items: center; gap: 4px; margin: 0 0 2px; border-radius: 8px; box-shadow: inset 3px 0 0 var(--s-ready); }
+.ping-item:hover { background: var(--panel); }
+.ping-open { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 1px; padding: 7px 8px 7px 13px; border: 0; background: none; text-align: left; color: var(--text); font: inherit; cursor: pointer; }
+.ping-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--muted); }
+.ping-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ping-ok { flex: none; width: 30px; height: 30px; margin-right: 4px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.ping-ok:hover, .ping-ok:focus-visible { border-color: var(--s-ready); color: var(--s-ready); outline: none; }
 .sleep-item.is-armed { opacity: 1; background: var(--raised); }
 .sleep-item.is-armed .sleep-sub { color: var(--you); }
 .pick-menu.is-wide { width: 300px; }
