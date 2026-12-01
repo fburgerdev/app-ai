@@ -374,6 +374,26 @@ export function isPinned(thread) {
 // it starts (an event) or when it was made.
 export const pinPlace = (t) => t.pinAt ?? t.event?.start ?? t.createdAt ?? 0;
 
+// A secret value in a thread's state held in memory (its title, gist, a prompt kept for a
+// turn) replaced by `clean` (secrets.redact), there and in its thread.json. Without this,
+// the next write of the thread would put the value back into a file just redacted.
+// Returns how many threads changed.
+export function redactThreadsInMemory(clean) {
+  let n = 0;
+  for (const [id, meta] of threads) {
+    const text = JSON.stringify(meta);
+    const out = clean(text);
+    if (out === text) continue;
+    let parsed;
+    try { parsed = JSON.parse(out); } catch { continue; }
+    Object.assign(meta, parsed);
+    writeJson(metaFile(id), meta);
+    events.emit('thread', meta);
+    n += 1;
+  }
+  return n;
+}
+
 // `quiet` skips the disk write and is for fast-changing display fields only.
 export function updateThread(id, patch, { quiet = false } = {}) {
   const meta = threads.get(id);

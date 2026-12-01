@@ -113,7 +113,14 @@ function patternFor(value) {
   return new RegExp(`(?<![A-Za-z0-9])(?:${[...forms].join('|')})(?![A-Za-z0-9])`, 'g');
 }
 
+// Counts up whenever the known values change, so whoever keeps a "looked at already" list
+// (the data sync) reads everything again: a value saved today must also come out of a
+// message typed yesterday.
+let version = 0;
+export const secretsVersion = () => version;
+
 export function setSecrets(map) {
+  version += 1;
   values = new Map(map);
   patterns = [...values]
     .filter(([, v]) => v.replace(/\s+/g, '').length >= MIN_LENGTH)
@@ -140,6 +147,56 @@ export async function refreshSecrets() {
     log(`secrets: ${SECRETS_FILE} could not be decrypted with the key (${err.message})`);
   }
   return status();
+}
+
+// ---------- adding a secret (Settings → Connections → Secrets) ----------
+//
+// Florian, 01-12-2026: a value is never typed into a thread; he enters it in a hidden
+// field, and the app locks it into Core/Secrets.md.age itself. The file is encrypted again
+// only to the recipients of the key the app holds: never to a public key read from the
+// vault, which a thread could change.
+
+export const SECRET_NAME = /^[a-z0-9_]{2,40}$/;
+
+// The file's text with `name: value` in place of the line it had, or added at the end.
+export function withSecretLine(text, name, value) {
+  const lines = String(text || '').replace(/\s+$/, '').split(/\r?\n/);
+  const line = `- ${name}: ${value}`;
+  const at = lines.findIndex((l) => (/^\s*(?:[-*]\s+)?`?([A-Za-z0-9_]+)`?\s*:/.exec(l)?.[1] || '').toLowerCase() === name);
+  if (at >= 0) lines[at] = line;
+  else {
+    if (lines.length === 1 && !lines[0]) lines[0] = '# Secrets\n';
+    lines.push(line);
+  }
+  return { text: `${lines.join('\n')}\n`, replaced: at >= 0 };
+}
+
+async function encryptToOwnKey(text) {
+  const { Encrypter, identityToRecipient } = await import('age-encryption');
+  const e = new Encrypter();
+  for (const r of new Set(await Promise.all(identities.map((id) => identityToRecipient(id))))) e.addRecipient(r);
+  return Buffer.from(await e.encrypt(text));
+}
+
+// Writes the value into Core/Secrets.md.age in `dir` (the brain clone, inside a writer).
+// Throws without a key, or when the file there cannot be read with it (so nothing is lost
+// by writing over it). Returns { replaced }; never the value.
+export async function writeSecret(dir, name, value) {
+  if (reason) throw new Error(reason === 'off' ? 'Secrets are off on this computer: config.json has no secretsKey.' : reason);
+  const file = path.join(dir, ...SECRETS_FILE.split('/'));
+  let text = '';
+  if (fs.existsSync(file)) {
+    try { text = Buffer.from(await decryptBytes(fs.readFileSync(file))).toString('utf8'); } catch (err) {
+      throw new Error(`${SECRETS_FILE} cannot be decrypted with this computer's key (${err.message}), so nothing was written.`);
+    }
+  }
+  const out = withSecretLine(text, name, value);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, await encryptToOwnKey(out.text));
+  // Known at once, before the clone's file is read again.
+  setSecrets(parseSecrets(out.text));
+  stamp = '';
+  return { replaced: out.replaced };
 }
 
 // Placeholders filled in. Unknown names stay as they are, so a missing value shows.

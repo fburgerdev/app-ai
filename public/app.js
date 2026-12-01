@@ -3481,11 +3481,54 @@ async function fillConnections(body, token) {
       note('This needs a Google client id and secret in config.json first. The steps are in docs/google.md in the app’s folder; they take about ten minutes, once.')));
   }
 
+  body.append(secretsBlock());
+
   const v = c.voice;
   body.append(block('Calling by phone', v.ready ? { on: true, text: 'ready' } : { text: v.enabled ? 'incomplete' : 'off' },
     note(v.ready ? 'Call your Twilio number from one of your allowed phones.'
       : v.enabled ? `Switched on, but config.json still lacks: ${v.missing.join(', ')}. See docs/calling.md.`
         : 'Off. The Talk page does the same from your phone’s browser, for free. A real phone number needs Twilio: docs/calling.md.')));
+}
+
+// Secrets (Florian, 01-12-2026): an API key or a code goes in here, never into a thread.
+// The app locks it into the brain's Core/Secrets.md.age; threads only ever see
+// {{secret:name}}. The value field is cleared once it is saved, and never shown again.
+function secretsBlock() {
+  const state = h('span', { class: 'conn-state' }, '…');
+  const note = connNote('Loading…');
+  const names = h('p', { class: 'panel-note' });
+  const name = h('input', { type: 'text', placeholder: 'name, e.g. lexware_key', 'aria-label': 'Name of the secret', autocomplete: 'off', spellcheck: 'false', pattern: '[a-z0-9_]{2,40}' });
+  const value = h('input', { type: 'password', placeholder: 'value', 'aria-label': 'Value of the secret', autocomplete: 'new-password' });
+  const save = h('button', { class: 'btn btn-brain', type: 'button' }, 'Add secret');
+  const form = h('div', { class: 'sleep-fields secret-fields', hidden: true }, name, value, save);
+  const section = h('section', { class: 'conn-block' }, h('h3', { class: 'conn-title' }, 'Secrets', state), note, names, form);
+  const show = (s) => {
+    state.className = `conn-state${s.enabled ? ' is-on' : ''}`;
+    state.textContent = s.enabled ? `${s.names.length} saved` : 'off';
+    note.textContent = s.enabled
+      ? 'Keys, codes and numbers go here, never into a thread. The app encrypts the value into the brain (Core/Secrets.md.age); Claude only writes {{secret:name}}, and the value, wherever it was typed before, is replaced by that in threads, Threads/ and the backup. A name that exists already gets the new value.'
+      : `${s.reason || 'Secrets are off on this computer.'} Nothing can be saved here until then.`;
+    names.textContent = s.enabled && s.names.length ? `Saved: ${s.names.join(', ')}` : '';
+    form.hidden = !s.enabled;
+  };
+  const send = async () => {
+    const n = name.value.trim().toLowerCase();
+    if (!/^[a-z0-9_]{2,40}$/.test(n)) { toast('The name takes lowercase letters, digits and underscores, such as lexware_key.'); name.focus(); return; }
+    if (!value.value.trim()) { value.focus(); return; }
+    save.disabled = true;
+    save.textContent = 'Saving…';
+    try {
+      const out = await api('POST', '/api/secrets', { name: n, value: value.value });
+      value.value = '';
+      name.value = '';
+      show({ enabled: true, names: out.names });
+      toast(`${out.replaced ? 'Replaced' : 'Saved'} ${out.name}${out.pushed ? '' : '; it goes to GitHub once it is reachable'}.`);
+    } catch (err) { toast(err.message); } finally { save.disabled = false; save.textContent = 'Add secret'; }
+  };
+  save.addEventListener('click', send);
+  value.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+  api('GET', '/api/secrets').then(show).catch((err) => { note.textContent = err.message; });
+  return section;
 }
 
 // System: the app itself running, not you: its version and updates, its backup to GitHub,

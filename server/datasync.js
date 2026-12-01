@@ -20,10 +20,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DATA_DIR, THREADS_DIR, log } from './config.js';
-import { redact, refreshSecrets, secretNames } from './secrets.js';
+import { redact, refreshSecrets, secretNames, secretsVersion } from './secrets.js';
 import { git, gitOk } from './git.js';
 import { adoptRewritten, forgetOld, moveBranch, rewriteWithout, wasRewritten } from './purge.js';
-import { events } from './store.js';
+import { events, redactThreadsInMemory } from './store.js';
 
 // The folders repos.js keeps in the data folder (clones, worktrees, the shared stores with
 // gigabytes of video) are other repos' business and never saved here.
@@ -173,12 +173,17 @@ async function untrackIgnored() {
 // never holds one. Only the files changed since the last look are read; the read and the
 // write happen in one go, so no message the app appends in between is lost.
 const seen = new Map(); // file -> mtime when last checked
+let seenFor = -1; // the set of values `seen` was checked against
 export async function redactMessages() {
   await refreshSecrets();
   if (!secretNames().length) return 0;
-  let changed = 0;
+  // A new value: every file is read again, so it also leaves what was typed before it was saved.
+  if (seenFor !== secretsVersion()) { seen.clear(); seenFor = secretsVersion(); }
+  // What the app holds in memory first: it is what writes thread.json next.
+  const inMemory = redactThreadsInMemory(redact);
+  let changed = inMemory;
   let ids = [];
-  try { ids = fs.readdirSync(THREADS_DIR); } catch { return 0; }
+  try { ids = fs.readdirSync(THREADS_DIR); } catch { return changed; }
   // thread.json too: its title and gist are words from the conversation.
   for (const file of ids.flatMap((id) => ['messages.jsonl', 'thread.json'].map((n) => path.join(THREADS_DIR, id, n)))) {
     let st;
