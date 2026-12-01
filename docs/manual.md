@@ -106,7 +106,9 @@ A new thread is named by the first line of what you wrote. After Claude's first 
 
 ## Pinned threads
 
-The top of the inbox is **Pinned**. Events from the calendar are there from the start; any other thread gets there with **Pin** in its header or by dragging it onto the section. Pinned threads are not part of the queue: the app never jumps to one by itself, and each shows "Claude…" or "yours". Events always come first, by date, and cannot be reordered; below a thin line are the threads you pinned, which you drag into your own order. That order is kept with the thread, so every device shows the same. Unpin (the button, or drag it into Next up) puts a thread back among the others. Done or Defer takes the pin off.
+The top of the inbox is **Pinned**. Events from the calendar are there from the start; any other thread gets there with **Pin** in its header or by dragging it onto the section. Pinned threads are not part of the queue: the app never jumps to one by itself. Events always come first, by date, and cannot be reordered; events not open yet are folded under "N coming", which unfolds on a click. Below a thin line are the threads you pinned, which you drag into your own order. That order is kept with the thread, so every device shows the same. Unpin (the button, or drag it into Next up) puts a thread back among the others. Done or Defer takes the pin off.
+
+**Pinned projects** are for deep work you do in your own time (an offline mode beside the inbox's juggling): at most two pins of your own, events not counted. A pin asks for nothing: it shows "Claude…" while Claude works and nothing while it rests. Sending in a pin keeps you there, as in an event. When a turn in it ends, one **ping** appears at the top of Next up: the thread's name and one line of what changed (the title of the reply's Done block). ✓ clears it; clicking the line opens the pin and clears it too; sitting in the pin while Claude finishes clears it by itself. A ping you leave stays and blocks nothing; the next turn replaces it. In Focus on one project, only that project's pings show.
 
 ## Catch-up and Focus
 
