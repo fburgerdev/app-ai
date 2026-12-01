@@ -343,7 +343,7 @@ app.put('/api/settings', (req, res) => {
     } catch { /* the project alone */ }
     focus = { scope: 'project', project: name, members, until: Number(focus.until) || 0 };
   }
-  res.json(setState({ mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, focus, hidden, order, keys, replies, look, background, pomodoro }));
+  res.json(setState({ mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, focus, hidden, order, keys, replies, look, background, followChat: req.body?.followChat, pomodoro }));
 });
 
 // Whether ChatGPT (Codex) is signed in on this computer, for the switch in Settings → General.
@@ -1170,7 +1170,8 @@ app.post('/api/cards/make', (req, res) => {
 
 // ---------- the brain ----------
 app.post('/api/brain/extract', (req, res) => {
-  res.json(extraction.startExtraction({ only: req.body.only === 'mail' ? 'mail' : '' }));
+  const provider = ['claude', 'codex'].includes(req.body.provider) ? req.body.provider : undefined;
+  res.json(extraction.startExtraction({ only: req.body.only === 'mail' ? 'mail' : '', provider }));
 });
 
 // The night prune. The Pi's timer starts it with a POST from the Pi itself.

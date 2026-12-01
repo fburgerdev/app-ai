@@ -82,6 +82,8 @@ const DEFAULTS = {
   quickByProvider: false,
   providerDefaults: {},
   background: 'claude',
+  followChat: true,
+  lastChatProvider: '',
   mood: '',
   model: 'opus',
   effort: 'high',
@@ -201,6 +203,7 @@ export function reloadState() { state = null; }
 
 export function getState() {
   const s = { ...load() };
+  s.automaticProvider = (s.followChat && s.lastChatProvider) || s.background;
   if (s.focus?.on && !inFocus()) s.focus = { ...DEFAULTS.focus };
   // Derived, never saved: every tier with his own buttons, and what quick select shows.
   s.tiers = allTiers(s.quick);
@@ -261,6 +264,8 @@ export function setState(patch) {
   if (EFFORTS.includes(patch.effort)) next.effort = patch.effort;
   if (patch.tier === 'auto' || patch.tier === 'ask') next.tier = patch.tier;
   if (BACKGROUND_PROVIDERS.includes(patch.background)) next.background = patch.background;
+  if (typeof patch.followChat === 'boolean') next.followChat = patch.followChat;
+  if (THREAD_PROVIDERS.includes(patch.lastChatProvider)) next.lastChatProvider = patch.lastChatProvider;
   if (Array.isArray(patch.quick)) next.quick = cleanQuick(patch.quick);
   if (typeof patch.quickByProvider === 'boolean') next.quickByProvider = patch.quickByProvider;
   if (typeof patch.askDefault === 'string' && Object.hasOwn(allTiers(next.quick), patch.askDefault)) {
@@ -274,6 +279,8 @@ export function setState(patch) {
   // A brain update held by the usage limit: { until, type, only } (extract.js), or null.
   // `gate` when it waits for the lock instead (gate.js): 'update' or 'handover'.
   if ('brainHeld' in patch) next.brainHeld = Number.isFinite(patch.brainHeld?.until) ? { until: patch.brainHeld.until, type: String(patch.brainHeld.type || ''), only: patch.brainHeld.only === 'mail' ? 'mail' : '', ...(['update', 'handover'].includes(patch.brainHeld.gate) ? { gate: patch.brainHeld.gate } : {}) } : null;
+  if (next.brainHeld && patch.brainHeld?.threadId) next.brainHeld.threadId = patch.brainHeld.threadId;
+  if (next.brainHeld && THREAD_PROVIDERS.includes(patch.brainHeld?.provider)) next.brainHeld.provider = patch.brainHeld.provider;
   if (Array.isArray(patch.hidden)) next.hidden = [...new Set(patch.hidden.filter((k) => typeof k === 'string' && PART.test(k)))].slice(0, 100);
   if (patch.order && typeof patch.order === 'object') next.order = cleanOrder(patch.order);
   if (patch.keys && typeof patch.keys === 'object') next.keys = cleanKeys(patch.keys);

@@ -86,6 +86,15 @@ const helpers = { friendlyError: (t) => t, limitFromError: () => null, unavailab
 const tools = { test: defineServer({ name: 'app-test', tools: [defineTool('magic', 'The magic number', { why: z.string() }, async () => ok('4711'))] }) };
 const params = (extra = {}) => ({ prompt: 'Go', cwd: vault, mode: 'thread', artifactsDir: artifacts, workDir: work, readDirs: [], protectedPaths: [], repoDir: () => null, repoShared: () => null, ...extra });
 
+test('a Codex extraction can file in the vault and respects protected paths', async () => {
+  const opts = params({ mode: 'extract', artifactsDir: null, workDir: undefined });
+  const first = await runThread(opts, { bin, slug: 'test', ...helpers });
+  assert.match(first.text, /art=decline/);
+  assert.match(first.text, /vault=accept/);
+  const second = await runThread({ ...opts, protectedPaths: ['Core'], resume: first.sessionId }, { bin, slug: 'test', ...helpers });
+  assert.match(second.text, /vault=decline/);
+});
+
 test('a turn on ChatGPT: the policy answers, the tool is called, the text streams', async () => {
   const events = [];
   const tool = { app: tools.test };
@@ -148,7 +157,7 @@ test('the app\'s tools become namespaced dynamic tools with a JSON schema', () =
   assert.ok(handlers.has('test/magic'));
 });
 
-test('a quick select button can run on ChatGPT; only ordinary threads go there', () => {
+test('a ChatGPT button works in ordinary, filing and stack threads', () => {
   const [q, c] = cleanQuick([{ label: 'GPT', model: 'opus', effort: 'medium', provider: 'codex' }, { label: 'Think', model: 'sonnet', effort: 'medium', provider: 'nonsense' }]);
   assert.equal(q.provider, 'codex');
   assert.equal(c.provider, undefined, 'an unknown AI is Claude');
@@ -157,6 +166,6 @@ test('a quick select button can run on ChatGPT; only ordinary threads go there',
   assert.match(tiers[q.id].about, /ChatGPT Astra/);
   assert.equal(threadProvider(tiers[q.id], { kind: 'thread' }), 'codex');
   assert.equal(threadProvider(tiers[c.id], { kind: 'thread' }), 'claude');
-  assert.equal(threadProvider(tiers[q.id], { filesItself: true }), 'claude', 'the brain update files on Claude');
-  assert.equal(threadProvider(tiers[q.id], { stackOf: 'lead' }), 'claude', 'a stack\'s subthreads build on Claude');
+  assert.equal(threadProvider(tiers[q.id], { filesItself: true }), 'codex');
+  assert.equal(threadProvider(tiers[q.id], { stackOf: 'lead' }), 'codex');
 });

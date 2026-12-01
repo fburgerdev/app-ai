@@ -88,12 +88,13 @@ test('a limit and a missing sign-in are said plainly and mark Codex unavailable'
   codex.forgetLoginStatus();
 });
 
-test('Codex refuses brain updates, and the setting routes only the small jobs', async () => {
-  await assert.rejects(codex.run({ mode: 'extract', prompt: 'x' }), /brain updates stay on Claude/);
+test('the automatic provider routes brain updates and small jobs', async () => {
+  assert.equal(setState({ followChat: true, background: 'claude', lastChatProvider: 'codex' }).automaticProvider, 'codex');
+  assert.equal(setState({ followChat: false }).automaticProvider, 'claude');
   assert.deepEqual(chooseProvider({ mode: 'plain', background: 'codex' }), { name: 'codex', chosen: true });
   assert.deepEqual(chooseProvider({ mode: 'lookup', background: 'codex' }), { name: 'codex', chosen: true });
   assert.equal(chooseProvider({ mode: 'thread', background: 'codex' }).name, 'claude');
-  assert.equal(chooseProvider({ mode: 'extract', background: 'codex' }).name, 'claude');
+  assert.equal(chooseProvider({ mode: 'extract', background: 'codex' }).name, 'codex');
   assert.equal(chooseProvider({ mode: 'plain', background: 'claude' }).name, 'claude');
   assert.equal(chooseProvider({ mode: 'thread', provider: 'codex' }).name, 'codex', 'a turn that names one gets it');
   assert.equal(codex.effortFor('fable', 'high'), 'xhigh');

@@ -1487,7 +1487,9 @@ function setBrain(status) {
 
 async function updateBrain(only = '') {
   try {
-    const out = await api('POST', '/api/brain/extract', { only });
+    const chat = S.threads.get(S.current);
+    const provider = chat?.sessionProvider || chat?.brainProvider || (chat?.sessionId ? 'claude' : undefined);
+    const out = await api('POST', '/api/brain/extract', { only, provider: S.settings.followChat ? provider : undefined });
     if (!out.started) toast(out.reason);
     // One is running already: its thread opens.
     if (!out.started && out.threadId && S.threads.has(out.threadId)) openThread(out.threadId);
@@ -2126,7 +2128,10 @@ function updateButton() {
 // Start, a spin-off, a "Next"); never for "Done", which Claude does not answer, nor for a
 // message added into the running turn. And "When?", while Claude works: "Add now"
 // (Claude reads it at its next step) or "Next" (runs after the turn, with its own tier).
-const chatProvider = () => S.threads.get(S.current)?.sessionProvider || 'claude';
+const chatProvider = () => {
+  const chat = S.threads.get(S.current);
+  return chat?.sessionProvider || chat?.brainProvider || (chat?.sessionId ? 'claude' : S.settings.automaticProvider || 'claude');
+};
 const quickList = (provider = chatProvider()) => S.settings.quickByProvider && S.settings.providerQuickNames?.[provider]
   || (S.settings.quickNames?.length ? S.settings.quickNames : S.settings.tierNames || []);
 const askDefault = (names = quickList()) => {
@@ -2164,14 +2169,11 @@ function askChoice({ label, aria, items, def, go, switchAI }) {
   els.input.focus();
 }
 function askTier(go, provider = chatProvider()) {
-  const t = S.threads.get(S.current);
-  const claudeOnly = t?.filesItself || t?.stackOf || t?.kind === 'brain-update';
-  if (claudeOnly) provider = 'claude';
   const names = quickList(provider);
   const other = provider === 'claude' ? 'codex' : 'claude';
   askChoice({
     label: S.settings.quickByProvider ? PROVIDER_LABELS[provider] : 'How much?', aria: 'How much is this worth?',
-    switchAI: S.settings.quickByProvider && !claudeOnly && h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => askTier(go, other) }, `Use ${PROVIDER_LABELS[other]}`),
+    switchAI: S.settings.quickByProvider && h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => askTier(go, other) }, `Use ${PROVIDER_LABELS[other]}`),
     items: names.map((n) => ({ key: n, label: S.settings.tiers?.[n]?.label || n, about: S.settings.tiers?.[n]?.about || '' })),
     def: askDefault(names),
     go,
@@ -3217,28 +3219,28 @@ function fillGeneral(body) {
   body.append(...lookFields(), ...tierFields(), ...backgroundFields(), ...sleepFields());
 }
 
-// Which AI runs the small jobs without tools: Claude, or ChatGPT through Codex
-// (server/providers/). Threads and brain updates stay on Claude.
+// The AI used when automatic work starts.
 function backgroundFields() {
-  const now = S.settings.background || 'claude';
-  const note = h('p', { class: 'panel-note' }, 'The small jobs without tools: ordering the queue, picking a tier, digests, labels, the daily report. A thread runs on ChatGPT when you send it with a ChatGPT button (Quick select, below); brain updates stay on Claude. Where ChatGPT is not signed in or at its limit, a job runs on Claude.');
+  const now = S.settings.followChat ? 'follow' : S.settings.background || 'claude';
+  const note = h('p', { class: 'panel-note' }, 'Follow chat uses the open chat’s AI for brain and Gmail updates. Queue ordering, digests and reports use the AI of the last chat you wrote to. Choose an AI here to pin these jobs to it.');
   const state = h('span', { class: 'status' });
-  const pick = h('select', { 'aria-label': 'Small jobs run on', onchange: (e) => {
-    S.settings = { ...S.settings, background: e.target.value };
-    api('PUT', '/api/settings', { background: e.target.value }).catch((err) => toast(err.message));
+  const pick = h('select', { 'aria-label': 'Automatic jobs run on', onchange: async (e) => {
+    const value = e.target.value;
+    try { Object.assign(S.settings, await api('PUT', '/api/settings', { followChat: value === 'follow', background: value })); } catch (err) { toast(err.message); }
     check();
   } },
+  h('option', { value: 'follow', selected: now === 'follow' }, 'Follow chat'),
   h('option', { value: 'claude', selected: now === 'claude' }, 'Claude'),
   h('option', { value: 'codex', selected: now === 'codex' }, 'ChatGPT (Codex)'));
   const check = () => {
-    if ((S.settings.background || 'claude') !== 'codex') { state.textContent = ''; return; }
+    if (S.settings.automaticProvider !== 'codex') { state.textContent = ''; return; }
     state.textContent = 'checking…';
     api('GET', '/api/providers').then((p) => {
       state.textContent = p.codex?.signedIn ? 'signed in on this computer' : 'not signed in on this computer: run "npm run login -- codex" in the app\'s folder';
     }).catch(() => { state.textContent = ''; });
   };
   check();
-  return [h('h3', { class: 'window-head' }, 'Small jobs run on ', state), note, h('div', { class: 'sleep-fields' }, pick)];
+  return [h('h3', { class: 'window-head' }, 'Automatic jobs run on ', state), note, h('div', { class: 'sleep-fields' }, pick)];
 }
 
 for (const b of els.settings.querySelectorAll('.window-tab')) b.addEventListener('click', () => openSettings(b.dataset.tab));
@@ -3628,7 +3630,7 @@ function tierFields() {
           try { Object.assign(S.settings, await api('PUT', '/api/settings', { askDefault: n })); } catch (err) { toast(err.message); draw(); }
         } }), ` ${S.settings.tiers?.[n]?.label || n}`)))),
       h('p', { class: 'panel-note' }, own
-        ? 'Your own buttons, in the order they stand over the box (1 to 9). Each runs on the AI, model and effort you give it; a ChatGPT button runs the thread on ChatGPT (Codex), and falls back to Claude where ChatGPT is not signed in or at its limit. Auto still picks from the five Claude tiers.'
+        ? 'Your own buttons, in the order they stand over the box (1 to 9). Each runs on the AI, model and effort you give it. Auto picks from the five tiers for the chat’s AI.'
         : 'Quick select shows the five tiers. Make your own buttons instead, each with its name, model and effort; Auto still picks from the five.'),
       quickRows(own ? S.settings.quick : null),
     );
