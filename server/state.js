@@ -32,6 +32,10 @@ export const TIER_NAMES = ['cheap', 'low', 'default', 'high', 'extra'];
 // Auto keeps choosing from the five, since it needs their descriptions to pick.
 const QUICK_ID = /^my-[a-z0-9]{1,10}$/;
 const MODEL_NAMES = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
+// The same four steps on ChatGPT (providers/codex.js): a button can run on either.
+const CHATGPT_NAMES = { haiku: 'ChatGPT Luna', sonnet: 'ChatGPT Sol', opus: 'ChatGPT Astra', fable: 'ChatGPT Astra+' };
+export const THREAD_PROVIDERS = ['claude', 'codex'];
+const modelName = (model, provider) => (provider === 'codex' ? CHATGPT_NAMES : MODEL_NAMES)[model];
 let quickSeq = 0;
 const newQuickId = () => `my-${(Date.now() + quickSeq++).toString(36).slice(-7)}`;
 export function cleanQuick(list) {
@@ -42,17 +46,19 @@ export function cleanQuick(list) {
     if (!q || typeof q !== 'object') continue;
     const model = MODELS.includes(q.model) ? q.model : 'opus';
     const effort = EFFORTS.includes(q.effort) ? q.effort : 'high';
-    const label = String(q.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 24) || `${MODEL_NAMES[model]} ${effort}`;
+    // Which AI the button runs on (Florian's yes, 01-12-2026: ChatGPT as an option per thread).
+    const provider = THREAD_PROVIDERS.includes(q.provider) ? q.provider : 'claude';
+    const label = String(q.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 24) || `${modelName(model, provider)} ${effort}`;
     let id = typeof q.id === 'string' && QUICK_ID.test(q.id) && !seen.has(q.id) ? q.id : newQuickId();
     while (seen.has(id)) id = newQuickId();
     seen.add(id);
-    out.push({ id, label, model, effort });
+    out.push({ id, label, model, effort, ...(provider === 'claude' ? {} : { provider }) });
   }
   return out;
 }
 // Every tier a turn can run on: the five, and his own buttons by their ids.
 export function allTiers(quick = load().quick) {
-  const own = Object.fromEntries(quick.map((q) => [q.id, { label: q.label, model: q.model, effort: q.effort, about: `${MODEL_NAMES[q.model]}, ${q.effort} effort`, own: true }]));
+  const own = Object.fromEntries(quick.map((q) => [q.id, { label: q.label, model: q.model, effort: q.effort, ...(q.provider ? { provider: q.provider } : {}), about: `${modelName(q.model, q.provider)}, ${q.effort} effort`, own: true }]));
   return { ...TIERS, ...own };
 }
 export const isTier = (name) => typeof name === 'string' && Object.hasOwn(allTiers(), name);

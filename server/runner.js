@@ -34,6 +34,7 @@ import * as retry from './retry.js';
 import { supervise } from './supervise.js';
 import * as gate from './gate.js';
 import * as stack from './stack.js';
+import { threadProvider } from './providers/index.js';
 import { planNow } from './plan.js';
 
 let config;
@@ -768,9 +769,11 @@ async function runTurn(threadId, prompt) {
     }
   };
 
+  // Which AI this turn runs on: a session belongs to the one that made it.
+  let turnProvider = 'claude';
   const onEvent = (ev) => {
     if (ev.type === 'session') {
-      store.updateThread(threadId, { sessionId: ev.sessionId });
+      store.updateThread(threadId, { sessionId: ev.sessionId, sessionProvider: turnProvider });
     } else if (ev.type === 'text-start') {
       run.parts.push({ type: 'text', text: '' });
       activity('Writing');
@@ -1040,15 +1043,35 @@ async function runTurn(threadId, prompt) {
       }) } : undefined,
     };
     // No session yet but a conversation already: start from its text.
-    const cold = !thread.sessionId && store.readMessages(threadId).length > 1;
+    // So a thread can change between Claude and ChatGPT without losing what was said: a
+    // session belongs to the AI that made it, and on the other one the turn starts from
+    // the thread's text. ChatGPT when he sent it with a ChatGPT button (Florian's yes,
+    // 01-12-2026); brain updates and a stack's subthreads stay on Claude.
     const ask = filing ? `${FILING_PROMPT}\n\n${prompt}` : prompt;
-    let result = await runAgent({ ...base, prompt: cold ? recap(threadId, ask) : ask, resume: thread.sessionId || undefined });
-    if (thread.sessionId && result.error && /no conversation found|session.*(not found|does not exist)/i.test(result.error)) {
-      log(`session ${thread.sessionId} is gone; continuing thread ${threadId} from its transcript`);
+    const sessionOf = (p) => ((thread.sessionProvider || 'claude') === p ? thread.sessionId || undefined : undefined);
+    const turnOn = async (p) => {
+      turnProvider = p;
+      const resume = sessionOf(p);
+      const cold = !resume && store.readMessages(threadId).length > 1;
+      let out = await runAgent({ ...base, provider: p, prompt: cold ? recap(threadId, ask) : ask, resume });
+      if (resume && out.error && /no conversation found|session.*(not found|does not exist)/i.test(out.error)) {
+        log(`session ${resume} is gone; continuing thread ${threadId} from its transcript`);
+        run.parts.length = 0;
+        run.text = '';
+        store.updateThread(threadId, { sessionId: null });
+        out = await runAgent({ ...base, provider: p, prompt: recap(threadId, ask), resume: undefined });
+      }
+      return out;
+    };
+    let result = await turnOn(threadProvider(tier, thread));
+    // ChatGPT cannot take it here (not signed in, unreachable, at its limit): the turn is
+    // done on Claude rather than not at all, and the thread says so.
+    if (turnProvider !== 'claude' && result.unavailable && !result.aborted) {
+      log(`thread "${thread.title}": ChatGPT not available (${String(result.error).slice(0, 200)}); this turn runs on Claude`);
+      store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[ChatGPT could not take this turn (${String(result.error).replace(/\s+/g, ' ').slice(0, 160)}), so the app ran it on Claude, on ${dateTimeDMY(Date.now())}.]` });
       run.parts.length = 0;
       run.text = '';
-      store.updateThread(threadId, { sessionId: null });
-      result = await runAgent({ ...base, prompt: recap(threadId, ask), resume: undefined });
+      result = await turnOn('claude');
     }
 
     // How big the conversation is now and when it was last read: Claude keeps what it
