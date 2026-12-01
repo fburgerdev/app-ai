@@ -4064,10 +4064,54 @@ document.getElementById('pomodoro')?.addEventListener('click', () => {
   checkPomodoro();
 });
 
+// The chime when the 25 minutes or a break are up. It is laid into the audio clock ahead of
+// time, because a tab in the background runs its timers late (up to a minute) but plays
+// sound on time. Browsers allow sound only after a click on the page, so the first click
+// anywhere wakes the audio; the chime rings on every device he has clicked in since it opened.
+let pomoAudio = null;
+let pomoChime = { at: 0, nodes: [] };
+function pomoAudioOn() {
+  try {
+    pomoAudio ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (pomoAudio.state === 'suspended') pomoAudio.resume().catch(() => {});
+  } catch { pomoAudio = null; }
+}
+document.addEventListener('pointerdown', pomoAudioOn, { capture: true });
+document.addEventListener('keydown', pomoAudioOn, { capture: true });
+// Three soft bell tones, starting at `at` (ms since 1970), or none for 0.
+function scheduleChime(at) {
+  if (pomoChime.at === at) return;
+  // A chime still to come is taken back (stopped, or started again); one already ringing
+  // plays out, since the screen comes up the moment it starts.
+  if (pomoChime.at > Date.now()) for (const n of pomoChime.nodes) { try { n.stop(); } catch { /* already done */ } }
+  pomoChime = { at, nodes: [] };
+  if (!at) return;
+  // No sound allowed yet: try again on the next tick, once he has clicked.
+  if (!pomoAudio || pomoAudio.state !== 'running') { pomoChime.at = 0; return; }
+  if (at <= Date.now()) return; // already up: the screen says so
+  const start = pomoAudio.currentTime + Math.max(0, (at - Date.now()) / 1000);
+  [[660, 0], [880, 0.35], [990, 0.7]].forEach(([freq, delay]) => {
+    const osc = pomoAudio.createOscillator();
+    const gain = pomoAudio.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    const t = start + delay;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+    osc.connect(gain).connect(pomoAudio.destination);
+    osc.start(t);
+    osc.stop(t + 1.7);
+    pomoChime.nodes.push(osc);
+  });
+}
+
 function checkPomodoro() {
   const p = pomoNow();
   const stage = pomoStage(p);
   renderPomoButton(stage, p);
+  // A running pomodoro or break has its chime waiting; anything else has none.
+  scheduleChime(stage === 'work' || stage === 'break' ? p.until : 0);
   // The sleep screen comes first; the pomodoro waits behind it.
   const show = ['due', 'break', 'over'].includes(stage) && sleepScreen.hidden;
   if (!show) {
