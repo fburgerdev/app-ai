@@ -307,7 +307,7 @@ It is made from your threads, the mails you sent, the cards you took, what the b
 
 ## Sleep time
 
-From 00:00 to 08:00 the app shows a go-to-sleep screen instead of the queue. **Let me in anyway** gets you past it, but only for as long as the window stays open: opening the app again, or coming back after more than ten minutes away, shows it again. Change the hours or turn it off in Settings → General.
+From 00:00 to 08:00 the app shows a go-to-sleep screen instead of the queue. There is no way past it until the hours are over. Change the hours or turn it off in Settings → General.
 
 ## Pomodoro
 
