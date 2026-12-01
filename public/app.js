@@ -3242,14 +3242,14 @@ function backgroundFields() {
   const now = S.settings.followChat ? 'follow' : S.settings.background || 'claude';
   const note = h('p', { class: 'panel-note' }, 'Follow chat uses the open chat’s AI for brain and Gmail updates. Queue ordering, digests and reports use the AI of the last chat you wrote to. Choose an AI here to pin these jobs to it.');
   const state = h('span', { class: 'status' });
-  const pick = h('select', { 'aria-label': 'Automatic jobs run on', onchange: async (e) => {
+  const pick = h('select', { class: 'select', 'aria-label': 'Automatic jobs run on', onchange: async (e) => {
     const value = e.target.value;
     try { Object.assign(S.settings, await api('PUT', '/api/settings', { followChat: value === 'follow', background: value })); } catch (err) { toast(err.message); }
     check();
   } },
   h('option', { value: 'follow', selected: now === 'follow' }, 'Follow chat'),
   h('option', { value: 'claude', selected: now === 'claude' }, 'Claude'),
-  h('option', { value: 'codex', selected: now === 'codex' }, 'ChatGPT (Codex)'));
+  h('option', { value: 'codex', selected: now === 'codex' }, 'ChatGPT'));
   const check = () => {
     if (S.settings.automaticProvider !== 'codex') { state.textContent = ''; return; }
     state.textContent = 'checking…';
