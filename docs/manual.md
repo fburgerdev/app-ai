@@ -42,7 +42,7 @@ Beyond switching parts off, these are yours to arrange. All are saved with the a
 
 The inbox shows what is waiting under **Next up**. The order is not oldest-first: a small model ranks what is waiting, from two things.
 
-- **What it has learned.** Every choice you make is recorded: what you reply to, requeue, close, drag, spin off, open by hand instead of what was offered, which cards you accept or decline, and the reasons you give. Every 30 choices a model rewrites a short profile from that record. You can read and correct it: Settings → Queue. Your own lines are kept.
+- **What it has learned.** Every choice you make is recorded: what you reply to, requeue, close, drag, spin off, open by hand instead of what was offered, which cards you accept or decline, and the reasons you give. Every 30 choices a model rewrites a short profile from the whole record, summed up per kind and one line per thread, as patterns of kinds, projects and times rather than single threads. You can read and correct it: Settings → Queue. Lines you add or change there are yours: they are kept as you wrote them.
 - **Otherwise:** things with a date or that block others first, then what has waited longest, kinds mixed.
 
 The order is worked out in the background, so moving on never waits for a model. Under the heading you see in a few words why the first one is first. You can always click any thread yourself.

@@ -46,6 +46,8 @@ export function initQueue(cfg) {
   });
   store.events.on('state', () => schedule());
   store.events.on('thread-deleted', ({ id }) => { if (pins.delete(id)) savePins(); schedule(); });
+  // A profile from an older learner is relearned soon after the start, not at the next choice.
+  setTimeout(() => maybeLearn().catch((err) => log(`queue: learning failed (${err.message})`)), 60_000).unref?.();
 }
 
 // The data folder changed on disk (the other computer's state came in).
@@ -202,6 +204,7 @@ async function rank() {
 export function recordDecision(action, thread, extra = {}) {
   const now = new Date();
   const entry = {
+    id: thread.id,
     ts: now.getTime(),
     hour: now.getHours(),
     weekday: now.toLocaleDateString('en-GB', { weekday: 'short' }),
@@ -227,26 +230,131 @@ function readDecisions() {
   }
 }
 
+// The learner's way of reading the log. Version 1 (until 01-12-2026) handed the model the
+// last 250 raw choices: two thirds of them "opened", one line per message in a long chat,
+// so the profile filled with the titles of the last day's threads, which had left the
+// queue by the time the ranker read them. Version 2 reads the whole log, one line per
+// thread, with the counts worked out here, and asks for patterns of kinds, projects and
+// times instead of names. A profile from an older version is relearned once.
+const LEARN_VERSION = 2;
+const DAY = 86_400_000;
+
+const kindName = (k) => String(k || 'thread').split(':')[0] || 'thread';
+const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '–');
+
+// The log, one list of choices per thread. Choices from before 01-12-2026 carry no thread
+// id; kind and title stand in for it.
+function byThread(all) {
+  const by = new Map();
+  for (const d of all) {
+    const key = d.id || `${d.kind}|${d.title}`;
+    if (!by.has(key)) by.set(key, []);
+    by.get(key).push(d);
+  }
+  return [...by.values()];
+}
+
+// Per kind, from each thread's first touch: did he take it when the queue put it first,
+// or open it by hand while something else was first? And what became of it.
+function kindStats(threads) {
+  const by = new Map();
+  for (const list of threads) {
+    const k = kindName(list[0].kind);
+    if (!by.has(k)) by.set(k, { n: 0, first: 0, byHand: 0, outside: 0, requeued: 0, done: 0, accepted: 0, declined: 0, hours: new Array(24).fill(0) });
+    const s = by.get(k);
+    s.n++;
+    const start = list[0];
+    if (!start.position) s.outside++;
+    else if (start.action === 'opened') s.byHand++;
+    else if (start.position === 1) s.first++;
+    s.hours[start.hour] = (s.hours[start.hour] || 0) + 1;
+    if (list.some((d) => d.action === 'requeued')) s.requeued++;
+    if (list.some((d) => d.action === 'done' || d.action === 'replied and closed')) s.done++;
+    if (list.some((d) => d.action === 'accepted')) s.accepted++;
+    else if (list.some((d) => d.action === 'declined')) s.declined++;
+  }
+  return [...by.entries()].sort((a, b) => b[1].n - a[1].n).map(([k, s]) => {
+    const busy = s.hours.map((n, h) => [h, n]).sort((a, b) => b[1] - a[1]).slice(0, 3).filter(([, n]) => n).map(([h]) => `${h}h`).join(', ');
+    const bits = [`${k}: ${s.n} threads`, `taken when the queue put it first ${pct(s.first, s.n)}`, `opened by hand while something else was first ${pct(s.byHand, s.n)}`];
+    if (s.outside) bits.push(`not in the queue when first touched (pinned, or opened from elsewhere) ${pct(s.outside, s.n)}`);
+    if (s.requeued) bits.push(`requeued at least once ${pct(s.requeued, s.n)}`);
+    if (s.accepted + s.declined) bits.push(`accepted ${s.accepted}, declined ${s.declined}`);
+    else bits.push(`closed ${pct(s.done, s.n)}`);
+    if (busy) bits.push(`first touched mostly at ${busy}`);
+    return `- ${bits.join(', ')}`;
+  });
+}
+
+// One line per thread: what it was and what he did with it, in order of its last choice.
+function threadLines(threads, since) {
+  const lines = [];
+  for (const list of threads) {
+    const last = list[list.length - 1];
+    if (last.ts < since) continue;
+    const first = list[0];
+    const count = (a) => list.filter((d) => d.action === a).length;
+    const bits = [`${kindName(first.kind)}${first.kind?.includes(':') ? ` (${first.kind.split(':')[1]})` : ''}`, `"${last.title}"`];
+    if (first.project) bits.push(`project ${first.project}`);
+    bits.push(`first touched ${first.weekday} ${first.hour}h at queue place ${first.position || 'outside the queue'}${first.action === 'opened' ? ' (opened by hand)' : ''}`);
+    const acts = [];
+    for (const a of ['opened', 'replied', 'requeued', 'moved', 'spun off']) if (count(a)) acts.push(`${a} ${count(a)}×`);
+    if (acts.length) bits.push(acts.join(', '));
+    const end = [...list].reverse().find((d) => ['done', 'replied and closed', 'accepted', 'declined'].includes(d.action));
+    const span = Math.round((last.ts - first.ts) / 3_600_000);
+    if (end) bits.push(`${end.action === 'replied and closed' ? 'closed' : end.action} ${end.weekday} ${end.hour}h${span ? `, ${span < 48 ? `${span} h` : `${Math.round(span / 24)} d`} after first touch` : ''}`);
+    else bits.push('still open');
+    if (list.some((d) => d.mood)) bits.push(`mood line "${list.find((d) => d.mood).mood}"`);
+    lines.push({ ts: last.ts, text: `- ${bits.join(', ')}` });
+  }
+  return lines.sort((a, b) => a.ts - b.ts).slice(-300).map((l) => l.text);
+}
+
+// Lines in the profile the app did not write itself are his: they are kept as he wrote them.
+export function ownLines(profile, lastWritten) {
+  const machine = new Set(String(lastWritten || '').split('\n').map((l) => l.trim()).filter(Boolean));
+  return String(profile || '').split('\n').map((l) => l.trim()).filter((l) => l && !machine.has(l) && !/^#+\s/.test(l));
+}
+
+export function learnInput(all, { now = Date.now(), own = [] } = {}) {
+  const threads = byThread(all);
+  const from = all.length ? new Date(all[0].ts).toLocaleDateString('en-GB').replaceAll('/', '-') : '';
+  const reasons = all.filter((d) => d.reason || d.edited).slice(-80).map((d) => {
+    const bits = [`${d.action} ${kindName(d.kind)}${d.kind?.includes(':') ? ` (${d.kind.split(':')[1]})` : ''}`, `"${d.title}"`];
+    if (d.project) bits.push(`project ${d.project}`);
+    if (d.edited) bits.push(`edited first: ${d.edited}`);
+    if (d.reason) bits.push(`his reason: ${d.reason}`);
+    return `- ${bits.join(', ')}`;
+  });
+  return [
+    `His own lines in the profile (the app keeps them as they are; do not repeat them, and drop a learned line that contradicts one):`,
+    own.length ? own.map((l) => (l.startsWith('-') ? l : `- ${l}`)).join('\n') : '(none)',
+    '',
+    `By kind, over all ${threads.length} threads and ${all.length} choices since ${from}:`,
+    ...kindStats(threads),
+    '',
+    'His reasons and edits when deciding on cards and proposals, oldest first:',
+    ...(reasons.length ? reasons : ['(none)']),
+    '',
+    'Threads of the last 21 days, one line each, by their last choice:',
+    ...threadLines(threads, now - 21 * DAY),
+  ].join('\n');
+}
+
 async function maybeLearn() {
   if (learning) return;
   const all = readDecisions();
   let meta = { learnedAt: 0 };
   try { meta = JSON.parse(fs.readFileSync(META, 'utf8')); } catch { /* first time */ }
-  if (all.length - (meta.learnedCount || 0) < (Number(config.queue.learnEvery) || 30)) return;
+  const every = Number(config.queue.learnEvery) || 30;
+  const stale = meta.learnedCount && (meta.version || 1) < LEARN_VERSION;
+  if (all.length < every) return;
+  if (!stale && all.length - (meta.learnedCount || 0) < every) return;
   learning = true;
   try {
-    const lines = all.slice(-250).map((d) => {
-      const bits = [`${d.weekday} ${d.hour}h`, d.action, d.kind, `"${d.title}"`];
-      if (d.project) bits.push(`project ${d.project}`);
-      if (d.position > 1) bits.push(`was offered as number ${d.position}`);
-      if (d.to) bits.push(`dragged by hand to place ${d.to}`);
-      if (d.reason) bits.push(`his reason: ${d.reason}`);
-      if (d.edited) bits.push(`edited before deciding: ${d.edited}`);
-      if (d.mood) bits.push(`mood line "${d.mood}"`);
-      return `- ${bits.join(', ')}`;
-    });
+    // A profile from the old learner was all its own writing; nothing in it is his.
+    const own = stale ? [] : ownLines(readPad('profile'), meta.written);
     const result = await runAgent({
-      prompt: `Current profile:\n${(readPad('profile') || '').trim() || '(empty)'}\n\nRecent choices, oldest first:\n${lines.join('\n')}`,
+      prompt: learnInput(all, { own }),
       cwd: DATA_DIR,
       systemAppend: readPrompt('learn.md'),
       model: config.queue.learnModel,
@@ -255,8 +363,9 @@ async function maybeLearn() {
     });
     const text = (result.finalText || result.text || '').trim();
     if (!text) throw new Error(result.error || 'no profile came back');
-    writePad('profile', `${text}\n`);
-    fs.writeFileSync(META, JSON.stringify({ learnedAt: Date.now(), learnedCount: all.length }));
+    const profile = [...own.map((l) => (l.startsWith('-') ? l : `- ${l}`)), text].join('\n');
+    writePad('profile', `${profile}\n`);
+    fs.writeFileSync(META, JSON.stringify({ version: LEARN_VERSION, learnedAt: Date.now(), learnedCount: all.length, written: text }));
     lastKey = '';
     schedule();
   } finally {
