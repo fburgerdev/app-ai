@@ -137,6 +137,75 @@ test('the brain update commit redacts a staged value as a last check', async () 
   assert.equal(fs.readFileSync(path.join(repo, 'Note.md'), 'utf8'), 'IBAN {{secret:iban}}\n');
 });
 
+// ---------- adding a secret ----------
+
+const decryptFile = async (file) => {
+  const { Decrypter } = await import('age-encryption');
+  const d = new Decrypter();
+  d.addIdentity(identity);
+  return Buffer.from(await d.decrypt(new Uint8Array(fs.readFileSync(file)))).toString('utf8');
+};
+
+test('a secret line is added, or replaces the line of the same name', () => {
+  const start = '# Secrets\n\n- iban: DE00\n- `pixabay_key`: `abc`\n';
+  const added = secrets.withSecretLine(start, 'lexware_key', 'L1');
+  assert.equal(added.replaced, false);
+  assert.equal(added.text, '# Secrets\n\n- iban: DE00\n- `pixabay_key`: `abc`\n- lexware_key: L1\n');
+  const again = secrets.withSecretLine(added.text, 'pixabay_key', 'new');
+  assert.equal(again.replaced, true);
+  assert.equal(secrets.parseSecrets(again.text).get('pixabay_key'), 'new');
+  assert.equal(again.text.split('\n').filter((l) => /pixabay/.test(l)).length, 1);
+  assert.equal(secrets.withSecretLine('', 'a_b', 'v').text, '# Secrets\n\n- a_b: v\n', 'a new file');
+});
+
+test('Stammdaten gets the name of a new secret, once, before its next section', async () => {
+  const { stammdatenWithName } = await import('../server/addsecret.js');
+  const text = '# Stammdaten\n\nIntro.\n\n- Born: 2003\n- Pixabay: in Secrets as `pixabay_key`\n\n## Encrypted documents\n\n- School: x\n';
+  const out = stammdatenWithName(text, 'lexware_key');
+  assert.match(out, /- Pixabay: in Secrets as `pixabay_key`\n- lexware key: in Secrets as `lexware_key`, added in the app's settings \d\d-\d\d-\d{4}\n\n## Encrypted/);
+  assert.equal(stammdatenWithName(out, 'lexware_key'), out, 'named already: left as it is');
+  assert.equal(stammdatenWithName(text, 'pixabay_key'), text);
+});
+
+test('a saved secret is encrypted to the key, replaced in place, and known at once', async () => {
+  const file = path.join(vault, 'Core', 'Secrets.md.age');
+  const out = await secrets.writeSecret(vault, 'lexware_key', 'lex-Made-Up-0001');
+  assert.equal(out.replaced, false);
+  assert.ok(!fs.readFileSync(file).toString('latin1').includes('lex-Made-Up-0001'), 'not in plain text');
+  let text = await decryptFile(file);
+  assert.match(text, /^- lexware_key: lex-Made-Up-0001$/m);
+  assert.match(text, /^- iban: DE00 1234/m, 'the others are kept');
+  assert.equal(secrets.fill('{{secret:lexware_key}}'), 'lex-Made-Up-0001');
+  assert.equal((await secrets.writeSecret(vault, 'lexware_key', 'lex-Made-Up-0002')).replaced, true);
+  text = await decryptFile(file);
+  assert.equal((text.match(/lexware_key/g) || []).length, 1);
+  assert.ok(!text.includes('0001'));
+  assert.equal(secrets.redact('key lex-Made-Up-0002'), 'key {{secret:lexware_key}}');
+});
+
+test('a value typed into a thread before it was saved leaves the data and the export', async () => {
+  const value = 'hub-Made-Up-Token-77';
+  const t = store.createThread({ title: 'Key' });
+  store.appendMessage(t.id, { role: 'user', text: `Mein HubSpot-Token: ${value}` });
+  await redactMessages(); // looked at once, while the value is not a secret yet
+  assert.match(fs.readFileSync(path.join(THREADS_DIR, t.id, 'messages.jsonl'), 'utf8'), /hub-Made-Up-Token-77/);
+  await secrets.writeSecret(vault, 'hubspot_token', value);
+  assert.ok(await redactMessages() >= 1, 'read again although the file did not change');
+  assert.ok(!fs.readFileSync(path.join(THREADS_DIR, t.id, 'messages.jsonl'), 'utf8').includes(value));
+  assert.equal(store.readMessages(t.id)[0].text, 'Mein HubSpot-Token: {{secret:hubspot_token}}');
+  assert.ok(!renderThread(store.getThread(t.id), store.readMessages(t.id)).includes(value));
+});
+
+test('without a key, adding a secret saves nothing and says so', async () => {
+  const { addSecret } = await import('../server/addsecret.js');
+  const before = fs.readFileSync(path.join(vault, 'Core', 'Secrets.md.age'));
+  secrets.initSecrets({ ...config, brainDir: vault, secretsKey: '' });
+  await assert.rejects(addSecret('lexware_key', 'lex-Made-Up-9'), (err) => err.status === 409 && /secretsKey/.test(err.message) && !err.message.includes('Made-Up'));
+  assert.deepEqual(fs.readFileSync(path.join(vault, 'Core', 'Secrets.md.age')), before);
+  assert.equal(secrets.initSecrets({ ...config, brainDir: vault, secretsKey: keyFile }).enabled, true);
+  await secrets.refreshSecrets();
+});
+
 // ---------- against the running app ----------
 
 test('placeholders are filled on copy and download, only for the app\'s own page', async () => {
@@ -183,4 +252,79 @@ test('placeholders are filled on copy and download, only for the app\'s own page
   assert.equal((await post(`/api/threads/${id}/mail/send`, { name })).status, 200);
   const after = await (await fetch(`${base}/api/threads/${id}`)).json();
   assert.ok(!JSON.stringify(after).includes(IBAN_SPACED));
+});
+
+test('Add secret in the settings: encrypted into the brain, committed, sent to GitHub, and redacted at once', async () => {
+  const sdir = path.join(dir, 'adding');
+  const remote = path.join(sdir, 'vault.git');
+  const seed = path.join(sdir, 'seed');
+  const sdata = path.join(sdir, 'data');
+  fs.mkdirSync(sdir, { recursive: true });
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  git(sdir, 'init', '--bare', '-b', 'main', remote);
+  git(sdir, 'clone', remote, seed);
+  fs.mkdirSync(path.join(seed, 'Core'), { recursive: true });
+  fs.writeFileSync(path.join(seed, 'Core', 'Secrets.md.age'), await encrypt('# Secrets\n\n- iban: DE00 1234 5678 0000 0000 00\n'));
+  fs.writeFileSync(path.join(seed, 'Core', 'Stammdaten.md'), '# Stammdaten\n\n- Bank: the IBAN is in Secrets as `iban`\n\n## Encrypted documents\n\n- none\n');
+  const value = 'lexw-Made-Up-Key-4242';
+  // A thread file already in the vault holding the value (exported before it was a secret).
+  fs.mkdirSync(path.join(seed, 'Threads'), { recursive: true });
+  fs.writeFileSync(path.join(seed, 'Threads', '2026-12-01 Old.md'), `Thread: old\n\n### Florian\n\nkey ${value}\n`);
+  fs.writeFileSync(path.join(seed, 'CLAUDE.md'), '# vault\n');
+  git(seed, 'checkout', '-B', 'main');
+  git(seed, 'add', '-A');
+  git(seed, 'commit', '-m', 'seed');
+  git(seed, 'push', 'origin', 'main');
+  const port = await freePort();
+  const base = `http://localhost:${port}`;
+  fs.mkdirSync(sdata, { recursive: true });
+  fs.writeFileSync(path.join(sdata, 'config.json'), JSON.stringify({ port, brainRepo: remote, dataRepo: '', cards: { auto: false }, secretsKey: keyFile }));
+  const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], { env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: sdata }, stdio: 'ignore' });
+  servers.push(server);
+  const page = { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' };
+  const post = (url, body, headers = page) => fetch(base + url, { method: 'POST', headers, body: JSON.stringify(body) });
+  await until(async () => (await (await fetch(`${base}/api/state`)).json())?.brain.brain.ready, 'brain ready');
+  await until(async () => (await (await fetch(`${base}/api/secrets`)).json()).names.includes('iban'), 'secrets read');
+
+  // He typed the key into a thread before there was a way to save it.
+  const id = (await (await post('/api/threads', { text: `lexware api key ${value}` })).json()).thread.id;
+  await until(async () => (await (await fetch(`${base}/api/threads/${id}`)).json()).thread.state === 'ready', 'answered');
+
+  assert.equal((await post('/api/secrets', { name: 'lexware_key', value }, { 'Content-Type': 'application/json' })).status, 403, 'not for a script');
+  assert.equal((await post('/api/secrets', { name: 'Lexware Key', value })).status, 400);
+  const res = await post('/api/secrets', { name: 'lexware_key', value });
+  const raw = await res.text();
+  assert.equal(res.status, 200, raw);
+  assert.ok(!raw.includes(value), 'the answer never holds the value');
+  const out = JSON.parse(raw);
+  assert.equal(out.name, 'lexware_key');
+  assert.equal(out.replaced, false);
+  assert.equal(out.pushed, true);
+  assert.deepEqual(out.names, ['iban', 'lexware_key']);
+
+  // On GitHub: encrypted, named in Stammdaten, the old thread file redacted, one thinking: commit.
+  const check = path.join(sdir, 'check');
+  git(sdir, 'clone', '--quiet', remote, check);
+  const secretsText = await decryptFile(path.join(check, 'Core', 'Secrets.md.age'));
+  assert.ok(!fs.readFileSync(path.join(check, 'Core', 'Secrets.md.age')).toString('latin1').includes(value), 'encrypted on GitHub');
+  assert.match(secretsText, /^- lexware_key: lexw-Made-Up-Key-4242$/m);
+  assert.match(secretsText, /^- iban: DE00/m);
+  assert.match(fs.readFileSync(path.join(check, '.gitattributes'), 'utf8'), /^\*\.age binary$/m, 'line endings never touched');
+  assert.match(fs.readFileSync(path.join(check, 'Core', 'Stammdaten.md'), 'utf8'), /`iban`\r?\n- lexware key: in Secrets as `lexware_key`/);
+  assert.equal(fs.readFileSync(path.join(check, 'Threads', '2026-12-01 Old.md'), 'utf8').replace(/\r\n/g, '\n'), 'Thread: old\n\n### Florian\n\nkey {{secret:lexware_key}}\n');
+  assert.match(git(check, 'log', '-1', '--format=%s'), /^thinking: secret lexware_key added in the app's settings/);
+  assert.ok(!git(check, 'show', 'HEAD').split('\n').some((l) => l.startsWith('+') && l.includes(value)), 'the commit adds no value');
+
+  // The thread typed before: redacted in the app's data, and in what the page gets.
+  assert.ok(!fs.readFileSync(path.join(sdata, 'threads', id, 'messages.jsonl'), 'utf8').includes(value));
+  assert.ok(!JSON.stringify(await (await fetch(`${base}/api/threads/${id}`)).json()).includes(value));
+
+  // Again under the same name: the line is replaced.
+  const again = await (await post('/api/secrets', { name: 'lexware_key', value: 'lexw-Made-Up-Key-5353' })).json();
+  assert.equal(again.replaced, true);
+  git(check, 'pull', '--quiet');
+  const after = await decryptFile(path.join(check, 'Core', 'Secrets.md.age'));
+  assert.match(after, /^- lexware_key: lexw-Made-Up-Key-5353$/m);
+  assert.ok(!after.includes('4242'));
+  assert.equal((fs.readFileSync(path.join(check, 'Core', 'Stammdaten.md'), 'utf8').match(/lexware_key/g) || []).length, 1);
 });

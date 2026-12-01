@@ -1557,6 +1557,9 @@ a.chip:hover { border-color: var(--muted); }
 .top-pomodoro.is-armed { color: var(--bad); }
 .sleep-fields { display: flex; align-items: center; gap: 8px; color: var(--muted); margin-bottom: 18px; }
 .sleep-time { background: var(--raised); border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; color: var(--text); font: inherit; color-scheme: dark; }
+.secret-fields { margin: 8px 0 0; flex-wrap: wrap; }
+.secret-fields[hidden] { display: none; }
+.secret-fields input { flex: 1 1 160px; min-width: 0; background: var(--raised); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; color: var(--text); font: inherit; }
 .check { display: inline-flex; align-items: center; gap: 6px; color: var(--text); cursor: pointer; }
 
 /* ---------- which computer: the laptop or the Pi ---------- */

@@ -43,6 +43,7 @@ import { parseMail, closesOnSend } from './mail.js';
 import { getState, setState, reloadState, readPad, writePad, MODELS, EFFORTS, TIER_NAMES, isTier } from './state.js';
 import * as drafts from './drafts.js';
 import * as secrets from './secrets.js';
+import { addSecret, SecretError } from './addsecret.js';
 import { dateDMY, dateTimeDMY, readPrompt, todayLine } from './util.js';
 import { answerCall, attachVoice, voiceStatus, words as voiceWords } from './voice.js';
 import { ROOT } from './util.js';
@@ -921,6 +922,25 @@ app.post('/api/fill', async (req, res) => {
   await secrets.refreshSecrets();
   const text = String(req.body?.text ?? '');
   res.json({ text: secrets.fill(text) });
+});
+
+// Settings → Connections → Secrets: a value typed into a hidden field, never into a thread,
+// locked into the brain's Core/Secrets.md.age (server/addsecret.js). Only from the page;
+// the answer names the secret and never holds its value.
+app.get('/api/secrets', async (req, res) => {
+  await secrets.refreshSecrets();
+  const s = secrets.status();
+  res.json({ enabled: s.enabled, reason: s.enabled ? '' : s.reason, names: s.names.slice().sort() });
+});
+
+app.post('/api/secrets', async (req, res) => {
+  if (!fromPage(req)) return res.status(403).json({ error: 'Only the app\'s own page can add a secret.' });
+  try {
+    const out = await addSecret(req.body?.name, req.body?.value);
+    res.json({ ok: true, name: out.name, replaced: out.replaced, pushed: out.pushed, names: secrets.secretNames().slice().sort() });
+  } catch (err) {
+    res.status(err instanceof SecretError ? err.status : 500).json({ error: err instanceof SecretError ? err.message : 'The secret could not be saved.' });
+  }
 });
 
 // A filled copy of a text file, for a program on this computer to open. It is removed
