@@ -43,7 +43,7 @@ const MISSING = /ENOENT|not found|Unable to locate Codex|unsupported platform|fa
 
 export function friendlyError(text) {
   const t = String(text || 'ChatGPT stopped with an error.').trim();
-  if (SIGNED_OUT.test(t)) return `ChatGPT (Codex) is not signed in on this computer. Run "npm run login -- codex" in the app's folder. (${t})`;
+  if (SIGNED_OUT.test(t)) return `ChatGPT is not signed in on this computer. Run "npm run login -- codex" in the app's folder. (${t})`;
   if (/rate limit|usage limit|limit reached|overloaded|quota|capacity/i.test(t)) return `ChatGPT's usage limit was reached or the service is busy. (${t})`;
   return t;
 }
@@ -118,7 +118,7 @@ export const THREAD_NOTE = `You run as ChatGPT in Codex, inside Florian's app. W
 
 export async function run(params) {
   const { prompt, systemAppend, model, effort, mode, signal, onEvent } = params;
-  if (!MODES.includes(mode) && !THREAD_MODES.includes(mode)) throw new Error(`ChatGPT (Codex) does not run "${mode}" turns.`);
+  if (!MODES.includes(mode) && !THREAD_MODES.includes(mode)) throw new Error(`ChatGPT does not run "${mode}" turns.`);
   const slug = modelFor(model);
   // Not signed in here: said at once, so runAgent hands the job to Claude, instead of
   // after Codex has tried to reach OpenAI for several seconds.
