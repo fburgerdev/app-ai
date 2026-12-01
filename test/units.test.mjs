@@ -614,3 +614,27 @@ test('the Pi\'s update script: no answer is not "idle", and an old "Update now" 
   assert.equal(head(), 'two');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('pomodoro: 25 minutes, a break he starts, an hour after every fourth', async () => {
+  const { pomodoroFrom, POMODORO } = await import('../server/state.js');
+  const off = { phase: 'off', until: 0, count: 0, long: false };
+  const t = 1_000_000;
+  const work = pomodoroFrom('start', off, t);
+  assert.deepEqual(work, { phase: 'work', until: t + POMODORO.work, count: 0, long: false });
+  assert.equal(pomodoroFrom('start', work, t + 1000), null, 'one already runs');
+  assert.equal(pomodoroFrom('break', work, t + 60_000), null, 'no break before the 25 minutes are up');
+  let p = work;
+  let at = t;
+  for (let i = 1; i <= 4; i += 1) {
+    at = p.until;
+    p = pomodoroFrom('break', p, at);
+    assert.equal(p.phase, 'break');
+    assert.equal(p.long, i === 4, `break ${i}`);
+    assert.equal(p.until - at, i === 4 ? POMODORO.long : POMODORO.short);
+    assert.equal(p.count, i === 4 ? 0 : i);
+    p = pomodoroFrom('start', p, p.until);
+    assert.equal(p.phase, 'work');
+  }
+  assert.deepEqual(pomodoroFrom('stop', p, at), off);
+  assert.equal(pomodoroFrom('nonsense', p, at), null);
+});

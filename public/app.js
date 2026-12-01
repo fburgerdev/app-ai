@@ -55,6 +55,7 @@ let armedDeferTimer = 0;
 // in this browser hides them before the page has loaded.
 const PARTS = [
   { group: 'Top bar', key: 'focus', label: 'Focus switch (Catch-up / Focus)', sel: '#focus-toggle' },
+  { group: 'Top bar', key: 'pomodoro', label: 'Pomodoro timer', sel: '#pomodoro' },
   { group: 'Top bar', key: 'reports', label: 'Daily reports', sel: '#open-reports' },
   { group: 'Top bar', key: 'computer', label: 'Which computer works (Laptop / Pi)', sel: '.laptop-wrap' },
   { group: 'Top bar', key: 'usage', label: 'What Claude used today', sel: '#usage' },
@@ -126,7 +127,7 @@ applyParts();
 // The rows of buttons whose order is his. [key, name in the settings, where it is on the page].
 const ROWS = {
   topbar: { label: 'Top bar', box: '.topbar', items: [
-    ['inbox', 'Inbox', '#open-inbox'], ['gap', '↔ gap', '.top-space'], ['focus', 'Focus', '.focus-wrap'], ['reports', 'Reports', '#open-reports'],
+    ['inbox', 'Inbox', '#open-inbox'], ['gap', '↔ gap', '.top-space'], ['focus', 'Focus', '.focus-wrap'], ['pomodoro', 'Pomodoro', '#pomodoro'], ['reports', 'Reports', '#open-reports'],
     ['computer', 'Laptop / Pi', '.laptop-wrap'], ['usage', 'Usage', '#usage'], ['videokit', 'Video Kit', '#videokit-link'], ['codekit', 'Code Kit', '#codekit-link'], ['talk', 'Talk', '#talk-link'],
     ['search', 'Search', '#open-search'], ['settings', 'Settings', '#open-settings']] },
   composer: { label: 'Reply box', box: '.composer-foot', items: [
@@ -3898,7 +3899,7 @@ const searchSoon = debounce(async () => {
 }, 220);
 function togglePalette() {
   if (palette.el.open) { palette.el.close(); return; }
-  if (!sleepScreen.hidden) return;
+  if (!sleepScreen.hidden || !pomoScreen.hidden) return;
   if (els.settings.open) els.settings.close();
   palette.input.value = '';
   palette.at = 0;
@@ -4012,6 +4013,101 @@ document.addEventListener('visibilitychange', () => {
   hiddenSince = 0;
   checkSleep();
 });
+
+// ---------- the pomodoro timer ----------
+//
+// Florian, 01-12-2026: after 25 minutes the app is covered like at sleep time, and he
+// starts the break himself: 5 minutes, an hour after every fourth pomodoro. The break
+// covers the app too; when it is over he starts the next pomodoro, or stops. The app's
+// state holds it, so laptop, Pi and phone show the same timer.
+
+const POMO_EVERY = 4;
+const pomoScreen = h('div', { class: 'sleep pomo', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Pomodoro' });
+document.body.append(pomoScreen);
+let pomoKey = '';
+let pomoLeft = null; // the countdown on the break screen
+let pomoArmed = 0; // the top-bar button was clicked once to stop
+const pomoNow = () => S.settings?.pomodoro || { phase: 'off', until: 0, count: 0 };
+const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+// What the timer is at: off, work (running), due (25 minutes up), break, over (break up).
+function pomoStage(p = pomoNow(), now = Date.now()) {
+  if (p.phase === 'work') return now < p.until ? 'work' : 'due';
+  if (p.phase === 'break') return now < p.until ? 'break' : 'over';
+  return 'off';
+}
+async function pomodoro(action) {
+  try {
+    S.settings = { ...S.settings, ...(await api('PUT', '/api/settings', { pomodoro: action })) };
+  } catch (err) { toast(err.message); }
+  checkPomodoro();
+}
+function renderPomoButton(stage, p) {
+  const b = document.getElementById('pomodoro');
+  if (!b) return;
+  const n = (p.count % POMO_EVERY) + 1;
+  b.classList.toggle('is-on', stage !== 'off');
+  b.classList.toggle('is-armed', Boolean(pomoArmed));
+  b.title = stage === 'off' ? 'Start a pomodoro: 25 minutes, then the app closes until you take the break.'
+    : pomoArmed ? 'Click again to stop the pomodoros.'
+      : `Pomodoro ${n} of ${POMO_EVERY}, until ${clock(p.until)}. Click twice to stop.`;
+  const label = stage === 'off' ? 'Pomodoro' : pomoArmed ? 'Stop?' : stage === 'work' ? `${Math.max(1, Math.ceil((p.until - Date.now()) / 60_000))} min` : 'Break';
+  if (b.dataset.label === label) return;
+  b.dataset.label = label;
+  b.replaceChildren(svg('<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="7"/><path d="M12 6.5V4M9.5 4.5h5M12 13.5V10"/></svg>'),
+    h('span', { class: 'top-label' }, label));
+}
+document.getElementById('pomodoro')?.addEventListener('click', () => {
+  if (pomoStage() === 'off') { pomodoro('start'); return; }
+  if (pomoArmed && Date.now() - pomoArmed < 4000) { pomoArmed = 0; pomodoro('stop'); toast('Pomodoros stopped.'); return; }
+  pomoArmed = Date.now();
+  setTimeout(() => { if (pomoArmed && Date.now() - pomoArmed >= 4000) { pomoArmed = 0; checkPomodoro(); } }, 4100);
+  checkPomodoro();
+});
+
+function checkPomodoro() {
+  const p = pomoNow();
+  const stage = pomoStage(p);
+  renderPomoButton(stage, p);
+  // The sleep screen comes first; the pomodoro waits behind it.
+  const show = ['due', 'break', 'over'].includes(stage) && sleepScreen.hidden;
+  if (!show) {
+    if (!pomoScreen.hidden) { pomoScreen.hidden = true; document.body.classList.remove('is-pomo'); }
+    pomoKey = '';
+    return;
+  }
+  const key = `${stage}:${p.until}`;
+  if (key !== pomoKey) {
+    pomoKey = key;
+    const done = p.count + 1; // the one just finished, while due
+    const long = done % POMO_EVERY === 0;
+    const stop = h('button', { class: 'btn btn-quiet sleep-pass', type: 'button', onclick: () => pomodoro('stop') }, 'Stop pomodoros');
+    pomoLeft = null;
+    let body;
+    if (stage === 'due') {
+      body = [h('h1', { class: 'sleep-title' }, `Pomodoro ${((done - 1) % POMO_EVERY) + 1} done.`),
+        h('p', { class: 'sleep-text' }, long ? `That was the fourth. Take an hour: everything here keeps.` : `Five minutes away from the screen. ${POMO_EVERY - (done % POMO_EVERY)} to go until the long break.`),
+        h('button', { class: 'btn pomo-go', type: 'button', onclick: () => pomodoro('break') }, long ? 'Start the 1-hour break' : 'Start the 5-minute break'), stop];
+    } else if (stage === 'break') {
+      pomoLeft = h('div', { class: 'pomo-left' }, mmss(p.until - Date.now()));
+      body = [h('h1', { class: 'sleep-title' }, p.long ? 'Long break.' : 'Break.'), pomoLeft,
+        h('p', { class: 'sleep-text' }, `Back at ${clock(p.until)}.`), stop];
+    } else {
+      const next = (p.count % POMO_EVERY) + 1;
+      body = [h('h1', { class: 'sleep-title' }, 'Break over.'),
+        h('p', { class: 'sleep-text' }, `Pomodoro ${next} of ${POMO_EVERY} is next: 25 minutes.`),
+        h('button', { class: 'btn pomo-go', type: 'button', onclick: () => pomodoro('start') }, `Start pomodoro ${next}`), stop];
+    }
+    pomoScreen.replaceChildren(h('div', { class: 'sleep-inner' }, h('div', { class: 'pomo-mark', 'aria-hidden': 'true' }), ...body));
+  }
+  if (pomoLeft) pomoLeft.textContent = mmss(p.until - Date.now());
+  if (pomoScreen.hidden) {
+    pomoScreen.hidden = false;
+    document.body.classList.add('is-pomo');
+    try { closePickers(); } catch { /* nothing open yet */ }
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  }
+}
+setInterval(checkPomodoro, 1000);
 
 // ---------- the status line: which computer, and whether the laptop can sleep ----------
 //
@@ -4665,7 +4761,7 @@ function markLines(root = els.messages) {
 let lastKeyAt = 0;
 
 window.addEventListener('keydown', (e) => {
-  if (!sleepScreen.hidden) { if (!e.target.closest?.('.sleep')) e.preventDefault(); return; }
+  if (!sleepScreen.hidden || !pomoScreen.hidden) { if (!e.target.closest?.('.sleep')) e.preventDefault(); return; }
   if (e.key === 'Escape') {
     if (!els.quote.hidden) { hideQuote(); return; }
     if (els.settings.open || reportsWin.open || palette.el.open) return; // the window closes itself
@@ -4931,7 +5027,7 @@ function connect() {
   on('state', (s) => {
     const arranged = JSON.stringify([S.settings.order, S.settings.keys, S.settings.replies]);
     S.settings = { ...S.settings, ...s };
-    applyParts(); applyCustom(); renderSettings(); renderFocus(); renderRail(); renderTree(); checkSleep();
+    applyParts(); applyCustom(); renderSettings(); renderFocus(); renderRail(); renderTree(); checkSleep(); checkPomodoro();
     // Arranged on another device: the thread's header follows (unless he is naming the thread).
     if (arranged !== JSON.stringify([s.order, s.keys, s.replies]) && !document.activeElement?.classList.contains('thread-title')) renderHead();
   });
@@ -4993,6 +5089,7 @@ async function load() {
   applyParts();
   applyCustom();
   checkSleep();
+  checkPomodoro();
   navigator.clearAppBadge?.().catch(() => {}); // the old count, from before it was taken off
   S.queue = state.queue;
   S.cards = state.cards;
