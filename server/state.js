@@ -34,7 +34,7 @@ export const TIER_NAMES = ['cheap', 'low', 'default', 'high', 'extra'];
 const QUICK_ID = /^my-[a-z0-9]{1,10}$/;
 const MODEL_NAMES = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
 // The same four steps on ChatGPT (providers/codex.js): a button can run on either.
-const CHATGPT_NAMES = { haiku: 'ChatGPT Luna', sonnet: 'ChatGPT Sol', opus: 'ChatGPT Astra', fable: 'ChatGPT Astra+' };
+const CHATGPT_NAMES = { haiku: 'ChatGPT Luna', sonnet: 'ChatGPT Sol', opus: 'ChatGPT Astra', fable: 'ChatGPT Astra' };
 export const THREAD_PROVIDERS = ['claude', 'codex'];
 const modelName = (model, provider) => (provider === 'codex' ? CHATGPT_NAMES : MODEL_NAMES)[model];
 let quickSeq = 0;
@@ -54,11 +54,13 @@ export function cleanQuick(list) {
     let id = typeof q.id === 'string' && QUICK_ID.test(q.id) && !seen.has(q.id) ? q.id : newQuickId();
     while (seen.has(id)) id = newQuickId();
     seen.add(id);
-    out.push({ id, label, model, effort, ...(provider === 'claude' ? {} : { provider }) });
+    const codexEffort = provider === 'claude' && CODEX_EFFORTS.includes(q.codexEffort) && !EFFORTS.includes(q.codexEffort) ? q.codexEffort : '';
+    out.push({ id, label, model, effort, ...(provider === 'claude' ? {} : { provider }), ...(codexEffort ? { codexEffort } : {}) });
   }
   return out;
 }
 // Every tier a turn can run on: the five, and his own buttons by their ids.
+const quickIdFor = (q, provider) => (q.provider || 'claude') === provider ? q.id : `${provider}-${q.id}`;
 export function allTiers(quick = load().quick) {
   const own = Object.fromEntries(quick.map((q) => [q.id, { label: q.label, model: q.model, effort: q.effort, ...(q.provider ? { provider: q.provider } : {}), about: `${modelName(q.model, q.provider)}, ${q.effort} effort`, own: true }]));
   const codex = Object.fromEntries(TIER_NAMES.map(n => {
@@ -66,6 +68,11 @@ export function allTiers(quick = load().quick) {
     const effort = n === 'extra' ? 'xhigh' : t.effort;
     return [`codex-${n}`, { ...t, effort, provider: 'codex', about: `${CHATGPT_NAMES[t.model]}, ${effort} effort` }];
   }));
+  for (const q of quick) {
+    const provider = q.provider === 'codex' ? 'claude' : 'codex';
+    const effort = provider === 'codex' ? q.codexEffort || q.effort : EFFORTS.includes(q.effort) ? q.effort : 'high';
+    own[quickIdFor(q, provider)] = { ...own[q.id], provider, effort, about: `${modelName(q.model, provider)}, ${effort} effort` };
+  }
   return { ...TIERS, ...codex, ...own };
 }
 export const isTier = (name) => typeof name === 'string' && Object.hasOwn(allTiers(), name);
@@ -210,9 +217,8 @@ export function getState() {
   s.quickNames = quickNames(s.quick);
   s.providerEfforts = { claude: EFFORTS, codex: CODEX_EFFORTS };
   s.providerQuickNames = Object.fromEntries(THREAD_PROVIDERS.map(provider => {
-    const own = s.quick.filter(q => (q.provider || 'claude') === provider);
     const defaults = TIER_NAMES.map(n => provider === 'codex' ? `codex-${n}` : n);
-    return [provider, own.length ? own.map(q => q.id) : defaults];
+    return [provider, s.quick.length ? s.quick.map(q => quickIdFor(q, provider)) : defaults];
   }));
   return s;
 }

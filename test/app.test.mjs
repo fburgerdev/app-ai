@@ -138,10 +138,14 @@ test('his own quick select buttons: each on its model and effort, the five back 
 test('quick select follows the chat AI and validates its effort', async () => {
   const { data: s } = await call('PUT', '/api/settings', { quickByProvider: true, quick: [
     { id: 'my-chat', provider: 'codex', effort: 'max' },
-    { id: 'my-claude', effort: 'max' },
+    { id: 'my-claude', effort: 'max', codexEffort: 'ultra' },
   ] });
   assert.equal((await state()).settings.quickByProvider, true);
-  assert.deepEqual(s.providerQuickNames, { claude: ['my-claude'], codex: ['my-chat'] });
+  assert.deepEqual(s.providerQuickNames, { claude: ['claude-my-chat', 'my-claude'], codex: ['my-chat', 'codex-my-claude'] });
+  assert.equal(s.tiers['claude-my-chat'].effort, 'high');
+  assert.equal(s.tiers['codex-my-claude'].provider, 'codex');
+  assert.equal(s.tiers['codex-my-claude'].effort, 'ultra');
+  assert.equal(s.tiers['codex-my-claude'].model, s.tiers['my-claude'].model);
   assert.equal(s.tiers['my-chat'].effort, 'max');
   assert.equal(s.tiers['my-claude'].effort, 'high');
   await call('PUT', '/api/settings', { askDefault: 'my-chat' });

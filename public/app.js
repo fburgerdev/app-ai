@@ -1783,9 +1783,18 @@ function messageEl(threadId, m) {
 // "High · Fable, medium": a tier as he reads it.
 function tierText(name) {
   const t = name && S.settings.tiers?.[name];
+  return tierDescription(t);
+}
+function tierDescription(t) {
   if (!t) return '';
   const model = (t.provider === 'codex' ? CHATGPT_LABELS : MODEL_LABELS)[t.model] || t.model;
   return `${t.label} · ${model}, ${t.effort}`;
+}
+function workingText(t) {
+  const tier = t.runningTier || (!('runningTier' in t) && S.settings.tiers?.[t.lastTier]);
+  const provider = t.runningTier?.provider || t.brainProvider || t.sessionProvider || tier?.provider;
+  if (!provider) return 'Working';
+  return [`${PROVIDER_LABELS[provider]} is working`, tier && tierDescription({ ...tier, provider })].filter(Boolean).join(' · ');
 }
 // Answers from before each one kept its tier: only the newest can be told, from the thread.
 function isLastAnswer(threadId, m) {
@@ -1927,7 +1936,7 @@ function renderHead() {
     const lead = S.threads.get(t.stackOf);
     const what = t.kind === 'stack-merge' ? 'Merges the stack into main' : `Subthread · ${TASK_WORDS[t.taskState] || t.taskState || ''}`;
     const status = t.state === 'working'
-      ? h('span', { class: 'status status-working' }, h('span', { class: 'pulse' }), t.held ? heldText(t.held) : (t.activity || 'Claude is working'))
+      ? h('span', { class: 'status status-working' }, h('span', { class: 'pulse' }), t.held ? heldText(t.held) : workingText(t))
       : h('span', { class: 'status status-done' }, what);
     els.head.replaceChildren(...[
       h('h1', { class: 'thread-title is-static' }, t.title),
@@ -1953,7 +1962,7 @@ function renderHead() {
   } else if (t.state === 'working') {
     status = t.held
       ? h('span', { class: `status ${t.held.kind === 'gate' ? 'status-gated' : 'status-held'}` }, heldText(t.held))
-      : h('span', { class: 'status status-working' }, h('span', { class: 'pulse' }), 'Claude is working', t.lastTier ? ` · ${tierText(t.lastTier)}` : '');
+      : h('span', { class: 'status status-working' }, h('span', { class: 'pulse' }), workingText(t));
     actions.push('stop', h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => api('POST', `/api/threads/${t.id}/stop`, {}).catch((e) => toast(e.message)) }, t.held?.kind === 'gate' ? 'Take it back' : t.held ? 'Cancel the hold' : 'Stop'));
   } else if (t.state === 'ready' && t.kind === 'event' && t.event) {
     status = h('span', { class: 'status status-ready' }, `${eventPhase(t.event)} · ${eventWhen(t.event)}${t.event.where ? ` · ${t.event.where}` : ''}`);
@@ -1974,7 +1983,7 @@ function renderHead() {
       const label = S.settings.tiers?.[t.lastTier]?.label || t.lastTier;
       const own = S.settings.tiers?.[t.lastTier]?.own && (S.settings.quickNames || []).includes(t.lastTier);
       const provider = S.settings.tiers?.[t.lastTier]?.provider || 'claude';
-      const byAI = S.settings.quickByProvider || t.lastTier.startsWith('codex-');
+      const byAI = S.settings.quickByProvider || /^(codex|claude)-/.test(t.lastTier);
       const names = byAI ? S.settings.providerQuickNames?.[provider] : own ? S.settings.quickNames : S.settings.tierNames;
       const ladder = names?.includes(t.lastTier) ? names : S.settings.tierNames?.map(n => provider === 'codex' ? `codex-${n}` : n);
       const top = t.lastTier === ladder?.at(-1);
@@ -2174,7 +2183,12 @@ function askTier(go, provider = chatProvider()) {
   askChoice({
     label: S.settings.quickByProvider ? PROVIDER_LABELS[provider] : 'How much?', aria: 'How much is this worth?',
     switchAI: S.settings.quickByProvider && h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => askTier(go, other) }, `Use ${PROVIDER_LABELS[other]}`),
-    items: names.map((n) => ({ key: n, label: S.settings.tiers?.[n]?.label || n, about: S.settings.tiers?.[n]?.about || '' })),
+    items: names.map(n => {
+      const tier = S.settings.tiers?.[n];
+      const label = tier?.label || n;
+      const detail = tier && S.settings.quickByProvider && `${PAIRED_MODELS[tier.model]}, ${tier.effort}`;
+      return { key: n, label: detail ? h('span', {}, label, h('small', { class: 'quick-pair' }, detail)) : label, about: tier?.about };
+    }),
     def: askDefault(names),
     go,
   });
@@ -3607,7 +3621,8 @@ function lookFields() {
 const MODEL_LABELS = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
 // The same four steps on ChatGPT (server/state.js); a button runs on Claude or on ChatGPT
 // (Florian's yes, 01-12-2026).
-const CHATGPT_LABELS = { haiku: 'Luna', sonnet: 'Sol', opus: 'Astra', fable: 'Astra+' };
+const CHATGPT_LABELS = { haiku: 'Luna', sonnet: 'Sol', opus: 'Astra', fable: 'Astra' };
+const PAIRED_MODELS = Object.fromEntries(Object.keys(MODEL_LABELS).map(key => [key, `${MODEL_LABELS[key]} / ${CHATGPT_LABELS[key]}`]));
 const PROVIDER_LABELS = { claude: 'Claude', codex: 'ChatGPT' };
 function tierFields() {
   const box = h('div', { class: 'quick-fields' });
@@ -3622,7 +3637,7 @@ function tierFields() {
         try { Object.assign(S.settings, await api('PUT', '/api/settings', { quickByProvider: toggle.checked })); } catch (err) { toast(err.message); }
         draw();
         renderSettings();
-      } }), ' Show quick select buttons for the current chat’s AI'),
+      } }), ' Use one set of Quick select buttons for both AIs'),
       h('p', { class: 'panel-note' }, 'What Enter takes when sending asks "How much?". Pick a cheaper one when you run low on tokens.'),
       ...groups.map(([provider, names]) => h('div', { class: 'sleep-fields ask-default' }, provider && PROVIDER_LABELS[provider], names.map((n) => h('label', { class: 'check', title: S.settings.tiers?.[n]?.about || '' },
         h('input', { type: 'radio', name: `ask-default-${provider}`, value: n, checked: askDefault(names) === n, onchange: async () => {
@@ -3658,7 +3673,8 @@ function tierFields() {
     const collect = () => [...rows.children].map((r) => ({
       id: r.dataset.id, label: r.querySelector('.reply-label').value.trim(),
       model: r.querySelector('.quick-model').value, effort: r.querySelector('.quick-effort').value,
-      provider: r.querySelector('.quick-provider').value,
+      provider: r.querySelector('.quick-provider')?.value || r.dataset.provider,
+      codexEffort: S.settings.quickByProvider ? r.querySelector('.quick-effort').value : r.dataset.codexEffort,
     }));
     const choice = (cls, aria, values, labels, now) => {
       const sel = h('select', { class: `select ${cls}`, 'aria-label': aria, onchange: () => save(collect()) },
@@ -3670,11 +3686,11 @@ function tierFields() {
       const label = h('input', { class: 'reply-label', type: 'text', maxlength: '24', placeholder: 'On the button', 'aria-label': 'What the button says', onchange: () => save(collect()) });
       label.value = q.label;
       const move = (by) => { const all = collect(); const [it] = all.splice(i, 1); all.splice(i + by, 0, it); save(all); };
-      return h('div', { class: 'reply-row', dataset: { id: q.id } },
+      return h('div', { class: 'reply-row', dataset: { id: q.id, provider: q.provider || 'claude', codexEffort: q.codexEffort || '' } },
         h('kbd', {}, String(i + 1)), label,
-        choice('quick-provider', 'AI', ['claude', 'codex'], PROVIDER_LABELS, q.provider || 'claude'),
-        choice('quick-model', 'Model', S.settings.models || ['haiku', 'sonnet', 'opus', 'fable'], q.provider === 'codex' ? CHATGPT_LABELS : MODEL_LABELS, q.model),
-        choice('quick-effort', 'Effort', S.settings.providerEfforts?.[q.provider || 'claude'] || S.settings.efforts || ['low', 'medium', 'high'], {}, q.effort),
+        !S.settings.quickByProvider && choice('quick-provider', 'AI', ['claude', 'codex'], PROVIDER_LABELS, q.provider || 'claude'),
+        choice('quick-model', 'Model', S.settings.models || ['haiku', 'sonnet', 'opus', 'fable'], S.settings.quickByProvider ? PAIRED_MODELS : q.provider === 'codex' ? CHATGPT_LABELS : MODEL_LABELS, q.model),
+        choice('quick-effort', 'Effort', S.settings.providerEfforts?.[S.settings.quickByProvider ? 'codex' : q.provider || 'claude'] || S.settings.efforts || ['low', 'medium', 'high'], {}, (S.settings.quickByProvider && q.codexEffort) || q.effort),
         h('button', { class: 'btn btn-quiet btn-icon', type: 'button', 'aria-label': 'Move up', title: 'Move up', disabled: i === 0, onclick: () => move(-1) }, '↑'),
         h('button', { class: 'btn btn-quiet btn-icon', type: 'button', 'aria-label': 'Remove this button', title: 'Remove', onclick: () => save(collect().filter((_, k) => k !== i)) }, '×'));
     };
@@ -5065,7 +5081,7 @@ function onThread(t) {
   // A pin he is sitting in while Claude finishes: he sees the reply there, so no ping.
   if (t.ping && t.id === S.current && !S.pad && !document.hidden) clearPing(t);
   if (t.id === S.current && !S.pad) {
-    if (!before || before.state !== t.state || before.title !== t.title || before.archived !== t.archived || before.project !== t.project || before.repo !== t.repo || before.repoBranch !== t.repoBranch || JSON.stringify(before.stack || null) !== JSON.stringify(t.stack || null)) {
+    if (!before || before.state !== t.state || before.sessionProvider !== t.sessionProvider || JSON.stringify(before.runningTier) !== JSON.stringify(t.runningTier) || before.title !== t.title || before.archived !== t.archived || before.project !== t.project || before.repo !== t.repo || before.repoBranch !== t.repoBranch || JSON.stringify(before.stack || null) !== JSON.stringify(t.stack || null)) {
       const editing = document.activeElement?.classList.contains('thread-title');
       if (!editing) renderHead();
     }

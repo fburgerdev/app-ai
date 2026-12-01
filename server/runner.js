@@ -366,7 +366,7 @@ function startTurn(threadId, prompt, background = false) {
   if (gate.isLocked()) { waitForGate(threadId, prompt); return; }
   // The prompt is kept with the thread, so a turn cut off by the app closing can be started
   // again by itself (retryInterrupted).
-  store.updateThread(threadId, { state: 'working', error: '', archived: false, activity: 'Starting', workingOn: os.hostname(), held: null, interrupted: 0, turnPrompt: prompt, turnStartedAt: Date.now() });
+  store.updateThread(threadId, { state: 'working', runningTier: null, error: '', archived: false, activity: 'Starting', workingOn: os.hostname(), held: null, interrupted: 0, turnPrompt: prompt, turnStartedAt: Date.now() });
   if (!slotFree(background)) {
     waiting.push({ threadId, prompt, background });
     store.updateThread(threadId, { activity: background ? 'Waiting its turn (your own messages go first)' : 'Waiting for a free slot' }, { quiet: true });
@@ -1058,6 +1058,7 @@ async function runTurn(threadId, prompt) {
     const turnOn = async (p) => {
       turnProvider = p;
       base.effort = p === 'claude' && !['low', 'medium', 'high'].includes(tier.effort) ? 'high' : tier.effort;
+      store.updateThread(threadId, { runningTier: { provider: p, label: tier.label, model: tier.model, effort: base.effort } });
       const resume = sessionOf(p);
       const cold = !resume && store.readMessages(threadId).length > 1;
       let out = await runAgent({ ...base, provider: p, prompt: cold ? recap(threadId, ask) : ask, resume });
@@ -1625,7 +1626,7 @@ export function againHigher(threadId) {
   // After one of his own buttons, one higher is the next button in his row.
   const settings = getState();
   const provider = settings.tiers[thread.lastTier]?.provider || 'claude';
-  const names = settings.quickByProvider || thread.lastTier?.startsWith('codex-') ? settings.providerQuickNames[provider] : quickNames();
+  const names = settings.quickByProvider || /^(codex|claude)-/.test(thread.lastTier) ? settings.providerQuickNames[provider] : quickNames();
   const builtins = provider === 'codex' ? TIER_NAMES.map(n => `codex-${n}`) : TIER_NAMES;
   const ladder = names.includes(thread.lastTier) ? names : builtins;
   const at = ladder.indexOf(thread.lastTier);
