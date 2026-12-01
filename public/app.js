@@ -4095,10 +4095,8 @@ const SLEEP_SAVED = 'app-ai-sleep';
 // Until when the screen was waved away. Kept for this window only (sessionStorage), so a
 // reload the app does by itself (after updating) does not bring it back; opening the app
 // again does.
-let sleepPassed = Number(sessionStorage.getItem('app-ai-sleep-passed')) || 0;
-const passSleep = (until) => { sleepPassed = until; try { sessionStorage.setItem('app-ai-sleep-passed', String(until)); } catch { /* fine */ } };
-let hiddenSince = 0;
-
+// No way past the screen (Florian, 01-12-2026: the "Let me in anyway" button went, to
+// make the sleep time hold); only Settings → General changes the hours.
 function sleepWindow(now = new Date()) {
   let sl = S.settings?.sleep;
   if (!sl) { try { sl = JSON.parse(localStorage.getItem(SLEEP_SAVED) || 'null'); } catch { sl = null; } }
@@ -4131,7 +4129,7 @@ function checkSleepEarly() {
 function checkSleep() {
   if (S.settings?.sleep) { try { localStorage.setItem(SLEEP_SAVED, JSON.stringify(S.settings.sleep)); } catch { /* fine */ } }
   const w = sleepWindow();
-  const show = Boolean(w) && Date.now() >= sleepPassed;
+  const show = Boolean(w);
   if (!show) {
     if (!sleepScreen.hidden) { sleepScreen.hidden = true; document.body.classList.remove('is-asleep'); }
     document.body.classList.remove('is-booting');
@@ -4142,7 +4140,6 @@ function checkSleep() {
     h('div', { class: 'sleep-moon', 'aria-hidden': 'true' }),
     h('h1', { class: 'sleep-title' }, 'Time to sleep.'),
     h('p', { class: 'sleep-text' }, `It is ${clock(now.getTime())}. Everything here is still here at ${w.until}, and the queue keeps until then.`),
-    h('button', { class: 'btn btn-quiet sleep-pass', type: 'button', onclick: () => { passSleep(w.end); checkSleep(); } }, 'Let me in anyway'),
   ));
   document.body.classList.remove('is-booting');
   if (sleepScreen.hidden) {
@@ -4156,13 +4153,7 @@ function checkSleep() {
 }
 
 setInterval(checkSleep, 30 * 1000);
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { hiddenSince = Date.now(); return; }
-  // Away for a while counts as opening the app again.
-  if (hiddenSince && Date.now() - hiddenSince > 10 * 60 * 1000) passSleep(0);
-  hiddenSince = 0;
-  checkSleep();
-});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSleep(); });
 
 // ---------- the pomodoro timer ----------
 //
