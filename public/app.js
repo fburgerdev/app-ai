@@ -739,16 +739,51 @@ function nextNodes(withHead = false) {
       renderTree();
     } catch (err) { toast(err.message); button.disabled = false; }
   };
+  // Laid out like Someday: one row per line, a click reads Next Actions, + wakes it (asking
+  // once more). Grouped under their area, in the order of 30,000 ft with its number, like
+  // the Projects slide; lines whose project has no area come last (Florian, 01-12-2026).
+  const groups = S.projects?.groups || [];
+  const areaOf = (project) => {
+    for (const g of groups) {
+      if (g.isArea && g.name === project) return g;
+      if (g.projects.some((p) => p.name === project)) return g.isArea ? g : null;
+    }
+    return null;
+  };
+  const line = (a) => {
+    const armed = armedWake === a.text;
+    const area = areaOf(a.project);
+    const sub = armed ? 'Click + again to start it' : a.project && a.project !== area?.name ? a.project : !a.project ? 'no project' : '';
+    return h('div', { class: `out${armed ? ' is-armed' : ''}`, dataset: { id: `na-${a.text.slice(0, 40)}` } },
+      h('button', { class: 'out-row', type: 'button', title: `${a.show}\n${a.project || 'No project'}\nAsleep in Next Actions. Click to read it; + wakes it into a thread that opens with a brief.`, onclick: () => openPanel({ kind: 'note', link: 'Next Actions' }) },
+        h('span', { class: 'out-main' }, h('span', { class: 'out-name is-long' }, a.show), sub ? h('span', { class: 'out-sub' }, sub) : null)),
+      h('button', { class: 'out-plus', type: 'button', title: armed ? 'Click again to start it' : 'Wake it: a thread in the inbox, opening with a brief', 'aria-label': 'Wake this next action', onclick: (e) => wake(a, e.currentTarget) }, armed ? '→' : '+'));
+  };
+  const buckets = new Map();
+  for (const a of asleep) {
+    const g = areaOf(a.project);
+    const key = g ? g.name : '';
+    if (!buckets.has(key)) buckets.set(key, { area: g, lines: [] });
+    buckets.get(key).lines.push(a);
+  }
+  const ordered = [...buckets.values()].sort((x, y) => {
+    if (!x.area || !y.area) return x.area ? -1 : y.area ? 1 : 0;
+    const rx = x.area.rank || Infinity, ry = y.area.rank || Infinity;
+    return rx === ry ? x.area.name.localeCompare(y.area.name) : rx - ry;
+  });
+  const hereName = S.current ? S.threads.get(S.current)?.project || null : null;
+  const block = ({ area, lines }) => h('div', { class: 'area-group', dataset: { part: 'tree-next' } },
+    area
+      ? h('div', { class: 'out-list is-flat is-area' }, outlineRow({ name: area.name, project: area.name, isArea: true, rank: area.rank || 0, about: area.rank ? `${area.rank}. ${area.goal || 'no goal line yet'}` : 'Not in the ranking of 30,000 ft Goals.', hereName }))
+      : h('div', { class: 'area-none' }, 'No area'),
+    h('div', { class: 'out-list' }, ...lines.map(line)));
   return [
     withHead ? h('div', { class: 'tree-head', dataset: { part: 'tree-next' } }, h('span', { class: 'tree-label' }, 'Next actions'), h('span', { class: 'tree-n' }, String(n))) : null,
-    h('div', { class: 'sleep-list', dataset: { part: 'tree-next' } },
-      ...asleep.map((a) => h('button', { class: `item sleep-item${armedWake === a.text ? ' is-armed' : ''}`, type: 'button', dataset: { id: `na-${a.text.slice(0, 40)}` }, title: `${a.show}\n\nAsleep in Next Actions.md. Waking it makes it a thread in the inbox, opening with a brief.`, onclick: (e) => wake(a, e.currentTarget) },
-        h('span', { class: 'item-mark', 'aria-hidden': 'true' }), h('span', { class: 'sleep-z', 'aria-hidden': 'true' }, armedWake === a.text ? '→' : 'z'),
-        h('span', { class: 'sleep-main' }, h('span', { class: 'sleep-text' }, a.show),
-          h('span', { class: 'sleep-sub' }, armedWake === a.text ? 'Click again to start it' : (a.project || 'no project'))))),
-      ...deferred.map((d) => h('button', { class: `item sleep-item is-deferred${d.id === S.current ? ' is-current' : ''}`, type: 'button', dataset: { id: d.id }, title: 'Deferred. The next brain update writes it into Next Actions.md and deletes the thread. Reply in it to wake it again.', onclick: () => openThread(d.id) },
-        h('span', { class: 'item-mark', 'aria-hidden': 'true' }), h('span', { class: 'sleep-z', 'aria-hidden': 'true' }, 'z'),
-        h('span', { class: 'sleep-main' }, h('span', { class: 'sleep-text' }, d.title), h('span', { class: 'sleep-sub' }, 'deferred · written at the next brain update'))))),
+    ...ordered.map(block),
+    deferred.length ? h('div', { class: 'tree-head', dataset: { part: 'tree-next' }, title: 'Deferred threads. The next brain update writes them into Next Actions and deletes the thread. Reply in one to wake it again.' }, h('span', { class: 'tree-label' }, 'Deferred'), h('span', { class: 'tree-n' }, String(deferred.length))) : null,
+    deferred.length ? h('div', { class: 'out-list', dataset: { part: 'tree-next' } }, ...deferred.map((d) => h('div', { class: `out is-grey${d.id === S.current ? ' is-here' : ''}`, dataset: { id: d.id } },
+      h('button', { class: 'out-row', type: 'button', title: `${d.title}\nDeferred: written into Next Actions at the next brain update. Click to open it.`, onclick: () => openThread(d.id) },
+        h('span', { class: 'out-main' }, h('span', { class: 'out-name is-long' }, d.title), h('span', { class: 'out-sub' }, d.project || 'deferred')))))) : null,
   ].filter(Boolean);
 }
 
@@ -763,7 +798,8 @@ function brainRepoLink(withName = false) {
   if (!url) return null;
   return h('a', { class: `brain-gh${withName ? ' has-name' : ''}`, href: url, target: '_blank', rel: 'noopener', title: `Open the brain on GitHub (${url.replace('https://github.com/', '')})`, 'aria-label': 'Open the brain on GitHub' },
     svg('<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>'),
-    withName ? h('span', {}, url.replace('https://github.com/', '')) : null);
+    withName ? h('span', { class: 'brain-title' }, 'Brain') : null,
+    withName ? h('span', { class: 'brain-repo' }, url.replace('https://github.com/', '')) : null);
 }
 
 // Events not open yet are folded under one quiet line; hovering or clicking it unfolds
@@ -1041,8 +1077,10 @@ function slideNodes() {
       class: `slide-tab${slideIndex() === i ? ' is-on' : ''}`, type: 'button', role: 'tab', title: s.title || null, dataset: s.part ? { part: s.part } : {}, onclick: () => go(i),
     }, s.label)))
     : h('div', { class: 'slide-nav is-single' }, h('span', { class: 'slide-title' }, slides[0].label));
-  // On top: its name, and the way to the vault on GitHub.
-  const top = h('div', { class: 'brain-top' }, h('span', { class: 'brain-title' }, 'Brain'), brainRepoLink());
+  // On top: its name, which is the way to the vault on GitHub.
+  // One row across the whole width, starting at the left like the entries below it
+  // (Florian, 01-12-2026: the icon alone at the right looked stuck on).
+  const top = h('div', { class: 'brain-top' }, brainRepoLink(true) || h('span', { class: 'brain-title' }, 'Brain'));
   const box = h('div', { class: 'slides' }, ...slides.map((s) => h('div', { class: 'slide' }, ...content[s.key])));
   box.addEventListener('scroll', () => {
     if (heading) {
