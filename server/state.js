@@ -12,6 +12,7 @@ const FILE = path.join(DATA_DIR, 'state.json');
 
 export const MODELS = ['haiku', 'sonnet', 'opus', 'fable'];
 export const EFFORTS = ['low', 'medium', 'high'];
+const CODEX_EFFORTS = [...EFFORTS, 'xhigh', 'max', 'ultra'];
 
 // What Claude costs for one turn, as five steps. Florian's names, 13-11-2026. The models
 // behind them are his split of 30-11-2026: Haiku for brainless tasks (a search that can
@@ -45,9 +46,10 @@ export function cleanQuick(list) {
   for (const q of list.slice(0, 9)) {
     if (!q || typeof q !== 'object') continue;
     const model = MODELS.includes(q.model) ? q.model : 'opus';
-    const effort = EFFORTS.includes(q.effort) ? q.effort : 'high';
     // Which AI the button runs on (Florian's yes, 01-12-2026: ChatGPT as an option per thread).
     const provider = THREAD_PROVIDERS.includes(q.provider) ? q.provider : 'claude';
+    const efforts = provider === 'codex' ? CODEX_EFFORTS : EFFORTS;
+    const effort = efforts.includes(q.effort) ? q.effort : 'high';
     const label = String(q.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 24) || `${modelName(model, provider)} ${effort}`;
     let id = typeof q.id === 'string' && QUICK_ID.test(q.id) && !seen.has(q.id) ? q.id : newQuickId();
     while (seen.has(id)) id = newQuickId();
@@ -59,7 +61,12 @@ export function cleanQuick(list) {
 // Every tier a turn can run on: the five, and his own buttons by their ids.
 export function allTiers(quick = load().quick) {
   const own = Object.fromEntries(quick.map((q) => [q.id, { label: q.label, model: q.model, effort: q.effort, ...(q.provider ? { provider: q.provider } : {}), about: `${modelName(q.model, q.provider)}, ${q.effort} effort`, own: true }]));
-  return { ...TIERS, ...own };
+  const codex = Object.fromEntries(TIER_NAMES.map(n => {
+    const t = TIERS[n];
+    const effort = n === 'extra' ? 'xhigh' : t.effort;
+    return [`codex-${n}`, { ...t, effort, provider: 'codex', about: `${CHATGPT_NAMES[t.model]}, ${effort} effort` }];
+  }));
+  return { ...TIERS, ...codex, ...own };
 }
 export const isTier = (name) => typeof name === 'string' && Object.hasOwn(allTiers(), name);
 // What quick select shows, in his order.
@@ -72,6 +79,8 @@ export function quickNames(quick = load().quick) {
 export const BACKGROUND_PROVIDERS = ['claude', 'codex'];
 
 const DEFAULTS = {
+  quickByProvider: false,
+  providerDefaults: {},
   background: 'claude',
   mood: '',
   model: 'opus',
@@ -153,6 +162,12 @@ function load() {
   // Until 13-11-2026 a fixed tier could be set here too. Such a state reads as Auto now.
   if (state.tier !== 'ask') state.tier = 'auto';
   state.quick = cleanQuick(state.quick);
+  // Older ChatGPT Astra+ buttons applied this adjustment at run time.
+  if (!Object.hasOwn(stored, 'quickByProvider')) {
+    for (const q of state.quick) {
+      if (q.provider === 'codex' && q.model === 'fable') q.effort = q.effort === 'low' ? 'medium' : 'xhigh';
+    }
+  }
   if (!Object.hasOwn(allTiers(state.quick), state.askDefault)) state.askDefault = DEFAULTS.askDefault;
   state.sleep = { ...DEFAULTS.sleep, ...(state.sleep || {}) };
   state.focus = { ...DEFAULTS.focus, ...(state.focus || {}) };
@@ -190,6 +205,12 @@ export function getState() {
   // Derived, never saved: every tier with his own buttons, and what quick select shows.
   s.tiers = allTiers(s.quick);
   s.quickNames = quickNames(s.quick);
+  s.providerEfforts = { claude: EFFORTS, codex: CODEX_EFFORTS };
+  s.providerQuickNames = Object.fromEntries(THREAD_PROVIDERS.map(provider => {
+    const own = s.quick.filter(q => (q.provider || 'claude') === provider);
+    const defaults = TIER_NAMES.map(n => provider === 'codex' ? `codex-${n}` : n);
+    return [provider, own.length ? own.map(q => q.id) : defaults];
+  }));
   return s;
 }
 
@@ -241,7 +262,13 @@ export function setState(patch) {
   if (patch.tier === 'auto' || patch.tier === 'ask') next.tier = patch.tier;
   if (BACKGROUND_PROVIDERS.includes(patch.background)) next.background = patch.background;
   if (Array.isArray(patch.quick)) next.quick = cleanQuick(patch.quick);
-  if (typeof patch.askDefault === 'string' && Object.hasOwn(allTiers(next.quick), patch.askDefault)) next.askDefault = patch.askDefault;
+  if (typeof patch.quickByProvider === 'boolean') next.quickByProvider = patch.quickByProvider;
+  if (typeof patch.askDefault === 'string' && Object.hasOwn(allTiers(next.quick), patch.askDefault)) {
+    if (next.quickByProvider) {
+      const provider = allTiers(next.quick)[patch.askDefault].provider || 'claude';
+      next.providerDefaults = { ...next.providerDefaults, [provider]: patch.askDefault };
+    } else next.askDefault = patch.askDefault;
+  }
   if (Number.isFinite(patch.mailLevel)) next.mailLevel = patch.mailLevel;
   if (Number.isFinite(patch.cardsLevel)) next.cardsLevel = patch.cardsLevel;
   // A brain update held by the usage limit: { until, type, only } (extract.js), or null.

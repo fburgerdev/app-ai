@@ -1782,7 +1782,7 @@ function messageEl(threadId, m) {
 function tierText(name) {
   const t = name && S.settings.tiers?.[name];
   if (!t) return '';
-  const model = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' }[t.model] || t.model;
+  const model = (t.provider === 'codex' ? CHATGPT_LABELS : MODEL_LABELS)[t.model] || t.model;
   return `${t.label} · ${model}, ${t.effort}`;
 }
 // Answers from before each one kept its tier: only the newest can be told, from the thread.
@@ -1971,7 +1971,11 @@ function renderHead() {
     if (t.lastTier && t.kind !== 'card') {
       const label = S.settings.tiers?.[t.lastTier]?.label || t.lastTier;
       const own = S.settings.tiers?.[t.lastTier]?.own && (S.settings.quickNames || []).includes(t.lastTier);
-      const top = t.lastTier === ((own ? S.settings.quickNames : S.settings.tierNames) || []).at(-1);
+      const provider = S.settings.tiers?.[t.lastTier]?.provider || 'claude';
+      const byAI = S.settings.quickByProvider || t.lastTier.startsWith('codex-');
+      const names = byAI ? S.settings.providerQuickNames?.[provider] : own ? S.settings.quickNames : S.settings.tierNames;
+      const ladder = names?.includes(t.lastTier) ? names : S.settings.tierNames?.map(n => provider === 'codex' ? `codex-${n}` : n);
+      const top = t.lastTier === ladder?.at(-1);
       actions.push('tier-again', h('button', {
         class: 'btn btn-quiet btn-tier', type: 'button', disabled: top,
         title: top ? `This ran on ${label}, the highest tier.` : `This ran on ${label}${t.keepTier ? ' (kept for this thread)' : ' (picked for the message)'}. Run the same message again one tier up, and keep that tier for this thread.`,
@@ -2121,13 +2125,16 @@ function updateButton() {
 // Start, a spin-off, a "Next"); never for "Done", which Claude does not answer, nor for a
 // message added into the running turn. And "When?", while Claude works: "Add now"
 // (Claude reads it at its next step) or "Next" (runs after the turn, with its own tier).
-const quickList = () => (S.settings.quickNames?.length ? S.settings.quickNames : S.settings.tierNames || []);
-const askDefault = () => {
-  const names = quickList();
-  return [S.settings.askDefault, 'default'].find((n) => names.includes(n)) || names[Math.floor(names.length / 2)];
+const chatProvider = () => S.threads.get(S.current)?.sessionProvider || 'claude';
+const quickList = (provider = chatProvider()) => S.settings.quickByProvider && S.settings.providerQuickNames?.[provider]
+  || (S.settings.quickNames?.length ? S.settings.quickNames : S.settings.tierNames || []);
+const askDefault = (names = quickList()) => {
+  const provider = S.settings.tiers?.[names[0]]?.provider || 'claude';
+  const preferred = S.settings.quickByProvider && S.settings.providerDefaults?.[provider];
+  return [preferred, S.settings.askDefault, 'default', 'codex-default'].find((n) => names.includes(n)) || names[Math.floor(names.length / 2)];
 };
 const asksTier = () => S.settings.tier === 'ask';
-function askChoice({ label, aria, items, def, go }) {
+function askChoice({ label, aria, items, def, go, switchAI }) {
   closeTierAsk();
   const pick = (key) => { closeTierAsk(); go(key); };
   const buttons = items.map((it, i) => h('button', {
@@ -2137,6 +2144,7 @@ function askChoice({ label, aria, items, def, go }) {
   const row = h('div', { class: 'tier-ask', role: 'group', 'aria-label': aria || label },
     h('span', { class: 'tier-ask-label' }, label),
     ...buttons,
+    switchAI,
     h('button', { class: 'tier-ask-x', type: 'button', title: 'Back to writing (Esc)', 'aria-label': 'Back to writing', onclick: closeTierAsk }, '×'));
   const ask = {
     row, items, buttons, pick, sel: Math.max(0, items.findIndex((it) => it.key === def)),
@@ -2154,12 +2162,17 @@ function askChoice({ label, aria, items, def, go }) {
   tierAsk = ask;
   els.input.focus();
 }
-function askTier(go) {
-  const names = quickList();
+function askTier(go, provider = chatProvider()) {
+  const t = S.threads.get(S.current);
+  const claudeOnly = t?.filesItself || t?.stackOf || t?.kind === 'brain-update';
+  if (claudeOnly) provider = 'claude';
+  const names = quickList(provider);
+  const other = provider === 'claude' ? 'codex' : 'claude';
   askChoice({
-    label: 'How much?', aria: 'How much is this worth?',
+    label: S.settings.quickByProvider ? PROVIDER_LABELS[provider] : 'How much?', aria: 'How much is this worth?',
+    switchAI: S.settings.quickByProvider && !claudeOnly && h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => askTier(go, other) }, `Use ${PROVIDER_LABELS[other]}`),
     items: names.map((n) => ({ key: n, label: S.settings.tiers?.[n]?.label || n, about: S.settings.tiers?.[n]?.about || '' })),
-    def: askDefault(),
+    def: askDefault(names),
     go,
   });
 }
@@ -3596,12 +3609,23 @@ const PROVIDER_LABELS = { claude: 'Claude', codex: 'ChatGPT' };
 function tierFields() {
   const box = h('div', { class: 'quick-fields' });
   const draw = () => {
-    const names = quickList();
+    const groups = S.settings.quickByProvider ? Object.entries(S.settings.providerQuickNames) : [['', quickList()]];
     const own = (S.settings.quick || []).length > 0;
     box.replaceChildren(
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.settings.quickByProvider, onchange: async (ev) => {
+        closeTierAsk();
+        const toggle = ev.target;
+        toggle.disabled = true;
+        try { Object.assign(S.settings, await api('PUT', '/api/settings', { quickByProvider: toggle.checked })); } catch (err) { toast(err.message); }
+        draw();
+        renderSettings();
+      } }), ' Show quick select buttons for the current chat’s AI'),
       h('p', { class: 'panel-note' }, 'What Enter takes when sending asks "How much?". Pick a cheaper one when you run low on tokens.'),
-      h('div', { class: 'sleep-fields ask-default' }, names.map((n) => h('label', { class: 'check', title: S.settings.tiers?.[n]?.about || '' },
-        h('input', { type: 'radio', name: 'ask-default', value: n, checked: askDefault() === n, onchange: () => { closeTierAsk(); saveSetting({ askDefault: n }); } }), ` ${S.settings.tiers?.[n]?.label || n}`))),
+      ...groups.map(([provider, names]) => h('div', { class: 'sleep-fields ask-default' }, provider && PROVIDER_LABELS[provider], names.map((n) => h('label', { class: 'check', title: S.settings.tiers?.[n]?.about || '' },
+        h('input', { type: 'radio', name: `ask-default-${provider}`, value: n, checked: askDefault(names) === n, onchange: async () => {
+          closeTierAsk();
+          try { Object.assign(S.settings, await api('PUT', '/api/settings', { askDefault: n })); } catch (err) { toast(err.message); draw(); }
+        } }), ` ${S.settings.tiers?.[n]?.label || n}`)))),
       h('p', { class: 'panel-note' }, own
         ? 'Your own buttons, in the order they stand over the box (1 to 9). Each runs on the AI, model and effort you give it; a ChatGPT button runs the thread on ChatGPT (Codex), and falls back to Claude where ChatGPT is not signed in or at its limit. Auto still picks from the five Claude tiers.'
         : 'Quick select shows the five tiers. Make your own buttons instead, each with its name, model and effort; Auto still picks from the five.'),
@@ -3647,7 +3671,7 @@ function tierFields() {
         h('kbd', {}, String(i + 1)), label,
         choice('quick-provider', 'AI', ['claude', 'codex'], PROVIDER_LABELS, q.provider || 'claude'),
         choice('quick-model', 'Model', S.settings.models || ['haiku', 'sonnet', 'opus', 'fable'], q.provider === 'codex' ? CHATGPT_LABELS : MODEL_LABELS, q.model),
-        choice('quick-effort', 'Effort', S.settings.efforts || ['low', 'medium', 'high'], {}, q.effort),
+        choice('quick-effort', 'Effort', S.settings.providerEfforts?.[q.provider || 'claude'] || S.settings.efforts || ['low', 'medium', 'high'], {}, q.effort),
         h('button', { class: 'btn btn-quiet btn-icon', type: 'button', 'aria-label': 'Move up', title: 'Move up', disabled: i === 0, onclick: () => move(-1) }, '↑'),
         h('button', { class: 'btn btn-quiet btn-icon', type: 'button', 'aria-label': 'Remove this button', title: 'Remove', onclick: () => save(collect().filter((_, k) => k !== i)) }, '×'));
     };

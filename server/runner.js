@@ -1052,6 +1052,7 @@ async function runTurn(threadId, prompt) {
     const sessionOf = (p) => ((thread.sessionProvider || 'claude') === p ? thread.sessionId || undefined : undefined);
     const turnOn = async (p) => {
       turnProvider = p;
+      base.effort = p === 'claude' && !['low', 'medium', 'high'].includes(tier.effort) ? 'high' : tier.effort;
       const resume = sessionOf(p);
       const cold = !resume && store.readMessages(threadId).length > 1;
       let out = await runAgent({ ...base, provider: p, prompt: cold ? recap(threadId, ask) : ask, resume });
@@ -1616,7 +1617,11 @@ export function againHigher(threadId) {
   const last = [...messages].reverse().find((m) => m.role === 'user');
   if (!last) throw new Error('There is nothing to run again here.');
   // After one of his own buttons, one higher is the next button in his row.
-  const ladder = TIER_NAMES.includes(thread.lastTier) || !quickNames().includes(thread.lastTier) ? TIER_NAMES : quickNames();
+  const settings = getState();
+  const provider = settings.tiers[thread.lastTier]?.provider || 'claude';
+  const names = settings.quickByProvider || thread.lastTier?.startsWith('codex-') ? settings.providerQuickNames[provider] : quickNames();
+  const builtins = provider === 'codex' ? TIER_NAMES.map(n => `codex-${n}`) : TIER_NAMES;
+  const ladder = names.includes(thread.lastTier) ? names : builtins;
   const at = ladder.indexOf(thread.lastTier);
   const next = ladder[Math.min(ladder.length - 1, (at < 0 ? 2 : at) + 1)];
   store.updateThread(threadId, { keepTier: next, nextTier: '' });

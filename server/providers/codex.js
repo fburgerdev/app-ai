@@ -129,7 +129,7 @@ export async function run(params) {
   }
   if (THREAD_MODES.includes(mode)) {
     const { runThread } = await import('./codexthread.js');
-    return runThread(params, { bin: codexBin(), slug, reasoning: effortFor(model, effort), friendlyError, limitFromError, unavailable, codexNote: THREAD_NOTE });
+    return runThread(params, { bin: codexBin(), slug, reasoning: effort, friendlyError, limitFromError, unavailable, codexNote: THREAD_NOTE });
   }
   const { Codex } = await import('@openai/codex-sdk');
   const instructions = String(systemAppend || '');

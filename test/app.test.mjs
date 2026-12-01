@@ -135,6 +135,25 @@ test('his own quick select buttons: each on its model and effort, the five back 
   assert.equal(back.tiers['my-sonnet'], undefined);
 });
 
+test('quick select follows the chat AI and validates its effort', async () => {
+  const { data: s } = await call('PUT', '/api/settings', { quickByProvider: true, quick: [
+    { id: 'my-chat', provider: 'codex', effort: 'max' },
+    { id: 'my-claude', effort: 'max' },
+  ] });
+  assert.equal((await state()).settings.quickByProvider, true);
+  assert.deepEqual(s.providerQuickNames, { claude: ['my-claude'], codex: ['my-chat'] });
+  assert.equal(s.tiers['my-chat'].effort, 'max');
+  assert.equal(s.tiers['my-claude'].effort, 'high');
+  await call('PUT', '/api/settings', { askDefault: 'my-chat' });
+  const { data: saved } = await call('PUT', '/api/settings', { askDefault: 'my-claude' });
+  assert.deepEqual(saved.providerDefaults, { codex: 'my-chat', claude: 'my-claude' });
+  assert.equal(saved.askDefault, 'default');
+  const { data: defaults } = await call('PUT', '/api/settings', { quick: [], quickByProvider: false });
+  assert.equal(defaults.providerQuickNames.codex.length, 5);
+  for (const n of defaults.providerQuickNames.codex) assert.equal(defaults.tiers[n].provider, 'codex');
+  assert.deepEqual(defaults.quickNames, defaults.providerQuickNames.claude);
+});
+
 test('parts of the page switched off in Layout are kept, cleaned of anything odd', async () => {
   assert.deepEqual((await state()).settings.hidden, [], 'nothing hidden at first');
   const out = (await call('PUT', '/api/settings', { hidden: ['talk', 'tree-people', 'talk', 'Not A Key', 7, 'x'.repeat(60)] })).data;
