@@ -711,7 +711,8 @@ app.post('/api/next-actions/wake', (req, res) => {
 app.get('/api/usage', (req, res) => res.json(usageOverview()));
 // How much of the plan's five-hour and weekly limits is used (server/plan.js); null when unknown.
 app.get('/api/plan', async (req, res) => {
-  try { res.json({ plan: await planNow({ wait: req.query.wait === '1' }) }); } catch { res.json({ plan: null }); }
+  res.set('Cache-Control', 'no-store');
+  try { res.json({ plan: await planNow({ provider: req.query.provider, fresh: req.query.fresh === '1', wait: req.query.wait === '1' }) }); } catch { res.json({ plan: null }); }
 });
 // What happened, counted by week (server/stats.js).
 // It answers with the kept count at once; ?wait=1 waits for a count already running, and

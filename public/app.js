@@ -2056,6 +2056,7 @@ function markGated(t) {
 }
 
 function renderComposer() {
+  if (usageReady && usageProvider !== chatProvider()) checkUsage();
   const t = S.current ? S.threads.get(S.current) : null;
   // A stack's subthread has no reply box: he tells its lead.
   els.composer.hidden = Boolean(S.pad) || t?.kind === 'card' || Boolean(t?.stackOf);
@@ -4488,6 +4489,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
 // It replaced the API-cost button, 27-11-2026. Not shown while the app does not know.
 
 let planUsage = null;
+let usageReady = false;
+let usageProvider = '';
+let usageRequest = 0;
 const HOT = 80; // from here the meter turns orange
 function resetWhen(ts) {
   if (!ts) return '';
@@ -4499,17 +4503,16 @@ function resetWhen(ts) {
 
 function renderUsage() {
   const box = document.getElementById('usage');
-  if (box.classList.contains('is-open')) return;
+  const wasOpen = box.classList.contains('is-open');
+  box.classList.remove('is-open');
   const p = planUsage;
   if (!p || (!p.fiveHour && !p.week)) { box.replaceChildren(); return; }
   const part = (label, w) => (w ? h('span', { class: `plan-part${w.pct >= HOT ? ' is-hot' : ''}` }, h('span', { class: 'events-when' }, label), ` ${w.pct}%`) : null);
   const title = [p.fiveHour && `5 hours: ${p.fiveHour.pct}% used, resets ${resetWhen(p.fiveHour.resetsAt)}`, p.week && `Week: ${p.week.pct}% used, resets ${resetWhen(p.week.resetsAt)}`].filter(Boolean).join('\n');
   const button = h('button', { class: 'top-btn usage-btn', type: 'button', 'aria-haspopup': 'menu', title },
+    h('span', {}, PROVIDER_LABELS[usageProvider]),
     part('5h', p.fiveHour), p.fiveHour && p.week ? h('span', { class: 'plan-sep' }, '·') : null, part('week', p.week));
-  button.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (box.classList.contains('is-open')) { closePickers(); return; }
-    closePickers();
+  const openMenu = () => {
     box.classList.add('is-open');
     const line = (label, w) => h('div', { class: 'plan-line' },
       h('div', { class: 'usage-line' }, h('span', {}, label), h('span', { class: 'usage-num' }, `${w.pct}% · resets ${resetWhen(w.resetsAt)}`)),
@@ -4518,16 +4521,35 @@ function renderUsage() {
       p.fiveHour ? line('Current 5 hours', p.fiveHour) : null,
       p.week ? line('This week, all models', p.week) : null,
       ...(p.models || []).map((m) => line(`This week, ${m.name}`, m)),
-      h('p', { class: 'link-status' }, `As Claude Code's /usage shows it, checked ${resetWhen(p.at)}.`)));
+      h('p', { class: 'link-status' }, `${PROVIDER_LABELS[usageProvider]} usage checked ${resetWhen(p.at)}.`)));
+  };
+  button.addEventListener('click', e => {
+    e.stopPropagation();
+    const open = box.classList.contains('is-open');
+    closePickers();
+    if (!open) openMenu();
   });
   box.replaceChildren(button);
+  if (wasOpen) openMenu();
 }
-async function checkUsage() {
-  try { planUsage = (await (await fetch('/api/plan')).json()).plan; renderUsage(); } catch { /* next time */ }
+async function checkUsage(fresh = false) {
+  if (!usageReady) return;
+  const provider = chatProvider();
+  const request = ++usageRequest;
+  if (usageProvider !== provider) {
+    usageProvider = provider;
+    planUsage = null;
+    renderUsage();
+  }
+  try {
+    const response = await fetch(`/api/plan?provider=${provider}&wait=1${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' });
+    const { plan } = await response.json();
+    if (request === usageRequest) { planUsage = plan; renderUsage(); }
+  } catch { /* retry on the next poll */ }
 }
-checkUsage();
 loadReports();
-setInterval(() => { if (!document.hidden) checkUsage(); }, 60_000);
+setInterval(() => { if (!document.hidden) checkUsage(); }, 30_000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUsage(); });
 
 // ---------- events: what is coming up in the calendar ----------
 //
@@ -5237,6 +5259,8 @@ function connect() {
       const first = inbox()[0];
       if (first) openThread(first.id, { byQueue: true });
       else openNew();
+      usageReady = true;
+      checkUsage(true);
       setInterval(renderRail, 30_000);
       setInterval(loadProjects, 5 * 60_000);
       // Back from signing in with Google: show that it worked.
