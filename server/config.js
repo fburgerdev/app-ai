@@ -55,7 +55,7 @@ const DEFAULTS = {
 
   // Vault files put into every thread's instructions, so Claude has the current rules
   // without spending a tool call on reading them. Paths relative to the vault.
-  preload: ['Claude/Instructions.md', 'Claude/Thinking With Me.md', 'Claude/Reply Format.md'],
+  preload: ['Agent/Instructions.md', 'Agent/Thinking With Me.md', 'Agent/Reply Format.md'],
 
   // Paths in the vault the app never writes, whatever a run does.
   protectedPaths: ['Scratchpad.md', '.obsidian', 'For Claude', 'For Florian'],
@@ -215,6 +215,12 @@ function ensureDirs() {
   }
 }
 
+let activeBrainDir = path.join(DATA_DIR, 'brain');
+
+export function vaultRulesFolder(dir = activeBrainDir) {
+  return !fs.existsSync(path.join(dir, 'Agent')) && fs.existsSync(path.join(dir, 'Claude')) ? 'Claude' : 'Agent';
+}
+
 export function loadConfig() {
   ensureDirs();
   let stored = {};
@@ -238,6 +244,7 @@ export function loadConfig() {
   config.remote = String(config.remote || '').trim().replace(/\/+$/, '');
   if (!config.brainDir) config.brainDir = path.join(DATA_DIR, 'brain');
   config.brainDir = path.resolve(config.brainDir);
+  activeBrainDir = config.brainDir;
   config.fake = process.env.APP_AI_FAKE === '1';
   return config;
 }

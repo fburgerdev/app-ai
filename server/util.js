@@ -1,3 +1,4 @@
+import { vaultRulesFolder } from './config.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,6 +51,7 @@ export function todayLine() {
 
 export function readPrompt(name, values = {}) {
   let text = fs.readFileSync(path.join(ROOT, 'prompts', name), 'utf8');
+  if (text.includes('Agent/')) text = text.replaceAll('Agent/', vaultRulesFolder() + '/');
   for (const [key, value] of Object.entries(values)) {
     text = text.split(`{{${key}}}`).join(value);
   }

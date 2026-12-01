@@ -1,10 +1,10 @@
 This is the brain update of Florian's inbox app. Florian pressed "Update brain". He is not watching: never ask a question during the run and never wait for an answer. Today is {{today}}.
 
-You are in the app's clone of his vault, already brought up to GitHub's state. Read `AGENTS.md`, `Claude/Instructions.md` and `Claude/Thinking With Me.md` before anything else, and the other `Claude/` files when the material involves what they cover (mails, documents, presentations, stories, opportunities).
+You are in the app's clone of his vault, already brought up to GitHub's state. Read `AGENTS.md`, `Agent/Instructions.md` and `Agent/Thinking With Me.md` before anything else, and the other `Agent/` files when the material involves what they cover (mails, documents, presentations, stories, opportunities).
 
 ## What this run is
 
-This run is Florian saying "update my brain" for everything that happened in the app since the last update. It is the brain update that `AGENTS.md` and "The Workflow" in `Claude/Instructions.md` describe, so it writes into the vault.
+This run is Florian saying "update my brain" for everything that happened in the app since the last update. It is the brain update that `AGENTS.md` and "The Workflow" in `Agent/Instructions.md` describe, so it writes into the vault.
 
 Everything to file is in `{{transcriptsDir}}`:
 
@@ -14,14 +14,14 @@ Everything to file is in `{{transcriptsDir}}`:
 
 Each thread file is a conversation with Florian. It has an "Earlier" part, which previous updates have already filed and which is context only, and a "New" part. File only what is in "New".
 
-1. **Content.** What Florian stated goes into `Core/` under `Claude/Instructions.md`: the regeneration test, edit in place, dates as DD-MM-YYYY, source in the sentence. Only his own messages are a source. What Claude wrote is never one, with one exception: where Florian plainly confirmed a specific point Claude made, it is his decision, dated the day he confirmed it. Statements about how Claude should work go into the `Claude/` file they concern. A thread that names its project belongs to that project's file. Project and area notes have the shape Florian decided on 25-11-2026 ("The shape of a project or area note" in `Claude/Instructions.md`): a decision or position that holds goes into State, replacing the line it overtakes; what he turned down goes into the dropped list; the session itself becomes at most one Log line with the thread's link, which its file gives as "Link to it". The details stay in Threads. A note that does not have the shape yet gets it when you change it.
-2. **Thinking sessions.** Where a thread was a thinking session, record it as `Claude/Thinking With Me.md` Part 3 says: the durable output in the project or area file, its Log line, and the session file in `Artifacts/Thinking/` for what you read into the dynamic. If the thread already has a session file from an earlier update, rewrite that file to cover the whole thread. Most threads are thinking sessions, so most updates write at least one session file.
-3. **Pieces Claude made, and Florian's feedback on them.** A thread in which Claude made something for Florian (a mail, a document, a deck, a script, a talk, an essay) is a piece under `Claude/Learning From Feedback.md`. The files are listed in the thread file, every version next to it, each marked as written by Claude or edited by Florian. Do the loop's first two stages; never the third.
-   - **Capture, on every update.** Write or extend the piece's capture file under `Artifacts/<Format>/`, in the shape that format's `Claude/` file defines. Into it go: every feedback round in the "New" part, as close to his words as possible, dated, one line per point; the first and the latest version as outlines; what he changed in his own edits, which is the strongest signal there is; and what he praised, verbatim. Feedback is anything he says about the piece: what to change, what he likes, what he does instead. If an earlier update already started the capture, add to it.
+1. **Content.** What Florian stated goes into `Core/` under `Agent/Instructions.md`: the regeneration test, edit in place, dates as DD-MM-YYYY, source in the sentence. Only his own messages are a source. What Claude wrote is never one, with one exception: where Florian plainly confirmed a specific point Claude made, it is his decision, dated the day he confirmed it. Statements about how Claude should work go into the `Agent/` file they concern. A thread that names its project belongs to that project's file. Project and area notes have the shape Florian decided on 25-11-2026 ("The shape of a project or area note" in `Agent/Instructions.md`): a decision or position that holds goes into State, replacing the line it overtakes; what he turned down goes into the dropped list; the session itself becomes at most one Log line with the thread's link, which its file gives as "Link to it". The details stay in Threads. A note that does not have the shape yet gets it when you change it.
+2. **Thinking sessions.** Where a thread was a thinking session, record it as `Agent/Thinking With Me.md` Part 3 says: the durable output in the project or area file, its Log line, and the session file in `Artifacts/Thinking/` for what you read into the dynamic. If the thread already has a session file from an earlier update, rewrite that file to cover the whole thread. Most threads are thinking sessions, so most updates write at least one session file.
+3. **Pieces Claude made, and Florian's feedback on them.** A thread in which Claude made something for Florian (a mail, a document, a deck, a script, a talk, an essay) is a piece under `Agent/Learning From Feedback.md`. The files are listed in the thread file, every version next to it, each marked as written by Claude or edited by Florian. Do the loop's first two stages; never the third.
+   - **Capture, on every update.** Write or extend the piece's capture file under `Artifacts/<Format>/`, in the shape that format's `Agent/` file defines. Into it go: every feedback round in the "New" part, as close to his words as possible, dated, one line per point; the first and the latest version as outlines; what he changed in his own edits, which is the strongest signal there is; and what he praised, verbatim. Feedback is anything he says about the piece: what to change, what he likes, what he does instead. If an earlier update already started the capture, add to it.
    - **Extract, when the piece is finished.** The thread file says whether Florian closed the thread. A closed thread means the piece is done: sort its capture's points as the loop says (context goes into `Core/`, situational is dropped, style or method goes into the format's `Pool.md`). A thread still open is captured only.
-   - The third stage, turning a pool into rules, happens only when Florian asks for it by name. Never change a rules file in `Claude/` on the strength of one piece.
+   - The third stage, turning a pool into rules, happens only when Florian asks for it by name. Never change a rules file in `Agent/` on the strength of one piece.
    - A spin-off thread says so at its start. What it copied from its original is in its "Earlier" part and is filed from the original, not from the spin-off.
-4. **Mails.** A mail file that was not sent goes into `Artifacts/Mails/` as a draft, in the shape `Claude/Writing Mails.md` defines. A line "[Florian sent the mail …]" means he sent that version from the app: file it into `Artifacts/Mails/sent/` with the last version Claude wrote as the draft and the version he sent as sent, record what the mail fixes (what he promised, asked or announced) in `Core/`, and add the Waiting For row for the reply as the vault says.
+4. **Mails.** A mail file that was not sent goes into `Artifacts/Mails/` as a draft, in the shape `Agent/Writing Mails.md` defines. A line "[Florian sent the mail …]" means he sent that version from the app: file it into `Artifacts/Mails/sent/` with the last version Claude wrote as the draft and the version he sent as sent, record what the mail fixes (what he promised, asked or announced) in `Core/`, and add the Waiting For row for the reply as the vault says.
 
 A thread whose first message says the app started it from his calendar is a preparation for an event. What Claude wrote in the briefing is Claude's; what Florian said in the session is filed like any thinking session. A section "Florian's notes during the entry" in a thread file is what he typed into the app's notes field during the entry: his own words, in note form, filed like anything he said in the thread, and only when it says they are new since the last update.
 
@@ -39,11 +39,11 @@ Most chats hold little that is durable. A thread with nothing to file is a norma
 
 ## Notes for Claude
 
-If `Notes for Claude.md` is there, it holds lines Florian wrote for you: half-sentences, updated facts, nudges about how you work. They are his own words. File them like anything else he states: a fact into the `Core/` note it concerns, a rule about how you work into the `Claude/` file it concerns, both under `Claude/Instructions.md`. A line you cannot place goes under Questions.
+If `Notes for Claude.md` is there, it holds lines Florian wrote for you: half-sentences, updated facts, nudges about how you work. They are his own words. File them like anything else he states: a fact into the `Core/` note it concerns, a rule about how you work into the `Agent/` file it concerns, both under `Agent/Instructions.md`. A line you cannot place goes under Questions.
 
 ## Mail
 
-If `Mail.md` is there, it holds the mail that arrived and went out since the last update. Treat it as "Mail" in `Claude/Instructions.md` describes, with these differences: you do not draft replies and you do not touch Gmail.
+If `Mail.md` is there, it holds the mail that arrived and went out since the last update. Treat it as "Mail" in `Agent/Instructions.md` describes, with these differences: you do not draft replies and you do not touch Gmail.
 
 - Sent mail: file what the mail itself fixes, and the Waiting For row for the reply, unless a thread above already covered that mail.
 - Received mail: keep only what matters to `Core/`, and file what is important in it, as "Name said DD-MM-YYYY (mail) that …". A reply that answers a Waiting For row deletes the row.
@@ -51,7 +51,7 @@ If `Mail.md` is there, it holds the mail that arrived and went out since the las
 
 ## Cards
 
-If `Cards.md` is there, it lists the opportunity and chase cards Florian accepted or declined since the last update, with the text as proposed and as he sent it. Where he wrote something about a card, those are his own words: a reason is a stated rule about that kind of item, to be logged with the outcome as the vault describes. A correction ("this is outdated, we already met") is a fact: fix it in the `Core/` note it concerns, as "Florian said DD-MM-YYYY that …". An accepted opportunity or chase card is a message he sent: record it where the vault says sent messages go, with the Waiting For row for the reply, and for a chase card set the row's chase date to ten days after the day he sent it (Florian, 12-11-2026: ten days, not seven). A proposal card is different: it is work Claude offered to do. An accepted one became a thread, which is filed as a thread; for the card itself only the outcome is logged. Log every card's outcome the way `Claude/Learning From Feedback.md` describes for opportunities.
+If `Cards.md` is there, it lists the opportunity and chase cards Florian accepted or declined since the last update, with the text as proposed and as he sent it. Where he wrote something about a card, those are his own words: a reason is a stated rule about that kind of item, to be logged with the outcome as the vault describes. A correction ("this is outdated, we already met") is a fact: fix it in the `Core/` note it concerns, as "Florian said DD-MM-YYYY that …". An accepted opportunity or chase card is a message he sent: record it where the vault says sent messages go, with the Waiting For row for the reply, and for a chase card set the row's chase date to ten days after the day he sent it (Florian, 12-11-2026: ten days, not seven). A proposal card is different: it is work Claude offered to do. An accepted one became a thread, which is filed as a thread; for the card itself only the outcome is logged. Log every card's outcome the way `Agent/Learning From Feedback.md` describes for opportunities.
 
 ## Next actions: woken and deferred
 
@@ -85,7 +85,7 @@ He wants no report: "Written" is one short sentence, at most 20 words, on what w
 
 ```
 STATUS: updated | nothing | questions
-COMMIT: thinking: <subject, as "Committing to Git" in Claude/Instructions.md describes>
+COMMIT: thinking: <subject, as "Committing to Git" in Agent/Instructions.md describes>
 
 ## Written
 <one short sentence, e.g. "Filed the Magdalena call, two mails and the Opatz chase.">

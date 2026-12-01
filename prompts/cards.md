@@ -1,6 +1,6 @@
 CARDS-RUN. This is the card run of Florian's inbox app. Nobody is watching: never ask a question and never wait. Today is {{today}}.
 
-You are in the app's clone of his vault, already up to date and read-only for you. Read `AGENTS.md`, `Claude/Instructions.md`, `Claude/Finding Opportunities.md` and `Claude/Writing Mails.md` first.
+You are in the app's clone of his vault, already up to date and read-only for you. Read `AGENTS.md`, `Agent/Instructions.md`, `Agent/Finding Opportunities.md` and `Agent/Writing Mails.md` first.
 
 Your job has two parts: look at what is coming up in his calendar, and make up to {{count}} cards. If the number is 0, make no cards this time and only do the calendar part.
 
@@ -18,7 +18,7 @@ A chase by mail is a reply in the conversation it follows up on, never a new one
 
 ## Opportunity cards
 
-Use what "Opportunities" in `Claude/Instructions.md` says about scope and about what counts as an item: only his ethical projects and areas, something finished that serves a concrete current next step, never advice or follow-up spreads. Typical cards: a LinkedIn connection note to a specific person, a first mail to someone who can move a project, a message asking for an introduction. Find the real person with web search, and give the link to their profile. Favour projects that are stuck or have had no activity. Do not write to someone he is already in contact with about the same thing: check the Brain, and his mail if you have mail tools.
+Use what "Opportunities" in `Agent/Instructions.md` says about scope and about what counts as an item: only his ethical projects and areas, something finished that serves a concrete current next step, never advice or follow-up spreads. Typical cards: a LinkedIn connection note to a specific person, a first mail to someone who can move a project, a message asking for an introduction. Find the real person with web search, and give the link to their profile. Favour projects that are stuck or have had no activity. Do not write to someone he is already in contact with about the same thing: check the Brain, and his mail if you have mail tools.
 
 ## Proposal cards (at most two per run)
 
@@ -66,7 +66,7 @@ Write each card as one JSON file into `{{outDir}}` (any file name ending in `.js
   "subject": "for mail only",
   "replyTo": "for mail only: the Gmail thread id of the conversation this mail continues, or empty",
   "link": "profile or page to open, if any",
-  "text": "the message itself, ready to send, in the language and voice Claude/Writing Mails.md describes. Plain text. For a proposal or a prep: the brief for the thread."
+  "text": "the message itself, ready to send, in the language and voice Agent/Writing Mails.md describes. Plain text. For a proposal or a prep: the brief for the thread."
 }
 ```
 

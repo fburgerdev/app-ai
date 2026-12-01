@@ -119,8 +119,8 @@ The app expects a vault laid out like this. A missing file only switches off the
 ```
 AGENTS.md                      how the assistant should work with you (any agent reads it)
 CLAUDE.md                      one line, @AGENTS.md, so Claude Code reads it too
-Claude/Instructions.md         the rules, put into every thread
-Claude/Thinking With Me.md     how thinking sessions run, put into every thread
+Agent/Instructions.md         the rules, put into every thread
+Agent/Thinking With Me.md     how thinking sessions run, put into every thread
 Core/Projects/Projects Index.md   projects listed under "## [[Area]]" headings
 Core/Projects/*.md, Core/Areas/*.md   one note each, with a "Status:" line for projects
 Core/People/*.md               "Last contacted:" and "Status:" lines
