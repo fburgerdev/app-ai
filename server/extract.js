@@ -79,7 +79,7 @@ export function watchHold(mayRun = () => true) {
       const held = getState().brainHeld;
       if (!held || current || Date.now() < held.until || !mayRun() || gate.isLocked()) return;
       setState({ brainHeld: null });
-      const out = startExtraction({ only: held.only === 'mail' ? 'mail' : '', threadId: held.threadId || '' });
+      const out = startExtraction({ only: held.only === 'mail' ? 'mail' : '', threadId: held.threadId || '', provider: held.provider });
       log(`brain update: ${held.gate ? 'the lock is over' : `the ${limitLabel(held.type)} lifted`}, ${out.started ? 'running again' : `not run again (${out.reason})`}`);
     } catch (err) { log(`held brain update: ${err.stack || err.message}`); }
   }, config.limits?.checkMs || 20_000);
@@ -386,7 +386,7 @@ function finishThread(threadId, record, parts) {
     activity: '', workingOn: '', error: record.status === 'failed' ? record.error : '',
     gist: record.questions ? 'Questions from the brain update' : record.status === 'failed' ? 'The brain update stopped' : problems[0] || '',
   };
-  if (record.sessionId) patch.sessionId = record.sessionId;
+  if (record.sessionId) Object.assign(patch, { sessionId: record.sessionId, sessionProvider: record.provider });
   if (record.status === 'held') Object.assign(patch, { state: 'done', doneAt: now });
   else if (open) Object.assign(patch, { state: 'ready', queuedAt: now, requeuedAt: 0 });
   else Object.assign(patch, { state: 'done', doneAt: now, archived: true });
@@ -395,7 +395,9 @@ function finishThread(threadId, record, parts) {
   runner.runPending(threadId);
 }
 
-export function startExtraction({ only = '', threadId = '' } = {}) {
+export function startExtraction({ only = '', threadId = '', provider } = {}) {
+  const previous = threadId && store.getThread(threadId);
+  provider = provider || previous?.sessionProvider || previous?.brainProvider || getState().automaticProvider;
   if (current) return { started: false, reason: 'A brain update is already running.', threadId: current.threadId };
   if (!brain.brainStatus().ready) return { started: false, reason: brain.brainStatus().error || 'The brain is not cloned yet.' };
   const status = extractionStatus();
@@ -405,7 +407,7 @@ export function startExtraction({ only = '', threadId = '' } = {}) {
   // computer that works then (watchHold).
   if (gate.isLocked()) {
     const why = gate.reason() === 'handover' ? 'handover' : 'update';
-    setState({ brainHeld: { until: 0, type: '', only: mailOnly ? 'mail' : '', gate: why, threadId } });
+    setState({ brainHeld: { until: 0, type: '', only: mailOnly ? 'mail' : '', gate: why, threadId, provider } });
     store.events.emit('brain', extractionStatus());
     return { started: false, queued: true, reason: `Queued for the ${why}: the ${mailOnly ? 'Gmail update' : 'brain update'} runs once ${why === 'handover' ? 'the Pi has taken over' : 'the app has restarted'}.` };
   }
@@ -427,16 +429,18 @@ export function startExtraction({ only = '', threadId = '' } = {}) {
     return { thread: { ...thread }, messages, count: messages.length };
   });
   const ownThread = threadFor(threadId, mailOnly, pressedAt);
+  store.updateThread(ownThread, { brainProvider: provider });
   current = { id, startedAt: pressedAt, step: 'Starting', threads: changed.map((c) => c.thread.title), mailOnly, threadId: ownThread, parts: [] };
-  runExtraction(id, changed, pressedAt, mailOnly)
+  runExtraction(id, changed, pressedAt, mailOnly, provider)
     .catch((err) => {
       if (err.limit) {
         // Cut off by the usage limit: nothing is filed, and the update runs again by
         // itself when the limit lifts (watchHold), on the computer that works then.
         const until = resumeAt(err.limit, { marginMs: config.limits?.marginMs, fallbackMs: config.limits?.fallbackMs });
-        setState({ brainHeld: { until, type: err.limit.type || '', only: mailOnly ? 'mail' : '', threadId: ownThread } });
+        setState({ brainHeld: { until, type: err.limit.type || '', only: mailOnly ? 'mail' : '', threadId: ownThread, provider } });
         log(`brain update: held by the ${limitLabel(err.limit.type)} until ${new Date(until).toISOString()}`);
-        return { id, startedAt: pressedAt, finishedAt: Date.now(), status: 'held', until, pushed: true, error: `Claude's ${limitLabel(err.limit.type)} was reached. Nothing was filed; the update runs again by itself at ${clock(until)}.`, threads: current.threads, mailOnly };
+        const ai = err.provider === 'codex' ? 'ChatGPT' : 'Claude';
+        return { id, startedAt: pressedAt, finishedAt: Date.now(), status: 'held', until, pushed: true, error: `${ai}'s ${limitLabel(err.limit.type)} was reached. Nothing was filed; the update runs again by itself at ${clock(until)}.`, threads: current.threads, mailOnly };
       }
       // Shown in the update's own thread, where he can have it run again or looked into.
       log(`brain update failed: ${err.stack || err.message}`);
@@ -462,7 +466,7 @@ export function startExtraction({ only = '', threadId = '' } = {}) {
   return { started: true, threads: current.threads, threadId: ownThread };
 }
 
-async function runExtraction(id, changed, pressedAt, mailOnly = false) {
+async function runExtraction(id, changed, pressedAt, mailOnly, background) {
   const runDir = path.join(EXTRACTIONS_DIR, id);
   const dir = path.join(runDir, 'transcripts');
   fs.mkdirSync(dir, { recursive: true });
@@ -478,23 +482,23 @@ async function runExtraction(id, changed, pressedAt, mailOnly = false) {
     await repos.acquire(vault, job);
   }
   try {
-    return await writeBrain(id, changed, pressedAt, mailOnly, dir, state);
+    return await writeBrain(id, changed, pressedAt, mailOnly, dir, state, background);
   } finally {
     if (vault) repos.release(vault, job);
   }
 }
 
-async function writeBrain(id, changed, pressedAt, mailOnly, dir, state) {
+async function writeBrain(id, changed, pressedAt, mailOnly, dir, state, background) {
   // A turn of an update's thread may be filing his answers right now: wait for it.
   const giveBack = await brain.takeWriter('the brain update', { onWait: (who) => setStep(`Waiting for ${who}, which is filing into the brain`) });
   try {
-    return await fileAll(id, changed, pressedAt, mailOnly, dir, state);
+    return await fileAll(id, changed, pressedAt, mailOnly, dir, state, background);
   } finally {
     giveBack();
   }
 }
 
-async function fileAll(id, changed, pressedAt, mailOnly, dir, state) {
+async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background) {
   {
     setStep('Getting the vault up to date');
     await brain.pullForWriting();
@@ -569,8 +573,10 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state) {
     }
 
     setStep('Reading what is new');
-    const ask = (prompt, resume) => runAgent({
+    const ask = (prompt, resume, provider) => runAgent({
       prompt,
+      background,
+      provider,
       resume,
       cwd: brain.brainDir(),
       systemAppend: 'You are running inside Florian\'s inbox app as its brain update. The run\'s instructions are in the user message.',
@@ -591,7 +597,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state) {
       },
     });
     const result = await ask(readPrompt('extract.md', { today: todayLine(), transcriptsDir: dir, material: material.join('\n') }));
-    if (result.limit) throw Object.assign(new Error(result.error), { limit: result.limit });
+    if (result.limit) throw Object.assign(new Error(result.error), { limit: result.limit, provider: result.provider });
     if (result.error) throw new Error(result.error);
 
     const report = parseReport(result.finalText || result.text);
@@ -601,7 +607,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state) {
     const tooLong = overLimit(brain.brainDir(), await brain.changedPaths());
     if (tooLong.length) {
       setStep(`Shortening ${tooLong.map((n) => path.basename(n.path, '.md')).join(', ')}`);
-      const cut = await ask(readPrompt('shorten.md', { notes: tooLong.map((n) => `- \`${n.path}\`: ${n.words} words, limit ${n.limit}`).join('\n') }), result.sessionId || undefined);
+      const cut = await ask(readPrompt('shorten.md', { notes: tooLong.map((n) => `- \`${n.path}\`: ${n.words} words, limit ${n.limit}`).join('\n') }), result.sessionId || undefined, result.provider);
       if (cut.error || cut.limit) log(`brain update: the long notes were not shortened: ${cut.error || 'usage limit'}`);
       const left = overLimit(brain.brainDir(), tooLong.map((n) => n.path));
       if (left.length) log(`brain update: still over the limit: ${left.map((n) => `${n.path} (${n.words}/${n.limit})`).join(', ')}`);
@@ -624,7 +630,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state) {
     const subject = report.subject || `thinking: the app, ${dateDMY()}`;
     const committed = await brain.commitAndPush({
       subject,
-      body: `Co-Authored-By: Claude <noreply@anthropic.com>\nClaude-Session: app-ai brain update ${id}`,
+      body: result.provider === 'codex' ? '' : `Co-Authored-By: Claude <noreply@anthropic.com>\nClaude-Session: app-ai brain update ${id}`,
     });
     finishLevels();
 
@@ -632,6 +638,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state) {
     const replyThreads = [];
     for (const m of report.mail.slice(0, 8)) {
       const thread = store.createThread({ title: `Reply: ${m.subject || 'a mail'}`.slice(0, 100), kind: 'mail-reply' });
+      store.updateThread(thread.id, { sessionProvider: result.provider });
       runner.sendMessage(thread.id, [
         'A mail arrived that needs an answer from Florian. The brain update noticed it; he has not seen it yet.',
         '',
@@ -657,6 +664,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state) {
       replyThreads,
       exportError,
       sessionId: result.sessionId || null,
+      provider: result.provider,
       commit: committed?.commit || '',
       subject: committed ? subject : '',
       pushed: committed ? committed.pushed : true,

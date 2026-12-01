@@ -7,8 +7,8 @@
 // router, digests, labels, the daily report, the voice host's questions), go through the
 // SDK's `codex exec`, when Settings → General say so. A thread whose quick select button
 // is a ChatGPT one (Florian's yes, 01-12-2026) goes through Codex's app server, which asks
-// the app before every command and file change (codexthread.js). Brain updates stay on
-// Claude: the adapter refuses `extract`.
+// the app before commands and file changes (codexthread.js). Brain updates use the
+// extract policy in that adapter.
 //
 // What it reports is the app's events (docs/providers.md).
 
@@ -23,7 +23,7 @@ import { describeTool } from '../activity.js';
 
 export const name = 'codex';
 export const label = 'ChatGPT';
-export const MODES = ['plain', 'lookup']; // what the background setting may send here
+export const MODES = ['plain', 'lookup', 'extract']; // what the background setting may send here
 export const THREAD_MODES = ['thread']; // what a ChatGPT button in quick select may
 const INLINE_MAX = 6000;
 
@@ -118,7 +118,7 @@ export const THREAD_NOTE = `You run as ChatGPT in Codex, inside Florian's app. W
 
 export async function run(params) {
   const { prompt, systemAppend, model, effort, mode, signal, onEvent } = params;
-  if (!MODES.includes(mode) && !THREAD_MODES.includes(mode)) throw new Error(`ChatGPT (Codex) does not run "${mode}" turns; brain updates stay on Claude.`);
+  if (!MODES.includes(mode) && !THREAD_MODES.includes(mode)) throw new Error(`ChatGPT (Codex) does not run "${mode}" turns.`);
   const slug = modelFor(model);
   // Not signed in here: said at once, so runAgent hands the job to Claude, instead of
   // after Codex has tried to reach OpenAI for several seconds.
@@ -127,9 +127,10 @@ export async function run(params) {
     const error = friendlyError(`Not logged in: ${login.how}`);
     return { sessionId: null, text: '', finalText: '', error, aborted: false, usage: null, cost: 0, limit: null, context: 0, model: slug, unavailable: true };
   }
-  if (THREAD_MODES.includes(mode)) {
+  if (mode === 'extract' || THREAD_MODES.includes(mode)) {
     const { runThread } = await import('./codexthread.js');
-    return runThread(params, { bin: codexBin(), slug, reasoning: effortFor(model, effort), friendlyError, limitFromError, unavailable, codexNote: THREAD_NOTE });
+    const codexNote = mode === 'extract' ? 'Read the vault and supplied transcripts with shell read commands. Use apply_patch for vault edits. The app handles commits and pushes.' : THREAD_NOTE;
+    return runThread(params, { bin: codexBin(), slug, reasoning: effort, friendlyError, limitFromError, unavailable, codexNote });
   }
   const { Codex } = await import('@openai/codex-sdk');
   const instructions = String(systemAppend || '');

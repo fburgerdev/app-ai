@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { messageText, readPrompt, todayLine, dateDMY, dateTimeDMY, voiceActivity } from './util.js';
-import { getState, MODELS, TIERS, TIER_NAMES, isTier, allTiers, quickNames } from './state.js';
+import { getState, setState, MODELS, TIERS, TIER_NAMES, isTier, allTiers, quickNames } from './state.js';
 import { projectContext, repoOf, projectChoices, followRenames } from './projects.js';
 import { lastThreadOn } from './threadexport.js';
 import * as repos from './repos.js';
@@ -114,7 +114,7 @@ async function beginFiling(threadId, thread, activity) {
           activity('Filing into the brain');
           out = await brain.commitAndPush({
             subject: `thinking: answers in the brain update, ${dateDMY()}`,
-            body: `Co-Authored-By: Claude <noreply@anthropic.com>\nClaude-Session: app-ai thread ${threadId}`,
+            body: store.getThread(threadId)?.sessionProvider === 'codex' ? '' : `Co-Authored-By: Claude <noreply@anthropic.com>\nClaude-Session: app-ai thread ${threadId}`,
           }) || { nothing: true };
           const t = store.getThread(threadId);
           if (t) store.updateThread(threadId, { extractedCount: Math.max(t.extractedCount || 0, upTo), extractedAt: Date.now() });
@@ -167,6 +167,11 @@ export function sendMessage(threadId, text, { auto = false, files = [], doneAfte
   const thread = store.getThread(threadId);
   if (!thread) throw new Error('No such thread');
   // Claude is on it right here: "Add" goes into the running turn, "Next" waits for its end.
+  if (!auto && !doneAfter) {
+    const choice = tier || thread.keepTier;
+    const provider = isTier(choice) ? threadProvider(allTiers()[choice]) : thread.sessionProvider || (thread.sessionId ? 'claude' : '');
+    if (provider && provider !== getState().lastChatProvider) setState({ lastChatProvider: provider });
+  }
   const run = running.get(threadId);
   if (!auto && !doneAfter && thread.state === 'working' && !thread.held && run?.steer) return addMidTurn(threadId, thread, run, { text, files, tier, mode, answers, typed });
   // What he had queued as "Next" and the supervisor held: he writes again, so it goes in
@@ -361,7 +366,7 @@ function startTurn(threadId, prompt, background = false) {
   if (gate.isLocked()) { waitForGate(threadId, prompt); return; }
   // The prompt is kept with the thread, so a turn cut off by the app closing can be started
   // again by itself (retryInterrupted).
-  store.updateThread(threadId, { state: 'working', error: '', archived: false, activity: 'Starting', workingOn: os.hostname(), held: null, interrupted: 0, turnPrompt: prompt, turnStartedAt: Date.now() });
+  store.updateThread(threadId, { state: 'working', runningTier: null, error: '', archived: false, activity: 'Starting', workingOn: os.hostname(), held: null, interrupted: 0, turnPrompt: prompt, turnStartedAt: Date.now() });
   if (!slotFree(background)) {
     waiting.push({ threadId, prompt, background });
     store.updateThread(threadId, { activity: background ? 'Waiting its turn (your own messages go first)' : 'Waiting for a free slot' }, { quiet: true });
@@ -1047,11 +1052,13 @@ async function runTurn(threadId, prompt) {
     // So a thread can change between Claude and ChatGPT without losing what was said: a
     // session belongs to the AI that made it, and on the other one the turn starts from
     // the thread's text. ChatGPT when he sent it with a ChatGPT button (Florian's yes,
-    // 01-12-2026); brain updates and a stack's subthreads stay on Claude.
+    // 01-12-2026), or when Auto picks a ChatGPT tier.
     const ask = filing ? `${FILING_PROMPT}\n\n${prompt}` : prompt;
     const sessionOf = (p) => ((thread.sessionProvider || 'claude') === p ? thread.sessionId || undefined : undefined);
     const turnOn = async (p) => {
       turnProvider = p;
+      base.effort = p === 'claude' && !['low', 'medium', 'high'].includes(tier.effort) ? 'high' : tier.effort;
+      store.updateThread(threadId, { runningTier: { provider: p, label: tier.label, model: tier.model, effort: base.effort } });
       // Codex fixes the tool list at thread/start. Replay the transcript once when
       // upgrading an existing session that now has access to the workbench tool.
       const needsWorkbench = p === 'codex' && base.secretsKey && base.artifactsShell && !thread.codexWorkbenchTool;
@@ -1067,7 +1074,7 @@ async function runTurn(threadId, prompt) {
       }
       return out;
     };
-    let result = await turnOn(threadProvider(tier, thread));
+    let result = await turnOn(threadProvider(tier));
     // ChatGPT cannot take it here (not signed in, unreachable, at its limit): the turn is
     // done on Claude rather than not at all, and the thread says so.
     if (turnProvider !== 'claude' && result.unavailable && !result.aborted) {
@@ -1551,6 +1558,7 @@ export async function tierFor(threadId, prompt) {
     return tierOf(once);
   }
   if (isTier(thread?.keepTier)) return tierOf(thread.keepTier);
+  const provider = thread?.sessionProvider || (thread?.sessionId && 'claude') || thread?.brainProvider || (thread?.stackOf && store.getThread(thread.stackOf)?.sessionProvider) || getState().automaticProvider;
   const messages = store.readMessages(threadId);
   const earlier = messages.slice(-5, -1).map((m) => `${m.role === 'user' ? 'Florian' : 'Claude'}: ${messageText(m).slice(0, 400)}`).join('\n');
   let answer = '';
@@ -1582,14 +1590,14 @@ export async function tierFor(threadId, prompt) {
   if (!config.fake) {
     let open = false;
     // A first reading takes about 3 s; a turn never waits longer than 5 s for it.
-    try { open = fableOpen({ plan: await Promise.race([planNow(), new Promise((r) => setTimeout(r, 5000, null).unref?.())]), sleep: getState().sleep }); } catch { /* shut */ }
+    try { open = fableOpen({ plan: await Promise.race([planNow({ provider }), new Promise((r) => setTimeout(r, 5000, null).unref?.())]), sleep: getState().sleep }); } catch { /* shut */ }
     const moved = withFable(pick, open);
     if (moved !== pick) log(`thread "${thread?.title}": ${moved === 'extra' ? 'onto Fable, the plan has room' : 'Fable is shut, Opus high instead'} (Auto had picked ${pick})`);
     pick = moved;
   }
   const kept = stickyTier(pick, thread);
   if (kept !== pick) log(`thread "${thread?.title}": stays on ${TIERS[kept].model} (${Math.round((thread.contextTokens || 0) / 1000)}k tokens still ready); Auto had picked ${pick}`);
-  return tierOf(kept);
+  return tierOf(provider === 'codex' ? `codex-${kept}` : kept);
 }
 
 // The same message again, one tier higher, pinned on the thread from now on.
@@ -1619,7 +1627,11 @@ export function againHigher(threadId) {
   const last = [...messages].reverse().find((m) => m.role === 'user');
   if (!last) throw new Error('There is nothing to run again here.');
   // After one of his own buttons, one higher is the next button in his row.
-  const ladder = TIER_NAMES.includes(thread.lastTier) || !quickNames().includes(thread.lastTier) ? TIER_NAMES : quickNames();
+  const settings = getState();
+  const provider = settings.tiers[thread.lastTier]?.provider || 'claude';
+  const names = settings.quickByProvider || /^(codex|claude)-/.test(thread.lastTier) ? settings.providerQuickNames[provider] : quickNames();
+  const builtins = provider === 'codex' ? TIER_NAMES.map(n => `codex-${n}`) : TIER_NAMES;
+  const ladder = names.includes(thread.lastTier) ? names : builtins;
   const at = ladder.indexOf(thread.lastTier);
   const next = ladder[Math.min(ladder.length - 1, (at < 0 ? 2 : at) + 1)];
   store.updateThread(threadId, { keepTier: next, nextTier: '' });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { shape, notePlanEvent, planNow, lineOf, _reset } from '../server/plan.js';
+import { shape, shapeCodex, notePlanEvent, planNow, lineOf, _reset } from '../server/plan.js';
 
 // What the SDK's usage call answered on 27-11-2026, cut down.
 const answer = {
@@ -27,6 +27,16 @@ test('no plan limits (an API key) shows nothing', () => {
   assert.equal(shape({ rate_limits_available: false, rate_limits: null }), null);
   assert.equal(shape(undefined), null);
   assert.equal(shape({ rate_limits_available: true, rate_limits: { five_hour: null, seven_day: null } }), null);
+});
+
+test('ChatGPT windows follow their durations, including a weekly-only account', () => {
+  const week = { usedPercent: 43, windowDurationMins: 10080, resetsAt: 12345 };
+  const five = { usedPercent: 0, windowDurationMins: 300, resetsAt: 23456 };
+  const result = shapeCodex({ rateLimits: { primary: five }, rateLimitsByLimitId: { codex: { primary: week } } });
+  assert.equal(result.fiveHour, null);
+  assert.deepEqual(result.week, { pct: 43, resetsAt: 12345000 });
+  assert.deepEqual(shapeCodex({ rateLimits: { primary: five, secondary: week } }).fiveHour, { pct: 0, resetsAt: 23456000 });
+  assert.equal(shapeCodex({}), null);
 });
 
 test('a run\'s rate-limit event updates its window', async () => {

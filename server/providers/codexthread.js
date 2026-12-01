@@ -347,7 +347,7 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
     model: slug,
     cwd,
     approvalPolicy: 'untrusted',
-    sandbox: 'danger-full-access', // the app's policy answers every approval instead
+    sandbox: mode === 'extract' ? 'workspace-write' : 'danger-full-access',
     developerInstructions: instructions,
     config: { web_search: mode === 'extract' ? 'disabled' : 'live', history: { persistence: 'none' } },
   };

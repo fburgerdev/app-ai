@@ -4,7 +4,7 @@
 // The source is the Agent SDK's usage call (experimental, its name says it may change):
 // it starts Claude Code, asks it for /usage without sending Claude a message, so it costs
 // no tokens (about 3 s, measured 27-11-2026). Asked when someone looks and the last answer
-// is older than five minutes, and shortly after each run ends. In between, a run's
+// is stale, on a page reload, and shortly after each run ends. In between, a run's
 // rate_limit_event that carries a utilization updates its window straight away.
 // If the call breaks with an SDK update, the meter is simply not shown.
 //
@@ -20,8 +20,8 @@ import { DATA_DIR, log } from './config.js';
 
 const FILE = path.join(DATA_DIR, 'plan.jsonl');
 
-const STALE_MS = 5 * 60_000; // older than this, a look asks again
-const MIN_GAP_MS = 60_000; // never asked more often than this
+const STALE_MS = 25_000;
+const MIN_GAP_MS = STALE_MS;
 const TIMEOUT_MS = 30_000;
 
 let now = null; // { fiveHour, week, models, at }
@@ -66,11 +66,11 @@ async function ask() {
   }
 }
 
-// Asks Claude Code again, unless that happened within the last minute. One at a time.
-export function refreshPlan({ fake = process.env.APP_AI_FAKE === '1' } = {}) {
+// Reuse a recent answer between polls and share any request already running.
+export function refreshPlan({ fresh = false, fake = process.env.APP_AI_FAKE === '1' } = {}) {
   if (fake) return Promise.resolve(now);
   if (asking) return asking;
-  if (Date.now() - lastAsk < MIN_GAP_MS) return Promise.resolve(now);
+  if (!fresh && Date.now() - lastAsk < MIN_GAP_MS) return Promise.resolve(now);
   lastAsk = Date.now();
   asking = ask()
     .then((u) => { now = shape(u); keep(now, 'poll'); return now; })
@@ -80,16 +80,53 @@ export function refreshPlan({ fake = process.env.APP_AI_FAKE === '1' } = {}) {
 }
 
 // What the app knows now. A stale answer is returned as it is and asked again behind it.
-export async function planNow({ wait = false } = {}) {
+export async function planNow({ wait = false, fresh = false, provider = 'claude' } = {}) {
+  if (provider === 'codex') return codexPlanNow(fresh);
   const stale = !now || Date.now() - now.at > STALE_MS;
-  if (stale) {
-    const p = refreshPlan();
-    if (wait || !now) await p;
+  if (stale || fresh) {
+    const p = refreshPlan({ fresh });
+    if (fresh || wait || !now) await p;
   }
   return now;
 }
 
-// A run's rate_limit_event: its window's utilization, when it says one.
+// Codex can report the weekly window as primary on a weekly-only plan.
+export function shapeCodex(answer, at = Date.now()) {
+  const limits = answer?.rateLimitsByLimitId?.codex ?? answer?.rateLimits;
+  const windows = [limits?.primary, limits?.secondary];
+  const window = minutes => {
+    const w = windows.find(w => w?.windowDurationMins === minutes);
+    return w && Number.isFinite(w.usedPercent) ? { pct: Math.round(w.usedPercent), resetsAt: (w.resetsAt || 0) * 1000 } : null;
+  };
+  const fiveHour = window(300);
+  const week = window(10080);
+  return fiveHour || week ? { fiveHour, week, models: [], plan: limits.planType || '', at } : null;
+}
+
+let codexReading = null;
+let codexRequest = null;
+let codexAsked = 0;
+async function codexPlanNow(fresh) {
+  if (process.env.APP_AI_FAKE === '1') return null;
+  if (codexRequest) return codexRequest;
+  if (!fresh && Date.now() - codexAsked < MIN_GAP_MS) return codexReading;
+  codexAsked = Date.now();
+  codexRequest = (async () => {
+    const { codexBin } = await import('./providers/codex.js');
+    const { connect } = await import('./providers/codexthread.js');
+    const bin = codexBin();
+    const conn = connect({ command: bin.command, args: [...bin.args, 'app-server'], cwd: os.tmpdir(), onNotification() {} });
+    const timeout = setTimeout(() => conn.kill(), TIMEOUT_MS);
+    try {
+      await conn.request('initialize', { clientInfo: { name: 'app-ai', version: '1' } });
+      conn.notify('initialized');
+      codexReading = shapeCodex(await conn.request('account/rateLimits/read', {}));
+    } finally { clearTimeout(timeout); conn.close(); }
+  })().catch(err => log(`ChatGPT plan usage: ${err.message}`)).then(() => codexReading).finally(() => { codexRequest = null; });
+  return codexRequest;
+}
+
+// A Claude run's rate_limit_event: its window's utilization, when it says one.
 export function notePlanEvent(info) {
   if (!now || !info || !Number.isFinite(Number(info.utilization))) return;
   const u = Number(info.utilization);

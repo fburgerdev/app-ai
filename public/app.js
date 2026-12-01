@@ -1487,7 +1487,9 @@ function setBrain(status) {
 
 async function updateBrain(only = '') {
   try {
-    const out = await api('POST', '/api/brain/extract', { only });
+    const chat = S.threads.get(S.current);
+    const provider = chat?.sessionProvider || chat?.brainProvider || (chat?.sessionId ? 'claude' : undefined);
+    const out = await api('POST', '/api/brain/extract', { only, provider: S.settings.followChat ? provider : undefined });
     if (!out.started) toast(out.reason);
     // One is running already: its thread opens.
     if (!out.started && out.threadId && S.threads.has(out.threadId)) openThread(out.threadId);
@@ -1781,9 +1783,18 @@ function messageEl(threadId, m) {
 // "High · Fable, medium": a tier as he reads it.
 function tierText(name) {
   const t = name && S.settings.tiers?.[name];
+  return tierDescription(t);
+}
+function tierDescription(t) {
   if (!t) return '';
-  const model = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' }[t.model] || t.model;
+  const model = (t.provider === 'codex' ? CHATGPT_LABELS : MODEL_LABELS)[t.model] || t.model;
   return `${t.label} · ${model}, ${t.effort}`;
+}
+function workingText(t) {
+  const tier = t.runningTier || (!('runningTier' in t) && S.settings.tiers?.[t.lastTier]);
+  const provider = t.runningTier?.provider || t.brainProvider || t.sessionProvider || tier?.provider;
+  if (!provider) return 'Working';
+  return [`${PROVIDER_LABELS[provider]} is working`, tier && tierDescription({ ...tier, provider })].filter(Boolean).join(' · ');
 }
 // Answers from before each one kept its tier: only the newest can be told, from the thread.
 function isLastAnswer(threadId, m) {
@@ -1925,7 +1936,7 @@ function renderHead() {
     const lead = S.threads.get(t.stackOf);
     const what = t.kind === 'stack-merge' ? 'Merges the stack into main' : `Subthread · ${TASK_WORDS[t.taskState] || t.taskState || ''}`;
     const status = t.state === 'working'
-      ? h('span', { class: 'status status-working' }, h('span', { class: 'pulse' }), t.held ? heldText(t.held) : (t.activity || 'Claude is working'))
+      ? h('span', { class: 'status status-working' }, h('span', { class: 'pulse' }), t.held ? heldText(t.held) : workingText(t))
       : h('span', { class: 'status status-done' }, what);
     els.head.replaceChildren(...[
       h('h1', { class: 'thread-title is-static' }, t.title),
@@ -1951,7 +1962,7 @@ function renderHead() {
   } else if (t.state === 'working') {
     status = t.held
       ? h('span', { class: `status ${t.held.kind === 'gate' ? 'status-gated' : 'status-held'}` }, heldText(t.held))
-      : h('span', { class: 'status status-working' }, h('span', { class: 'pulse' }), 'Claude is working', t.lastTier ? ` · ${tierText(t.lastTier)}` : '');
+      : h('span', { class: 'status status-working' }, h('span', { class: 'pulse' }), workingText(t));
     actions.push('stop', h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => api('POST', `/api/threads/${t.id}/stop`, {}).catch((e) => toast(e.message)) }, t.held?.kind === 'gate' ? 'Take it back' : t.held ? 'Cancel the hold' : 'Stop'));
   } else if (t.state === 'ready' && t.kind === 'event' && t.event) {
     status = h('span', { class: 'status status-ready' }, `${eventPhase(t.event)} · ${eventWhen(t.event)}${t.event.where ? ` · ${t.event.where}` : ''}`);
@@ -1971,7 +1982,11 @@ function renderHead() {
     if (t.lastTier && t.kind !== 'card') {
       const label = S.settings.tiers?.[t.lastTier]?.label || t.lastTier;
       const own = S.settings.tiers?.[t.lastTier]?.own && (S.settings.quickNames || []).includes(t.lastTier);
-      const top = t.lastTier === ((own ? S.settings.quickNames : S.settings.tierNames) || []).at(-1);
+      const provider = S.settings.tiers?.[t.lastTier]?.provider || 'claude';
+      const byAI = S.settings.quickByProvider || /^(codex|claude)-/.test(t.lastTier);
+      const names = byAI ? S.settings.providerQuickNames?.[provider] : own ? S.settings.quickNames : S.settings.tierNames;
+      const ladder = names?.includes(t.lastTier) ? names : S.settings.tierNames?.map(n => provider === 'codex' ? `codex-${n}` : n);
+      const top = t.lastTier === ladder?.at(-1);
       actions.push('tier-again', h('button', {
         class: 'btn btn-quiet btn-tier', type: 'button', disabled: top,
         title: top ? `This ran on ${label}, the highest tier.` : `This ran on ${label}${t.keepTier ? ' (kept for this thread)' : ' (picked for the message)'}. Run the same message again one tier up, and keep that tier for this thread.`,
@@ -2052,6 +2067,7 @@ function markGated(t) {
 }
 
 function renderComposer() {
+  if (usageReady && usageProvider !== chatProvider()) checkUsage();
   const t = S.current ? S.threads.get(S.current) : null;
   // A stack's subthread has no reply box: he tells its lead.
   els.composer.hidden = Boolean(S.pad) || t?.kind === 'card' || Boolean(t?.stackOf);
@@ -2121,13 +2137,19 @@ function updateButton() {
 // Start, a spin-off, a "Next"); never for "Done", which Claude does not answer, nor for a
 // message added into the running turn. And "When?", while Claude works: "Add now"
 // (Claude reads it at its next step) or "Next" (runs after the turn, with its own tier).
-const quickList = () => (S.settings.quickNames?.length ? S.settings.quickNames : S.settings.tierNames || []);
-const askDefault = () => {
-  const names = quickList();
-  return [S.settings.askDefault, 'default'].find((n) => names.includes(n)) || names[Math.floor(names.length / 2)];
+const chatProvider = () => {
+  const chat = S.threads.get(S.current);
+  return chat?.sessionProvider || chat?.brainProvider || (chat?.sessionId ? 'claude' : S.settings.automaticProvider || 'claude');
+};
+const quickList = (provider = chatProvider()) => S.settings.quickByProvider && S.settings.providerQuickNames?.[provider]
+  || (S.settings.quickNames?.length ? S.settings.quickNames : S.settings.tierNames || []);
+const askDefault = (names = quickList()) => {
+  const provider = S.settings.tiers?.[names[0]]?.provider || 'claude';
+  const preferred = S.settings.quickByProvider && S.settings.providerDefaults?.[provider];
+  return [preferred, S.settings.askDefault, 'default', 'codex-default'].find((n) => names.includes(n)) || names[Math.floor(names.length / 2)];
 };
 const asksTier = () => S.settings.tier === 'ask';
-function askChoice({ label, aria, items, def, go }) {
+function askChoice({ label, aria, items, def, go, switchAI }) {
   closeTierAsk();
   const pick = (key) => { closeTierAsk(); go(key); };
   const buttons = items.map((it, i) => h('button', {
@@ -2137,6 +2159,7 @@ function askChoice({ label, aria, items, def, go }) {
   const row = h('div', { class: 'tier-ask', role: 'group', 'aria-label': aria || label },
     h('span', { class: 'tier-ask-label' }, label),
     ...buttons,
+    switchAI,
     h('button', { class: 'tier-ask-x', type: 'button', title: 'Back to writing (Esc)', 'aria-label': 'Back to writing', onclick: closeTierAsk }, '×'));
   const ask = {
     row, items, buttons, pick, sel: Math.max(0, items.findIndex((it) => it.key === def)),
@@ -2154,12 +2177,19 @@ function askChoice({ label, aria, items, def, go }) {
   tierAsk = ask;
   els.input.focus();
 }
-function askTier(go) {
-  const names = quickList();
+function askTier(go, provider = chatProvider()) {
+  const names = quickList(provider);
+  const other = provider === 'claude' ? 'codex' : 'claude';
   askChoice({
-    label: 'How much?', aria: 'How much is this worth?',
-    items: names.map((n) => ({ key: n, label: S.settings.tiers?.[n]?.label || n, about: S.settings.tiers?.[n]?.about || '' })),
-    def: askDefault(),
+    label: S.settings.quickByProvider ? PROVIDER_LABELS[provider] : 'How much?', aria: 'How much is this worth?',
+    switchAI: S.settings.quickByProvider && h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => askTier(go, other) }, `Use ${PROVIDER_LABELS[other]}`),
+    items: names.map(n => {
+      const tier = S.settings.tiers?.[n];
+      const label = tier?.label || n;
+      const detail = tier && S.settings.quickByProvider && `${PAIRED_MODELS[tier.model]}, ${tier.effort}`;
+      return { key: n, label: detail ? h('span', {}, label, h('small', { class: 'quick-pair' }, detail)) : label, about: tier?.about };
+    }),
+    def: askDefault(names),
     go,
   });
 }
@@ -3203,28 +3233,28 @@ function fillGeneral(body) {
   body.append(...lookFields(), ...tierFields(), ...backgroundFields(), ...sleepFields());
 }
 
-// Which AI runs the small jobs without tools: Claude, or ChatGPT through Codex
-// (server/providers/). Threads and brain updates stay on Claude.
+// The AI used when automatic work starts.
 function backgroundFields() {
-  const now = S.settings.background || 'claude';
-  const note = h('p', { class: 'panel-note' }, 'The small jobs without tools: ordering the queue, picking a tier, digests, labels, the daily report. A thread runs on ChatGPT when you send it with a ChatGPT button (Quick select, below); brain updates stay on Claude. Where ChatGPT is not signed in or at its limit, a job runs on Claude.');
+  const now = S.settings.followChat ? 'follow' : S.settings.background || 'claude';
+  const note = h('p', { class: 'panel-note' }, 'Follow chat uses the open chat’s AI for brain and Gmail updates. Queue ordering, digests and reports use the AI of the last chat you wrote to. Choose an AI here to pin these jobs to it.');
   const state = h('span', { class: 'status' });
-  const pick = h('select', { 'aria-label': 'Small jobs run on', onchange: (e) => {
-    S.settings = { ...S.settings, background: e.target.value };
-    api('PUT', '/api/settings', { background: e.target.value }).catch((err) => toast(err.message));
+  const pick = h('select', { 'aria-label': 'Automatic jobs run on', onchange: async (e) => {
+    const value = e.target.value;
+    try { Object.assign(S.settings, await api('PUT', '/api/settings', { followChat: value === 'follow', background: value })); } catch (err) { toast(err.message); }
     check();
   } },
+  h('option', { value: 'follow', selected: now === 'follow' }, 'Follow chat'),
   h('option', { value: 'claude', selected: now === 'claude' }, 'Claude'),
   h('option', { value: 'codex', selected: now === 'codex' }, 'ChatGPT (Codex)'));
   const check = () => {
-    if ((S.settings.background || 'claude') !== 'codex') { state.textContent = ''; return; }
+    if (S.settings.automaticProvider !== 'codex') { state.textContent = ''; return; }
     state.textContent = 'checking…';
     api('GET', '/api/providers').then((p) => {
       state.textContent = p.codex?.signedIn ? 'signed in on this computer' : 'not signed in on this computer: run "npm run login -- codex" in the app\'s folder';
     }).catch(() => { state.textContent = ''; });
   };
   check();
-  return [h('h3', { class: 'window-head' }, 'Small jobs run on ', state), note, h('div', { class: 'sleep-fields' }, pick)];
+  return [h('h3', { class: 'window-head' }, 'Automatic jobs run on ', state), note, h('div', { class: 'sleep-fields' }, pick)];
 }
 
 for (const b of els.settings.querySelectorAll('.window-tab')) b.addEventListener('click', () => openSettings(b.dataset.tab));
@@ -3591,19 +3621,31 @@ function lookFields() {
 const MODEL_LABELS = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
 // The same four steps on ChatGPT (server/state.js); a button runs on Claude or on ChatGPT
 // (Florian's yes, 01-12-2026).
-const CHATGPT_LABELS = { haiku: 'Luna', sonnet: 'Sol', opus: 'Astra', fable: 'Astra+' };
+const CHATGPT_LABELS = { haiku: 'Luna', sonnet: 'Sol', opus: 'Astra', fable: 'Astra' };
+const PAIRED_MODELS = Object.fromEntries(Object.keys(MODEL_LABELS).map(key => [key, `${MODEL_LABELS[key]} / ${CHATGPT_LABELS[key]}`]));
 const PROVIDER_LABELS = { claude: 'Claude', codex: 'ChatGPT' };
 function tierFields() {
   const box = h('div', { class: 'quick-fields' });
   const draw = () => {
-    const names = quickList();
+    const groups = S.settings.quickByProvider ? Object.entries(S.settings.providerQuickNames) : [['', quickList()]];
     const own = (S.settings.quick || []).length > 0;
     box.replaceChildren(
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.settings.quickByProvider, onchange: async (ev) => {
+        closeTierAsk();
+        const toggle = ev.target;
+        toggle.disabled = true;
+        try { Object.assign(S.settings, await api('PUT', '/api/settings', { quickByProvider: toggle.checked })); } catch (err) { toast(err.message); }
+        draw();
+        renderSettings();
+      } }), ' Use one set of Quick select buttons for both AIs'),
       h('p', { class: 'panel-note' }, 'What Enter takes when sending asks "How much?". Pick a cheaper one when you run low on tokens.'),
-      h('div', { class: 'sleep-fields ask-default' }, names.map((n) => h('label', { class: 'check', title: S.settings.tiers?.[n]?.about || '' },
-        h('input', { type: 'radio', name: 'ask-default', value: n, checked: askDefault() === n, onchange: () => { closeTierAsk(); saveSetting({ askDefault: n }); } }), ` ${S.settings.tiers?.[n]?.label || n}`))),
+      ...groups.map(([provider, names]) => h('div', { class: 'sleep-fields ask-default' }, provider && PROVIDER_LABELS[provider], names.map((n) => h('label', { class: 'check', title: S.settings.tiers?.[n]?.about || '' },
+        h('input', { type: 'radio', name: `ask-default-${provider}`, value: n, checked: askDefault(names) === n, onchange: async () => {
+          closeTierAsk();
+          try { Object.assign(S.settings, await api('PUT', '/api/settings', { askDefault: n })); } catch (err) { toast(err.message); draw(); }
+        } }), ` ${S.settings.tiers?.[n]?.label || n}`)))),
       h('p', { class: 'panel-note' }, own
-        ? 'Your own buttons, in the order they stand over the box (1 to 9). Each runs on the AI, model and effort you give it; a ChatGPT button runs the thread on ChatGPT (Codex), and falls back to Claude where ChatGPT is not signed in or at its limit. Auto still picks from the five Claude tiers.'
+        ? 'Your own buttons, in the order they stand over the box (1 to 9). Each runs on the AI, model and effort you give it. Auto picks from the five tiers for the chat’s AI.'
         : 'Quick select shows the five tiers. Make your own buttons instead, each with its name, model and effort; Auto still picks from the five.'),
       quickRows(own ? S.settings.quick : null),
     );
@@ -3631,7 +3673,8 @@ function tierFields() {
     const collect = () => [...rows.children].map((r) => ({
       id: r.dataset.id, label: r.querySelector('.reply-label').value.trim(),
       model: r.querySelector('.quick-model').value, effort: r.querySelector('.quick-effort').value,
-      provider: r.querySelector('.quick-provider').value,
+      provider: r.querySelector('.quick-provider')?.value || r.dataset.provider,
+      codexEffort: S.settings.quickByProvider ? r.querySelector('.quick-effort').value : r.dataset.codexEffort,
     }));
     const choice = (cls, aria, values, labels, now) => {
       const sel = h('select', { class: `select ${cls}`, 'aria-label': aria, onchange: () => save(collect()) },
@@ -3643,11 +3686,11 @@ function tierFields() {
       const label = h('input', { class: 'reply-label', type: 'text', maxlength: '24', placeholder: 'On the button', 'aria-label': 'What the button says', onchange: () => save(collect()) });
       label.value = q.label;
       const move = (by) => { const all = collect(); const [it] = all.splice(i, 1); all.splice(i + by, 0, it); save(all); };
-      return h('div', { class: 'reply-row', dataset: { id: q.id } },
+      return h('div', { class: 'reply-row', dataset: { id: q.id, provider: q.provider || 'claude', codexEffort: q.codexEffort || '' } },
         h('kbd', {}, String(i + 1)), label,
-        choice('quick-provider', 'AI', ['claude', 'codex'], PROVIDER_LABELS, q.provider || 'claude'),
-        choice('quick-model', 'Model', S.settings.models || ['haiku', 'sonnet', 'opus', 'fable'], q.provider === 'codex' ? CHATGPT_LABELS : MODEL_LABELS, q.model),
-        choice('quick-effort', 'Effort', S.settings.efforts || ['low', 'medium', 'high'], {}, q.effort),
+        !S.settings.quickByProvider && choice('quick-provider', 'AI', ['claude', 'codex'], PROVIDER_LABELS, q.provider || 'claude'),
+        choice('quick-model', 'Model', S.settings.models || ['haiku', 'sonnet', 'opus', 'fable'], S.settings.quickByProvider ? PAIRED_MODELS : q.provider === 'codex' ? CHATGPT_LABELS : MODEL_LABELS, q.model),
+        choice('quick-effort', 'Effort', S.settings.providerEfforts?.[S.settings.quickByProvider ? 'codex' : q.provider || 'claude'] || S.settings.efforts || ['low', 'medium', 'high'], {}, (S.settings.quickByProvider && q.codexEffort) || q.effort),
         h('button', { class: 'btn btn-quiet btn-icon', type: 'button', 'aria-label': 'Move up', title: 'Move up', disabled: i === 0, onclick: () => move(-1) }, '↑'),
         h('button', { class: 'btn btn-quiet btn-icon', type: 'button', 'aria-label': 'Remove this button', title: 'Remove', onclick: () => save(collect().filter((_, k) => k !== i)) }, '×'));
     };
@@ -4464,6 +4507,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
 // It replaced the API-cost button, 27-11-2026. Not shown while the app does not know.
 
 let planUsage = null;
+let usageReady = false;
+let usageProvider = '';
+let usageRequest = 0;
 const HOT = 80; // from here the meter turns orange
 function resetWhen(ts) {
   if (!ts) return '';
@@ -4475,17 +4521,16 @@ function resetWhen(ts) {
 
 function renderUsage() {
   const box = document.getElementById('usage');
-  if (box.classList.contains('is-open')) return;
+  const wasOpen = box.classList.contains('is-open');
+  box.classList.remove('is-open');
   const p = planUsage;
   if (!p || (!p.fiveHour && !p.week)) { box.replaceChildren(); return; }
   const part = (label, w) => (w ? h('span', { class: `plan-part${w.pct >= HOT ? ' is-hot' : ''}` }, h('span', { class: 'events-when' }, label), ` ${w.pct}%`) : null);
   const title = [p.fiveHour && `5 hours: ${p.fiveHour.pct}% used, resets ${resetWhen(p.fiveHour.resetsAt)}`, p.week && `Week: ${p.week.pct}% used, resets ${resetWhen(p.week.resetsAt)}`].filter(Boolean).join('\n');
   const button = h('button', { class: 'top-btn usage-btn', type: 'button', 'aria-haspopup': 'menu', title },
+    h('span', {}, PROVIDER_LABELS[usageProvider]),
     part('5h', p.fiveHour), p.fiveHour && p.week ? h('span', { class: 'plan-sep' }, '·') : null, part('week', p.week));
-  button.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (box.classList.contains('is-open')) { closePickers(); return; }
-    closePickers();
+  const openMenu = () => {
     box.classList.add('is-open');
     const line = (label, w) => h('div', { class: 'plan-line' },
       h('div', { class: 'usage-line' }, h('span', {}, label), h('span', { class: 'usage-num' }, `${w.pct}% · resets ${resetWhen(w.resetsAt)}`)),
@@ -4494,16 +4539,35 @@ function renderUsage() {
       p.fiveHour ? line('Current 5 hours', p.fiveHour) : null,
       p.week ? line('This week, all models', p.week) : null,
       ...(p.models || []).map((m) => line(`This week, ${m.name}`, m)),
-      h('p', { class: 'link-status' }, `As Claude Code's /usage shows it, checked ${resetWhen(p.at)}.`)));
+      h('p', { class: 'link-status' }, `${PROVIDER_LABELS[usageProvider]} usage checked ${resetWhen(p.at)}.`)));
+  };
+  button.addEventListener('click', e => {
+    e.stopPropagation();
+    const open = box.classList.contains('is-open');
+    closePickers();
+    if (!open) openMenu();
   });
   box.replaceChildren(button);
+  if (wasOpen) openMenu();
 }
-async function checkUsage() {
-  try { planUsage = (await (await fetch('/api/plan')).json()).plan; renderUsage(); } catch { /* next time */ }
+async function checkUsage(fresh = false) {
+  if (!usageReady) return;
+  const provider = chatProvider();
+  const request = ++usageRequest;
+  if (usageProvider !== provider) {
+    usageProvider = provider;
+    planUsage = null;
+    renderUsage();
+  }
+  try {
+    const response = await fetch(`/api/plan?provider=${provider}&wait=1${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' });
+    const { plan } = await response.json();
+    if (request === usageRequest) { planUsage = plan; renderUsage(); }
+  } catch { /* retry on the next poll */ }
 }
-checkUsage();
 loadReports();
-setInterval(() => { if (!document.hidden) checkUsage(); }, 60_000);
+setInterval(() => { if (!document.hidden) checkUsage(); }, 30_000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUsage(); });
 
 // ---------- events: what is coming up in the calendar ----------
 //
@@ -5017,7 +5081,7 @@ function onThread(t) {
   // A pin he is sitting in while Claude finishes: he sees the reply there, so no ping.
   if (t.ping && t.id === S.current && !S.pad && !document.hidden) clearPing(t);
   if (t.id === S.current && !S.pad) {
-    if (!before || before.state !== t.state || before.title !== t.title || before.archived !== t.archived || before.project !== t.project || before.repo !== t.repo || before.repoBranch !== t.repoBranch || JSON.stringify(before.stack || null) !== JSON.stringify(t.stack || null)) {
+    if (!before || before.state !== t.state || before.sessionProvider !== t.sessionProvider || JSON.stringify(before.runningTier) !== JSON.stringify(t.runningTier) || before.title !== t.title || before.archived !== t.archived || before.project !== t.project || before.repo !== t.repo || before.repoBranch !== t.repoBranch || JSON.stringify(before.stack || null) !== JSON.stringify(t.stack || null)) {
       const editing = document.activeElement?.classList.contains('thread-title');
       if (!editing) renderHead();
     }
@@ -5213,6 +5277,8 @@ function connect() {
       const first = inbox()[0];
       if (first) openThread(first.id, { byQueue: true });
       else openNew();
+      usageReady = true;
+      checkUsage(true);
       setInterval(renderRail, 30_000);
       setInterval(loadProjects, 5 * 60_000);
       // Back from signing in with Google: show that it worked.

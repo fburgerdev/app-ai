@@ -33,11 +33,7 @@ export function chooseProvider({ provider, mode, background = DEFAULT_PROVIDER }
   return { name: DEFAULT_PROVIDER, chosen: false };
 }
 
-// The AI a thread's turn runs on (runner.js): what its quick select button says, except
-// where only Claude may run: a brain update files into the vault, and a stack's subthreads
-// (`stackOf`) are built on Claude. Florian's yes, 01-12-2026: ChatGPT per thread.
-export function threadProvider(tier, thread) {
-  if (tier?.provider !== 'codex') return DEFAULT_PROVIDER;
-  if (thread?.filesItself || thread?.stackOf || thread?.kind === 'brain-update') return DEFAULT_PROVIDER;
-  return 'codex';
+// Both Quick select and Auto provide the tier for the turn.
+export function threadProvider(tier) {
+  return tier?.provider || DEFAULT_PROVIDER;
 }

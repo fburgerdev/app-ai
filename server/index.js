@@ -330,7 +330,7 @@ app.get('/api/search', (req, res) => {
 // The mood line, the model, the effort, the sleep time, the parts of the page switched off
 // and how he arranged the rest (button order, keys, his own reply buttons, the look). Saved as you change them; nothing is sent.
 app.put('/api/settings', (req, res) => {
-  const { mood, model, effort, tier, askDefault, quick, sleep, hidden, order, keys, replies, look, background, pomodoro } = req.body || {};
+  const { mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, hidden, order, keys, replies, look, background, pomodoro } = req.body || {};
   let { focus } = req.body || {};
   // Focus on one project: an area brings its projects with it. The names are taken from
   // the Projects Index here, so the page cannot widen the focus to anything else.
@@ -343,7 +343,7 @@ app.put('/api/settings', (req, res) => {
     } catch { /* the project alone */ }
     focus = { scope: 'project', project: name, members, until: Number(focus.until) || 0 };
   }
-  res.json(setState({ mood, model, effort, tier, askDefault, quick, sleep, focus, hidden, order, keys, replies, look, background, pomodoro }));
+  res.json(setState({ mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, focus, hidden, order, keys, replies, look, background, followChat: req.body?.followChat, pomodoro }));
 });
 
 // Whether ChatGPT (Codex) is signed in on this computer, for the switch in Settings → General.
@@ -711,7 +711,8 @@ app.post('/api/next-actions/wake', (req, res) => {
 app.get('/api/usage', (req, res) => res.json(usageOverview()));
 // How much of the plan's five-hour and weekly limits is used (server/plan.js); null when unknown.
 app.get('/api/plan', async (req, res) => {
-  try { res.json({ plan: await planNow({ wait: req.query.wait === '1' }) }); } catch { res.json({ plan: null }); }
+  res.set('Cache-Control', 'no-store');
+  try { res.json({ plan: await planNow({ provider: req.query.provider, fresh: req.query.fresh === '1', wait: req.query.wait === '1' }) }); } catch { res.json({ plan: null }); }
 });
 // What happened, counted by week (server/stats.js).
 // It answers with the kept count at once; ?wait=1 waits for a count already running, and
@@ -1169,7 +1170,8 @@ app.post('/api/cards/make', (req, res) => {
 
 // ---------- the brain ----------
 app.post('/api/brain/extract', (req, res) => {
-  res.json(extraction.startExtraction({ only: req.body.only === 'mail' ? 'mail' : '' }));
+  const provider = ['claude', 'codex'].includes(req.body.provider) ? req.body.provider : undefined;
+  res.json(extraction.startExtraction({ only: req.body.only === 'mail' ? 'mail' : '', provider }));
 });
 
 // The night prune. The Pi's timer starts it with a POST from the Pi itself.

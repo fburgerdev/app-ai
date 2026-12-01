@@ -13,7 +13,7 @@ import { getState as loadState } from './state.js';
 
 // Which provider the small jobs run on (Settings → General). Claude if it cannot be read.
 function backgroundSetting() {
-  try { return loadState().background || DEFAULT_PROVIDER; } catch { return DEFAULT_PROVIDER; }
+  try { return loadState().automaticProvider || DEFAULT_PROVIDER; } catch { return DEFAULT_PROVIDER; }
 }
 import { friendlyError } from './providers/claude.js';
 
@@ -33,12 +33,12 @@ export async function runAgent(params) {
   const started = Date.now();
   // The stand-in, or the provider the turn asks for: the one it names, else ChatGPT for
   // the small jobs when Settings say so, else Claude.
-  let provider = params.fake ? null : getProvider(chooseProvider({ provider: params.provider, mode: params.mode, background: params.fake ? '' : backgroundSetting() }).name);
+  let provider = params.fake ? null : getProvider(chooseProvider({ provider: params.provider, mode: params.mode, background: params.background || backgroundSetting() }).name);
   try {
     let out = await (provider ? provider.run(params) : runFake(params));
     // Chosen by the setting, but ChatGPT cannot run on this computer (not signed in, not
     // installed) or is at its limit: the job is done on Claude rather than not at all.
-    if (out.unavailable && provider.name !== DEFAULT_PROVIDER && !params.provider) {
+    if (out.unavailable && provider.name !== DEFAULT_PROVIDER && !params.provider && !(params.mode === 'extract' && out.sessionId)) {
       log(`${provider.label} is not available here (${out.error}); this ${params.mode} job runs on Claude`);
       provider = getProvider(DEFAULT_PROVIDER);
       out = await provider.run(params);
@@ -56,7 +56,7 @@ export async function runAgent(params) {
     const claudes = !provider || provider.name === DEFAULT_PROVIDER;
     if (claudes && out.limit && !out.aborted) noteLimit(out.limit);
     else if (claudes && !out.error && !out.aborted) noteLimit(null);
-    return { ...out, durationMs };
+    return { ...out, provider: provider?.name || DEFAULT_PROVIDER, durationMs };
   } catch (err) {
     if (params.signal?.aborted) {
       return { sessionId: params.resume || null, text: '', error: '', aborted: true, durationMs: Date.now() - started };
