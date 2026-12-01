@@ -17,7 +17,7 @@ import { isAway, report } from './repair.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, gitOk } from './git.js';
-import { log } from './config.js';
+import { log, vaultRulesFolder } from './config.js';
 import { containsSecret, redact, refreshSecrets, secretNames } from './secrets.js';
 
 let config;
@@ -394,7 +394,8 @@ export function resolveWikilink(target) {
 export function readPreload() {
   const out = [];
   for (const rel of config.preload || []) {
-    const file = readVaultFile(rel);
+    const current = rel.replace(/^(?:Claude|Agent)\//, () => vaultRulesFolder(config.brainDir) + '/');
+    const file = readVaultFile(current);
     if (!file) continue;
     out.push({ path: file.path, text: fs.readFileSync(file.full, 'utf8') });
   }

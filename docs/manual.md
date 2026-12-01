@@ -186,7 +186,7 @@ The same press also takes in:
 - **New mail**, as "Update Gmail" below does.
 - **Cards you decided**, with your reasons, so sent messages and their Waiting For rows land in the vault.
 
-For every thread in which Claude made something (a mail, a document, a deck, a script) the update also does the first two stages of the vault's `Claude/Learning From Feedback.md`:
+For every thread in which Claude made something (a mail, a document, a deck, a script) the update also does the first two stages of the vault's `Agent/Learning From Feedback.md`:
 
 - **Capture, every time.** Your feedback rounds in your words, the first and the latest version as outlines, your own edits, and what you praised go into the piece's capture file under `Artifacts/<Format>/`. A thinking session gets its session file in `Artifacts/Thinking/`.
 - **Extract, once you closed the thread.** A thread marked Done means the piece is finished: its learnings go into that format's `Pool.md`.
@@ -202,7 +202,7 @@ Then the app makes one `thinking:` commit and pushes.
 
 **Done stays short.** A closed thread whose content is entirely in the brain is archived by the next "Update brain" and leaves the Done list. A thread closed with nothing of yours left to file is archived by the press alone, even when there is nothing else to file. Archived threads are kept in the app's data, not deleted; reopening one brings it back.
 
-These two buttons are the only things in the app that file facts into the vault, and they run only when you press them. Changes to the vault itself (renaming a folder, a rule in `Claude/`, a change that goes with a change to the app) are made by the thread doing that work, in the vault's repo like in any other: on its own branch, merged into main by the app when the turn ends. The two never write at the same time: an update waits for a thread that is working in the vault ("Waiting for … which is changing the vault"), and a thread that opens the vault during an update waits for the update.
+These two buttons are the only things in the app that file facts into the vault, and they run only when you press them. Changes to the vault itself (renaming a folder, a rule in `Agent/`, a change that goes with a change to the app) are made by the thread doing that work, in the vault's repo like in any other: on its own branch, merged into main by the app when the turn ends. The two never write at the same time: an update waits for a thread that is working in the vault ("Waiting for … which is changing the vault"), and a thread that opens the vault during an update waits for the update.
 
 ## The night prune
 
@@ -376,7 +376,7 @@ The amount in the top bar is what Claude used through this app today, counted at
 
 - **One clone stays on disk** in the app's data folder. Before a turn starts, the app brings it up to GitHub's state. Claude never clones, pulls, commits or pushes in it.
 - **Threads only read the app's clone.** That is enforced in code: a thread can write into its own files folder, its workbench, and a repo it holds, nowhere else. To change the vault's structure or rules, a thread opens the vault's repo (`brain`) like any other; facts stay with the brain update.
-- **The current rules ride along.** The vault files under `preload` (`Claude/Instructions.md` and `Claude/Thinking With Me.md`) are put into every thread's instructions fresh each turn.
+- **The current rules ride along.** The vault files under `preload` (`Agent/Instructions.md` and `Agent/Thinking With Me.md`) are put into every thread's instructions fresh each turn.
 - **Only the brain update files facts**, as described above.
 
 The prompts are in `prompts/`. They point at the vault's rules rather than repeating them.

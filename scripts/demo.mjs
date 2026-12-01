@@ -17,11 +17,11 @@ const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=demo', '-c',
 git(dir, 'init', '--bare', '-b', 'main', remote);
 git(dir, 'clone', remote, seed);
 fs.mkdirSync(path.join(seed, 'Core'), { recursive: true });
-fs.mkdirSync(path.join(seed, 'Claude'), { recursive: true });
+fs.mkdirSync(path.join(seed, 'Agent'), { recursive: true });
 fs.writeFileSync(path.join(seed, 'CLAUDE.md'), '# Demo vault\n');
 fs.writeFileSync(path.join(seed, 'Core', 'Next Actions.md'), '# Next Actions\n\n- [ ] Try the inbox app\n');
-fs.writeFileSync(path.join(seed, 'Claude', 'Instructions.md'), '# Instructions\n');
-fs.writeFileSync(path.join(seed, 'Claude', 'Thinking With Me.md'), '# Thinking With Me\n');
+fs.writeFileSync(path.join(seed, 'Agent', 'Instructions.md'), '# Instructions\n');
+fs.writeFileSync(path.join(seed, 'Agent', 'Thinking With Me.md'), '# Thinking With Me\n');
 fs.writeFileSync(path.join(seed, 'Scratchpad.md'), 'never read by the app\n');
 fs.mkdirSync(path.join(seed, 'Core', 'Projects'), { recursive: true });
 fs.mkdirSync(path.join(seed, 'Core', 'Areas'), { recursive: true });

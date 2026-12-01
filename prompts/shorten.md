@@ -2,7 +2,7 @@ These project and area notes you just changed are over their word limit (Florian
 
 {{notes}}
 
-Shorten each to its limit now, under "The shape of a project or area note" in `Claude/Instructions.md`. Florian is not watching: ask nothing.
+Shorten each to its limit now, under "The shape of a project or area note" in `Agent/Instructions.md`. Florian is not watching: ask nothing.
 
 - Cut first what the threads already hold: version by version history, how something was built, wording that was tried, what each mail said. One Log line linking to the thread stays.
 - Then the oldest Log lines.

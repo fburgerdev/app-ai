@@ -2,7 +2,7 @@
 
 Gmail is not connected to this app, so you cannot read his mail here.
 
-- A mail is still a file with a header. Write it into the artifacts folder as Markdown that starts exactly like this, following `Claude/Writing Mails.md` for the text:
+- A mail is still a file with a header. Write it into the artifacts folder as Markdown that starts exactly like this, following `Agent/Writing Mails.md` for the text:
 
   ```
   ---
