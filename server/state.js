@@ -85,6 +85,10 @@ const DEFAULTS = {
   // Off is Catch-up: everything. On, either `deep` (his own threads, until his sleep time)
   // or `project` (one project or area, `members` its names, until he ends it or `until`).
   focus: { on: false, until: 0, scope: 'deep', project: '', members: [] },
+  // The pomodoro timer (Florian, 01-12-2026): `work` runs until `until`, then the app is
+  // covered until he starts the break; `break` covers it until `until` and then asks for
+  // the next pomodoro. `count` is how many are done since the last long break.
+  pomodoro: { phase: 'off', until: 0, count: 0, long: false },
   hidden: [], // parts of the page he switched off in Settings → Layout (keys the page defines)
   // How he arranged the page (Settings → Layout and Shortcuts). The page defines the keys;
   // here they are only kept and cleaned.
@@ -152,6 +156,7 @@ function load() {
   if (!Object.hasOwn(allTiers(state.quick), state.askDefault)) state.askDefault = DEFAULTS.askDefault;
   state.sleep = { ...DEFAULTS.sleep, ...(state.sleep || {}) };
   state.focus = { ...DEFAULTS.focus, ...(state.focus || {}) };
+  state.pomodoro = { ...DEFAULTS.pomodoro, ...(state.pomodoro || {}) };
   state.hidden = Array.isArray(state.hidden) ? state.hidden.filter((k) => PART.test(k)) : [];
   state.order = cleanOrder(state.order);
   state.keys = cleanKeys(state.keys);
@@ -208,6 +213,26 @@ export function focusFrom(patch, sleep, now = Date.now()) {
   return null;
 }
 
+// The pomodoro timer: 25 minutes of work, then a 5-minute break he starts himself, and
+// after every fourth an hour. `action` is 'start', 'break' or 'stop'; null means no change
+// (a break before the 25 minutes are up, or a second click that came late).
+export const POMODORO = { work: 25 * 60_000, short: 5 * 60_000, long: 60 * 60_000, every: 4 };
+export function pomodoroFrom(action, cur = DEFAULTS.pomodoro, now = Date.now()) {
+  const count = Number.isInteger(cur?.count) && cur.count >= 0 ? cur.count : 0;
+  if (action === 'stop') return { ...DEFAULTS.pomodoro };
+  if (action === 'start') {
+    if (cur?.phase === 'work' && now < cur.until) return null; // one is running already
+    return { phase: 'work', until: now + POMODORO.work, count: cur?.phase === 'off' ? 0 : count, long: false };
+  }
+  if (action === 'break') {
+    if (cur?.phase !== 'work' || now < cur.until - 5000) return null;
+    const done = count + 1;
+    const long = done % POMODORO.every === 0;
+    return { phase: 'break', until: now + (long ? POMODORO.long : POMODORO.short), count: long ? 0 : done, long };
+  }
+  return null;
+}
+
 export function setState(patch) {
   const next = { ...load() };
   if (typeof patch.mood === 'string') next.mood = patch.mood.slice(0, 300);
@@ -227,6 +252,7 @@ export function setState(patch) {
   if (patch.keys && typeof patch.keys === 'object') next.keys = cleanKeys(patch.keys);
   if (Array.isArray(patch.replies)) next.replies = cleanReplies(patch.replies);
   if (patch.look && typeof patch.look === 'object') next.look = cleanLook(patch.look, next.look);
+  if (typeof patch.pomodoro === 'string') { const p = pomodoroFrom(patch.pomodoro, next.pomodoro); if (p) next.pomodoro = p; }
   if (patch.focus != null) { const f = focusFrom(patch.focus, next.sleep); if (f) next.focus = f; }
   if (patch.sleep && typeof patch.sleep === 'object') {
     const sl = { ...DEFAULTS.sleep, ...next.sleep };

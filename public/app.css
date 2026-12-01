@@ -1545,6 +1545,16 @@ a.chip:hover { border-color: var(--muted); }
 .sleep-text { margin: 0; color: var(--muted); line-height: 1.55; }
 .sleep-pass { margin-top: 18px; opacity: 0.55; font-size: 13px; }
 .sleep-pass:hover, .sleep-pass:focus-visible { opacity: 1; }
+/* The pomodoro screen: the sleep screen's frame, warmer. */
+.pomo { background: radial-gradient(ellipse at 50% 35%, #2a1d1a 0%, #120d0c 70%); }
+.pomo-mark { width: 56px; height: 56px; border-radius: 50%; margin-bottom: 10px; background: #d9694f; box-shadow: 0 0 24px rgba(217, 105, 79, 0.35); }
+.pomo-left { font-size: 44px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
+.pomo-go { margin-top: 8px; padding: 9px 16px; font-size: 15px; color: #fff; background: #b8553f; border-color: #b8553f; }
+.pomo-go:hover { background: #c9604a; }
+.top-pomodoro { font-variant-numeric: tabular-nums; }
+.top-pomodoro.is-on { color: var(--text); border-color: var(--line); background: var(--panel); }
+.top-pomodoro.is-on svg { color: #d9694f; }
+.top-pomodoro.is-armed { color: var(--bad); }
 .sleep-fields { display: flex; align-items: center; gap: 8px; color: var(--muted); margin-bottom: 18px; }
 .sleep-time { background: var(--raised); border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; color: var(--text); font: inherit; color-scheme: dark; }
 .check { display: inline-flex; align-items: center; gap: 6px; color: var(--text); cursor: pointer; }
