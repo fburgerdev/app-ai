@@ -169,7 +169,7 @@ export function sendMessage(threadId, text, { auto = false, files = [], doneAfte
   // Claude is on it right here: "Add" goes into the running turn, "Next" waits for its end.
   if (!auto && !doneAfter) {
     const choice = tier || thread.keepTier;
-    const provider = isTier(choice) ? threadProvider(allTiers()[choice]) : thread.sessionProvider || (thread.sessionId ? 'claude' : '');
+    const provider = isTier(choice) ? threadProvider(allTiers()[choice]) : (getState().quickByProvider && thread.preferredProvider) || thread.sessionProvider || (thread.sessionId ? 'claude' : '');
     if (provider && provider !== getState().lastChatProvider) setState({ lastChatProvider: provider });
   }
   const run = running.get(threadId);
@@ -1558,7 +1558,8 @@ export async function tierFor(threadId, prompt) {
     return tierOf(once);
   }
   if (isTier(thread?.keepTier)) return tierOf(thread.keepTier);
-  const provider = thread?.sessionProvider || (thread?.sessionId && 'claude') || thread?.brainProvider || (thread?.stackOf && store.getThread(thread.stackOf)?.sessionProvider) || getState().automaticProvider;
+  const settings = getState();
+  const provider = (settings.quickByProvider && thread?.preferredProvider) || thread?.sessionProvider || (thread?.sessionId && 'claude') || thread?.brainProvider || (thread?.stackOf && store.getThread(thread.stackOf)?.sessionProvider) || settings.automaticProvider;
   const messages = store.readMessages(threadId);
   const earlier = messages.slice(-5, -1).map((m) => `${m.role === 'user' ? 'Florian' : 'Claude'}: ${messageText(m).slice(0, 400)}`).join('\n');
   let answer = '';

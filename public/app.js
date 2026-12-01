@@ -131,7 +131,7 @@ const ROWS = {
     ['computer', 'Laptop / Pi', '.laptop-wrap'], ['usage', 'Usage', '#usage'], ['videokit', 'Video Kit', '#videokit-link'], ['codekit', 'Code Kit', '#codekit-link'], ['talk', 'Talk', '#talk-link'],
     ['search', 'Search', '#open-search'], ['settings', 'Settings', '#open-settings']] },
   composer: { label: 'Reply box', box: '.composer-foot', items: [
-    ['attach', 'Attach', '#attach'], ['effort', 'Effort', '#tier'], ['gap', '↔ gap', '.foot-space'], ['replies', 'Your own buttons', '#replies'],
+    ['attach', 'Attach', '#attach'], ['effort', 'Effort', '#tier'], ['chat-provider', 'AI', '#chat-provider'], ['gap', '↔ gap', '.foot-space'], ['replies', 'Your own buttons', '#replies'],
     ['spin', 'Spin-off', '#spin'], ['defer', 'Defer', '#defer'], ['agree', 'Agree', '#agree'], ['done-btn', 'Done', '#send-done'], ['send', 'Send', '#send']] },
   // Built anew with every thread (renderHead), which sorts by this.
   head: { label: 'Thread header', items: [
@@ -1487,8 +1487,7 @@ function setBrain(status) {
 
 async function updateBrain(only = '') {
   try {
-    const chat = S.threads.get(S.current);
-    const provider = chat?.sessionProvider || chat?.brainProvider || (chat?.sessionId ? 'claude' : undefined);
+    const provider = chatProvider();
     const out = await api('POST', '/api/brain/extract', { only, provider: S.settings.followChat ? provider : undefined });
     if (!out.started) toast(out.reason);
     // One is running already: its thread opens.
@@ -2137,9 +2136,11 @@ function updateButton() {
 // Start, a spin-off, a "Next"); never for "Done", which Claude does not answer, nor for a
 // message added into the running turn. And "When?", while Claude works: "Add now"
 // (Claude reads it at its next step) or "Next" (runs after the turn, with its own tier).
+let newChatProvider = '';
 const chatProvider = () => {
   const chat = S.threads.get(S.current);
-  return chat?.sessionProvider || chat?.brainProvider || (chat?.sessionId ? 'claude' : S.settings.automaticProvider || 'claude');
+  const selected = S.settings.quickByProvider && (chat ? chat.preferredProvider : newChatProvider);
+  return selected || chat?.sessionProvider || chat?.brainProvider || (chat?.sessionId ? 'claude' : S.settings.automaticProvider || 'claude');
 };
 const quickList = (provider = chatProvider()) => S.settings.quickByProvider && S.settings.providerQuickNames?.[provider]
   || (S.settings.quickNames?.length ? S.settings.quickNames : S.settings.tierNames || []);
@@ -2149,7 +2150,7 @@ const askDefault = (names = quickList()) => {
   return [preferred, S.settings.askDefault, 'default', 'codex-default'].find((n) => names.includes(n)) || names[Math.floor(names.length / 2)];
 };
 const asksTier = () => S.settings.tier === 'ask';
-function askChoice({ label, aria, items, def, go, switchAI }) {
+function askChoice({ label, aria, items, def, go }) {
   closeTierAsk();
   const pick = (key) => { closeTierAsk(); go(key); };
   const buttons = items.map((it, i) => h('button', {
@@ -2159,7 +2160,6 @@ function askChoice({ label, aria, items, def, go, switchAI }) {
   const row = h('div', { class: 'tier-ask', role: 'group', 'aria-label': aria || label },
     h('span', { class: 'tier-ask-label' }, label),
     ...buttons,
-    switchAI,
     h('button', { class: 'tier-ask-x', type: 'button', title: 'Back to writing (Esc)', 'aria-label': 'Back to writing', onclick: closeTierAsk }, '×'));
   const ask = {
     row, items, buttons, pick, sel: Math.max(0, items.findIndex((it) => it.key === def)),
@@ -2177,21 +2177,24 @@ function askChoice({ label, aria, items, def, go, switchAI }) {
   tierAsk = ask;
   els.input.focus();
 }
-function askTier(go, provider = chatProvider()) {
-  const names = quickList(provider);
-  const other = provider === 'claude' ? 'codex' : 'claude';
+function askTier(go) {
+  const names = quickList();
   askChoice({
-    label: S.settings.quickByProvider ? PROVIDER_LABELS[provider] : 'How much?', aria: 'How much is this worth?',
-    switchAI: S.settings.quickByProvider && h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => askTier(go, other) }, `Use ${PROVIDER_LABELS[other]}`),
+    label: 'How much?', aria: 'How much is this worth?',
     items: names.map(n => {
       const tier = S.settings.tiers?.[n];
       const label = tier?.label || n;
-      const detail = tier && S.settings.quickByProvider && `${PAIRED_MODELS[tier.model]}, ${tier.effort}`;
-      return { key: n, label: detail ? h('span', {}, label, h('small', { class: 'quick-pair' }, detail)) : label, about: tier?.about };
+      return { key: n, label, about: tier?.about };
     }),
     def: askDefault(names),
     go,
   });
+  tierAsk.refreshProvider = () => {
+    const index = tierAsk.sel;
+    askTier(go);
+    tierAsk.sel = Math.min(index, tierAsk.items.length - 1);
+    tierAsk.mark();
+  };
 }
 function askWhen(go) {
   askChoice({
@@ -2728,7 +2731,8 @@ async function send(done = false, tier = '', mode = '', say = '') {
       dropPicks(from, answers);
       if (!done && running && !out.message) toast('Queued as Next: it runs when this turn ends.');
     } else {
-      const out = await api('POST', '/api/threads', { text, files, done, tier: done ? '' : tier, project: S.newProject });
+      const out = await api('POST', '/api/threads', { text, files, done, tier: done ? '' : tier, project: S.newProject, provider: S.settings.quickByProvider && newChatProvider });
+      newChatProvider = '';
       S.threads.set(out.thread.id, out.thread);
       S.newProject = '';
     }
@@ -4754,6 +4758,26 @@ function renderSettings() {
   if (els.tier.classList.contains('is-open')) return; // he is choosing: redrawing would close the menu
   const s = S.settings;
   const t = S.current ? S.threads.get(S.current) : null;
+  const switchAI = document.querySelector('#chat-provider');
+  switchAI.hidden = !s.quickByProvider;
+  const provider = chatProvider();
+  const other = provider === 'claude' ? 'codex' : 'claude';
+  switchAI.textContent = PROVIDER_LABELS[provider];
+  switchAI.title = `Switch to ${PROVIDER_LABELS[other]}`;
+  switchAI.onclick = async () => {
+    switchAI.disabled = true;
+    try {
+      if (t) {
+        const out = await api('POST', `/api/threads/${t.id}/provider`, { provider: other });
+        S.threads.set(t.id, out.thread);
+      } else newChatProvider = other;
+      if ((t?.id || null) === (S.current || null)) {
+        tierAsk?.refreshProvider?.();
+        renderSettings();
+        checkUsage();
+      }
+    } catch (err) { toast(err.message); } finally { switchAI.disabled = false; }
+  };
   const kept = t?.keepTier && s.tiers?.[t.keepTier] ? t.keepTier : '';
   const mode = s.tier === 'ask' ? 'ask' : 'auto'; // an older state may still name a tier
   picker(els.tier, {

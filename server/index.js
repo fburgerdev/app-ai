@@ -516,7 +516,8 @@ app.post('/api/threads', (req, res) => {
   const known = projects.isKnownProject(project) ? project : '';
   const thread = store.createThread({ title: runner.titleFrom(text || 'Attached files'), project: known });
   // The name is only the first line for now; a project he chose himself stands.
-  store.updateThread(thread.id, { titleAuto: true, ...(known ? { projectSet: true } : {}) });
+  const preferredProvider = ['claude', 'codex'].includes(req.body.provider) ? req.body.provider : '';
+  store.updateThread(thread.id, { titleAuto: true, preferredProvider, ...(known ? { projectSet: true } : {}) });
   const pick = req.body.repo !== undefined ? repos.repoName(req.body.repo) : repos.repoName(projects.repoOf(known));
   if (pick || req.body.repo !== undefined) store.updateThread(thread.id, { repo: pick || '', repoSet: true });
   runner.sendMessage(thread.id, text, { files: store.attachFiles(thread.id, waitingFiles), doneAfter: req.body.done === true, tier: String(req.body.tier || '') });
@@ -595,7 +596,7 @@ app.post('/api/threads/:id/spinoff', (req, res) => {
   if (thread.kind === 'card') return res.status(409).json({ error: 'A card cannot be spun off.' });
   queue.recordDecision('spun off', thread);
   const copy = store.copyThread(thread.id, { title: runner.titleFrom(text || 'Attached files') });
-  store.updateThread(copy.id, { titleAuto: true });
+  store.updateThread(copy.id, { titleAuto: true, preferredProvider: thread.preferredProvider || thread.sessionProvider });
   if (thread.state === 'ready') store.updateThread(thread.id, { requeuedAt: Date.now() });
   runner.sendMessage(copy.id, text, { files: store.attachFiles(copy.id, waitingFiles), tier: String(req.body.tier || '') });
   drafts.clearDraft(thread.id);
@@ -786,6 +787,21 @@ app.post('/api/threads/:id/tier', (req, res) => {
   const tier = String(req.body?.tier || '');
   if (tier && !isTier(tier)) return res.status(400).json({ error: 'Unknown tier' });
   res.json({ thread: store.updateThread(thread.id, { keepTier: tier }) });
+});
+app.post('/api/threads/:id/provider', (req, res) => {
+  const thread = need(req, res);
+  if (!thread) return;
+  const provider = req.body?.provider;
+  if (!['claude', 'codex'].includes(provider)) return res.status(400).json({ error: 'Unknown AI' });
+  let keepTier = thread.keepTier || '';
+  if (isTier(keepTier)) {
+    const { tiers, providerQuickNames } = getState();
+    const previous = tiers[keepTier].provider || 'claude';
+    const index = providerQuickNames[previous].indexOf(keepTier);
+    const base = keepTier.replace(/^codex-/, '');
+    keepTier = providerQuickNames[provider][index] || (provider === 'codex' ? `codex-${base}` : base);
+  }
+  res.json({ thread: store.updateThread(thread.id, { preferredProvider: provider, keepTier }) });
 });
 app.post('/api/threads/:id/project', (req, res) => {
   const thread = need(req, res);

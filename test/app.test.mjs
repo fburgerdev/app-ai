@@ -152,6 +152,15 @@ test('quick select follows the chat AI and validates its effort', async () => {
   const { data: saved } = await call('PUT', '/api/settings', { askDefault: 'my-claude' });
   assert.deepEqual(saved.providerDefaults, { codex: 'my-chat', claude: 'my-claude' });
   assert.equal(saved.askDefault, 'default');
+  const { thread: created } = (await call('POST', '/api/threads', { text: 'Provider switch', done: true, provider: 'claude' })).data;
+  assert.equal(created.preferredProvider, 'claude');
+  await call('POST', `/api/threads/${created.id}/tier`, { tier: 'my-claude' });
+  const switchUrl = `/api/threads/${created.id}/provider`;
+  assert.equal((await call('POST', switchUrl, { provider: 'unknown' })).status, 400);
+  const switched = (await call('POST', switchUrl, { provider: 'codex' })).data.thread;
+  assert.equal(switched.keepTier, 'codex-my-claude');
+  assert.equal((await thread(created.id)).thread.preferredProvider, 'codex');
+  await call('DELETE', `/api/threads/${created.id}`);
   const { data: defaults } = await call('PUT', '/api/settings', { quick: [], quickByProvider: false });
   assert.equal(defaults.providerQuickNames.codex.length, 5);
   for (const n of defaults.providerQuickNames.codex) assert.equal(defaults.tiers[n].provider, 'codex');

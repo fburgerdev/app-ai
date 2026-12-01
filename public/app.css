@@ -1218,6 +1218,7 @@ a.wikilink-path code { color: var(--work); text-decoration: underline dashed rgb
   cursor: pointer;
   white-space: nowrap;
 }
+#chat-provider[hidden] { display: none; }
 .pick-btn:hover, .pick.is-open .pick-btn { background: var(--panel); }
 .pick-label { color: var(--faint); }
 .pick-btn svg { width: 12px; height: 12px; fill: none; stroke: var(--faint); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 150ms ease; }
@@ -1766,7 +1767,6 @@ a.chip:hover { border-color: var(--muted); }
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
 }
 .tier-ask-label { color: var(--muted); font-size: 12.5px; }
-.quick-pair { display: block; color: var(--muted); font-size: 11px; }
 .tier-ask-btn {
   display: inline-flex; align-items: center; gap: 7px;
   padding: 5px 11px; border: 1px solid var(--line); border-radius: 8px;
