@@ -1839,14 +1839,17 @@ body.is-booting .shell { visibility: hidden; }
 .slide-nav.is-single { background: none; padding: 3px 4px; }
 /* Four tabs in a narrow bar: a little less room around each word. */
 .slide-nav:not(.is-single) .slide-tab { padding: 6px 4px; }
-/* Its name on top, and the way to the vault on GitHub. */
-.brain-top { display: flex; align-items: center; gap: 6px; margin: 12px 14px -4px 18px; flex: none; }
-.brain-top.is-drawer { justify-content: flex-end; margin: 6px 8px 0; }
-.brain-title { flex: 1; color: var(--faint); font: 650 11px/1 var(--sans); letter-spacing: 0.09em; text-transform: uppercase; }
-.brain-gh { display: inline-flex; align-items: center; gap: 5px; padding: 3px; border-radius: 6px; color: var(--faint); font-size: 11.5px; text-decoration: none; }
+/* Its name on top, which is the way to the vault on GitHub: one row across the whole
+   width, starting at the left like the entries below it. */
+.brain-top { display: flex; margin: 10px 12px 0; flex: none; }
+.brain-top.is-drawer { margin: 6px 8px 0; }
+.brain-top + .slide-nav { margin-top: 6px; }
+.brain-title { flex: none; color: var(--faint); font: 650 11px/1 var(--sans); letter-spacing: 0.09em; text-transform: uppercase; }
+.brain-gh { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 7px; color: var(--faint); font-size: 11.5px; text-decoration: none; }
 .brain-gh:hover, .brain-gh:focus-visible { color: var(--text); background: var(--panel); }
+.brain-gh:hover .brain-title, .brain-gh:focus-visible .brain-title { color: var(--text); }
 .brain-gh svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
-.brain-gh.has-name { padding: 3px 6px; }
+.brain-repo { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.8; }
 .slide-title { color: var(--faint); font: 650 11px/1 var(--sans); letter-spacing: 0.09em; text-transform: uppercase; }
 .slide { padding: 2px 8px 28px; }
 
@@ -2174,3 +2177,9 @@ html.is-arranging .out-folded-list { max-height: 60vh; overflow: auto; }
 .stack-chip.is-dropped { text-decoration: line-through; opacity: 0.6; }
 @keyframes stack-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .stack-chip.is-working .stack-dot { animation: none; } }
+
+/* Next actions, laid out like Someday: a row per line, + wakes it and asks once more. */
+.out-main { flex: 1; min-width: 0; }
+.out.is-armed > .out-row { background: var(--raised); }
+.out.is-armed .out-sub { color: var(--you); }
+.out.is-armed > .out-plus { color: var(--you); opacity: 1; }
