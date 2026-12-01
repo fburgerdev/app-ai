@@ -25,6 +25,7 @@ import { buildPolicy, killRefusal } from '../policy.js';
 import { describeTool } from '../activity.js';
 import { buildAppServer } from '../apptools.js';
 import { isToolServer } from '../mcptools.js';
+import { workbenchTool } from './workbench.js';
 
 const WATCHDOG_MS = 20 * 60_000;
 const APPROVED = new Set(['commandExecution', 'fileChange']); // what the app answers for first
@@ -103,7 +104,7 @@ export async function decide({ method, params, policy, items }) {
     if (verdict.behavior === 'allow') {
       // The policy may want to change the command (secrets for a script): Codex cannot
       // run a changed command, so it is refused with the reason rather than run without.
-      if (verdict.updatedInput?.command && verdict.updatedInput.command !== full) return { decision: 'decline', why: 'Florian\'s secrets reach scripts only in a Claude thread.' };
+      if (verdict.updatedInput?.command && verdict.updatedInput.command !== full) return { decision: 'decline', why: 'Codex cannot run a modified shell command.' };
       return { decision: 'accept' };
     }
     return { decision: 'decline', why: verdict.message };
@@ -182,8 +183,11 @@ export function connect({ command, args, env, cwd, onNotification, onRequest, on
 export async function runThread(params, { bin, slug, reasoning, friendlyError, limitFromError, unavailable, codexNote }) {
   const { prompt, cwd, resume, systemAppend, mode, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, repoDir, reposDir, repoRoots, repoShared, secretsKey, vaultWrite, signal, onEvent, steer, mcpServers: given, spinOff, stackTools, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain } = params;
   const servers = { ...(given || {}), ...(spinOff ? { app: await buildAppServer({ spinOff, stackTools, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain }) } : {}) };
+  if (mode === 'thread' && secretsKey && workDir && artifactsShell && servers.app) {
+    servers.app = { ...servers.app, tools: [...servers.app.tools, workbenchTool({ workDir, repoDir, signal })] };
+  }
   const { specs, handlers } = toDynamicTools(servers);
-  const policy = buildPolicy({ mode, cwd, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, google: Boolean(servers.google), repoDir, reposDir, repoRoots, repoShared, secretsKey, vaultWrite: Boolean(vaultWrite) });
+  const policy = buildPolicy({ mode, cwd, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, google: Boolean(servers.google), repoDir, reposDir, repoRoots, repoShared, vaultWrite: Boolean(vaultWrite) });
 
   let sessionId = resume || null;
   let turnId = null;
@@ -361,7 +365,7 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
     } else {
       const started = await conn.request('thread/start', { ...threadSettings, dynamicTools: specs });
       sessionId = started?.thread?.id || null;
-      if (sessionId) onEvent?.({ type: 'session', sessionId });
+      if (sessionId) onEvent?.({ type: 'session', sessionId, codexWorkbenchTool: handlers.has('app/run_workbench_script') });
     }
     const t = await conn.request('turn/start', { threadId: sessionId, input: [{ type: 'text', text: String(prompt || ''), text_elements: [] }], ...(reasoning ? { effort: reasoning } : {}) });
     turnId = t?.turn?.id || turnId;
