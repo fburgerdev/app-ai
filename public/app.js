@@ -1199,7 +1199,7 @@ function renderRail() {
   els.inboxCount.classList.toggle('is-working', busy > 0 && n > 0);
   els.openInbox.title = `${n} waiting${busy ? `, Claude is working on ${busy}` : ''}. Alt L, or move the pointer to the left edge.`;
   // No count in the title or on the taskbar icon: there is always something waiting.
-  document.title = 'Brain';
+  document.title = 'Dot';
 }
 
 // On a phone, putting the cursor in the reply box brings up the keyboard over what you
