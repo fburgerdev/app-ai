@@ -422,6 +422,21 @@ body.is-dragging .group-drop { display: block; }
 .item-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 .item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .item-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: 12.5px; }
+/* Alt held: the place in the queue Alt and that digit opens. */
+.alt-held .item[data-n]::after {
+  content: attr(data-n);
+  align-self: center;
+  flex: none;
+  margin-left: auto;
+  min-width: 18px;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--faint);
+  font-size: 11.5px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
 .item-working .item-sub { color: var(--work); }
 .item.has-error .item-sub { color: var(--bad); }
 .item-done .item-title { color: var(--muted); font-weight: 400; }

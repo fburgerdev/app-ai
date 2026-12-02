@@ -196,6 +196,14 @@ test('how he arranged the page is kept: button order, keys, his own reply button
   assert.deepEqual([back.order, back.keys, back.replies, back.look], [{}, {}, [], { accent: '', size: '' }], 'all back to the app\'s own');
 });
 
+test('holding Alt: how soon the inbox shows, Alt alone and Alt with a digit are kept', async () => {
+  assert.deepEqual((await state()).settings.alt, { hold: 250, alone: true, numbers: true }, 'the app\'s own at first');
+  const out = (await call('PUT', '/api/settings', { alt: { hold: 400, alone: false, numbers: 'no' } })).data;
+  assert.deepEqual(out.alt, { hold: 400, alone: false, numbers: true }, 'a switch that is not one is ignored');
+  assert.deepEqual((await call('PUT', '/api/settings', { alt: { hold: 333 } })).data.alt, { hold: 400, alone: false, numbers: true }, 'an odd delay is ignored, the rest stays');
+  assert.deepEqual((await call('PUT', '/api/settings', { alt: { hold: 250, alone: true } })).data.alt, { hold: 250, alone: true, numbers: true });
+});
+
 test('search finds a thread by what was said in it, with the place', async () => {
   const id = (await call('POST', '/api/threads', { text: 'Where is the zebrafinch protocol from the spring meeting?' })).data.thread.id;
   await until(async () => (await call('GET', `/api/threads/${id}`)).data.thread.state === 'ready', 'answered');
