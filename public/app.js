@@ -1201,7 +1201,7 @@ function renderRail() {
   els.openInbox.title = `${n} waiting${busy ? `, Claude is working on ${busy}` : ''}. Hold Alt, Alt L, or move the pointer to the left edge.`;
   numberQueue();
   // No count in the title or on the taskbar icon: there is always something waiting.
-  document.title = 'Brain';
+  document.title = 'Dot';
 }
 
 // On a phone, putting the cursor in the reply box brings up the keyboard over what you

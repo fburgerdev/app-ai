@@ -1,6 +1,6 @@
 {
-  "name": "Brain",
-  "short_name": "Brain",
+  "name": "Dot",
+  "short_name": "Dot",
   "description": "Threads with Claude that you steer by feedback.",
   "start_url": "/",
   "display": "standalone",
