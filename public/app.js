@@ -175,7 +175,7 @@ const KEY_ACTIONS = [
   { id: 'next', code: 'KeyJ', group: 'Threads', text: 'Next thread in the inbox (also Alt ↓)' },
   { id: 'prev', code: 'KeyK', group: 'Threads', text: 'Previous thread in the inbox (also Alt ↑)' },
   { id: 'search', code: 'KeyP', group: 'Showing and hiding', text: 'Search every thread, or run a command (also Ctrl K)' },
-  { id: 'inbox', code: 'KeyL', group: 'Showing and hiding', text: 'Show or hide the inbox (or move the pointer to the left edge)' },
+  { id: 'inbox', code: 'KeyL', group: 'Showing and hiding', text: 'Show or hide the inbox (or hold Alt, or move the pointer to the left edge); while holding Alt, keeps it open' },
   { id: 'files', code: 'KeyA', group: 'Showing and hiding', text: 'Show or hide the files Claude made in this thread' },
   { id: 'brain', code: 'KeyU', group: 'Brain', text: 'Update the brain' },
 ];
@@ -195,6 +195,7 @@ function keyHint(id) {
   const code = [...keyMap()].find(([, action]) => action === id)?.[0];
   return code ? `Alt ${keyName(code)}` : '';
 }
+const altSettings = () => ({ hold: 250, alone: true, numbers: true, ...(S.settings.alt || {}) });
 // The key hint on a button, or nothing when the action has no key.
 const kbdFor = (id) => { const text = keyHint(id); return text ? h('kbd', {}, text) : null; };
 
@@ -1197,7 +1198,8 @@ function renderRail() {
   els.inboxCount.textContent = n ? String(n) : '';
   els.inboxCount.classList.toggle('has-ready', n > 0);
   els.inboxCount.classList.toggle('is-working', busy > 0 && n > 0);
-  els.openInbox.title = `${n} waiting${busy ? `, Claude is working on ${busy}` : ''}. Alt L, or move the pointer to the left edge.`;
+  els.openInbox.title = `${n} waiting${busy ? `, Claude is working on ${busy}` : ''}. Hold Alt, Alt L, or move the pointer to the left edge.`;
+  numberQueue();
   // No count in the title or on the taskbar icon: there is always something waiting.
   document.title = 'Brain';
 }
@@ -1211,6 +1213,15 @@ function focusInput() { if (!coarse.matches) els.input.focus(); }
 
 const phone = window.matchMedia('(max-width: 700px)');
 let railTimer = 0;
+
+// The places in the queue Alt 1 to 9 opens, shown on the threads while Alt is held.
+function numberQueue() {
+  const n = new Map(inbox().slice(0, 9).map((t, i) => [t.id, String(i + 1)]));
+  for (const el of els.paneQueue.querySelectorAll('.item[data-id]')) {
+    const want = altSettings().numbers && !el.closest('.later') ? n.get(el.dataset.id) : undefined;
+    if (want) el.dataset.n = want; else delete el.dataset.n;
+  }
+}
 
 function setRail(open) {
   clearTimeout(railTimer);
@@ -3864,7 +3875,22 @@ function fillKeys(body) {
         (fixed[g] || []).filter(([k]) => g !== 'Threads').map(([k, text]) => [h('dt', {}, kbd(k)), h('dd', {}, text)]),
         KEY_ACTIONS.filter((a) => a.group === g).map(row),
         g === 'Threads' ? fixed.Threads.map(([k, text]) => [h('dt', {}, kbd(k)), h('dd', {}, text)]) : null))),
+    altFields(),
     h('p', { class: 'panel-note' }, 'Select any text in a reply, a file or a vault note to quote it in your reply. Drag a thread to reorder the inbox, onto Done to close it, or onto a folder to file it.'));
+}
+
+// Holding Alt: Alt is the inbox. How soon it slides in, and what Alt alone and Alt with a digit do.
+function altFields() {
+  const alt = altSettings();
+  const save = (patch) => { saveSetting({ alt: { ...altSettings(), ...patch } }); numberQueue(); };
+  const delay = h('select', { class: 'select', 'aria-label': 'Inbox shows after', onchange: (e) => save({ hold: Number(e.target.value) }) },
+    [[0, 'at once'], [150, 'after 0.15 s'], [250, 'after 0.25 s'], [400, 'after 0.4 s'], [600, 'after 0.6 s']].map(([v, text]) => h('option', { value: v, selected: v === alt.hold }, text)));
+  return h('section', { class: 'keys-group' },
+    h('h4', { class: 'layout-head' }, 'Holding Alt'),
+    h('p', { class: 'panel-note' }, 'While Alt is held, the inbox slides in and shows the keys; it goes again when you let go (Alt L while holding keeps it open).'),
+    h('label', { class: 'check layout-row' }, 'The inbox shows ', delay),
+    h('label', { class: 'check layout-row' }, h('input', { type: 'checkbox', checked: alt.alone, onchange: (e) => save({ alone: e.target.checked }) }), ' Alt pressed and let go alone opens the front of the queue'),
+    h('label', { class: 'check layout-row' }, h('input', { type: 'checkbox', checked: alt.numbers, onchange: (e) => save({ numbers: e.target.checked }) }), ' Alt 1 to 9 opens that place in the queue (a digit you gave an action above keeps it)'));
 }
 
 // ---------- Settings: the order of the buttons, and his own reply buttons ----------
@@ -4986,7 +5012,42 @@ function markLines(root = els.messages) {
 
 let lastKeyAt = 0;
 
+// ---------- holding Alt: Alt is the inbox ----------
+//
+// Florian, 02-12-2026: Alt is responsible for the inbox. Held, the inbox slides in (after a
+// short dwell, so Alt on the way to a letter does not flash it) with the places Alt 1 to 9
+// opens, and goes again when Alt is let go. Pressed and let go with nothing between, Alt
+// opens the front of the queue, as the Inbox button does.
+let altHold = null; // { other, shown, timer } while Alt alone is down
+
+function endAlt(act) {
+  const held = altHold;
+  if (!held) return;
+  altHold = null;
+  clearTimeout(held.timer);
+  els.app.classList.remove('alt-held');
+  if (held.shown && !els.rail.matches(':hover')) setRail(false);
+  if (!act || held.other || !altSettings().alone || document.querySelector('dialog[open]')) return;
+  if (!sleepScreen.hidden || !pomoScreen.hidden) return;
+  const first = inbox()[0];
+  if (first && first.id !== S.current) openThread(first.id, { byQueue: true });
+}
+
 window.addEventListener('keydown', (e) => {
+  if (altHold && e.key !== 'Alt') altHold.other = true;
+  if (e.key === 'Alt' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.repeat && !altHold) {
+    const held = { other: false, shown: false, timer: 0 };
+    altHold = held;
+    if (!sleepScreen.hidden || !pomoScreen.hidden || document.querySelector('dialog[open]')) { held.other = true; return; }
+    held.timer = setTimeout(() => {
+      if (altHold !== held) return;
+      els.app.classList.add('alt-held');
+      numberQueue();
+      if (!els.app.classList.contains('rail-open') && !(els.app.classList.contains('rail-pinned') && !phone.matches)) { setRail(true); held.shown = true; }
+    }, altSettings().hold);
+    return;
+  }
+  if (e.key === 'Alt' && (e.ctrlKey || e.metaKey || e.shiftKey) && altHold) altHold.other = true;
   if (!sleepScreen.hidden || !pomoScreen.hidden) { if (!e.target.closest?.('.sleep')) e.preventDefault(); return; }
   if (e.key === 'Escape') {
     if (!els.quote.hidden) { hideQuote(); return; }
@@ -5022,7 +5083,8 @@ window.addEventListener('keydown', (e) => {
     done: markDone,
     brain: () => updateBrain(),
     files: toggleFiles,
-    inbox: () => setRail(!els.app.classList.contains('rail-open')),
+    // While Alt is held the inbox is out already: Alt L then keeps it open after letting go.
+    inbox: () => { if (altHold?.shown) { altHold.shown = false; return; } setRail(!els.app.classList.contains('rail-open')); },
     next: () => step(1),
     prev: () => step(-1),
     search: () => togglePalette(),
@@ -5030,12 +5092,25 @@ window.addEventListener('keydown', (e) => {
   // The keys are his (Settings → Shortcuts); the arrows always step through the inbox.
   const id = { ArrowDown: 'next', ArrowUp: 'prev' }[e.code] || keyMap().get(e.code);
   const action = actions[id];
+  // Alt and a digit no action has: that place in the queue, as numbered in the inbox.
+  const place = !action && altSettings().numbers && /^Digit[1-9]$/.test(e.code) ? inbox()[Number(e.code.slice(5)) - 1] : null;
+  if (place) { e.preventDefault(); if (!e.repeat && place.id !== S.current) openThread(place.id, { byQueue: true }); return; }
   if (!action) return;
   e.preventDefault();
   // A held key steps on through the inbox, but never requeues or closes thread after thread.
   if (e.repeat && id !== 'next' && id !== 'prev') return;
   action();
 });
+
+window.addEventListener('keyup', (e) => {
+  if (e.key !== 'Alt' || !altHold) return;
+  // Alt let go alone would put the browser's menu in focus on Windows.
+  e.preventDefault();
+  endAlt(true);
+});
+// Alt Tab, or a click while Alt is down: not Alt alone.
+window.addEventListener('blur', () => endAlt(false));
+window.addEventListener('pointerdown', () => { if (altHold) altHold.other = true; }, true);
 
 // ---------- a card on the phone: swipe right to accept, left to decline ----------
 //

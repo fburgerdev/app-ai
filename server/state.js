@@ -114,6 +114,10 @@ const DEFAULTS = {
   keys: {}, // an action -> the key it is on with Alt ({ requeue: 'KeyS' }); only what he changed
   replies: [], // his own reply buttons: [{ label, text }], sent with one click
   look: { accent: '', size: '' }, // the colour of "yours", and the size of the text in a thread
+  // Alt held (Florian, 02-12-2026): after `hold` ms the inbox slides in, and stays while Alt
+  // is down; Alt let go with no key between opens the front of the queue (`alone`); Alt with
+  // a digit opens that place in the queue (`numbers`).
+  alt: { hold: 250, alone: true, numbers: true },
 };
 const PART = /^[a-z][a-z0-9-]{0,39}$/;
 const CODE = /^(Key[A-Z]|Digit[0-9]|Comma|Period|Slash|Semicolon|Quote|Minus|Equal|Backquote|BracketLeft|BracketRight|Backslash)$/;
@@ -153,6 +157,12 @@ const cleanLook = (look, base = DEFAULTS.look) => ({
   accent: ACCENTS.includes(look?.accent) ? look.accent : base.accent,
   size: SIZES.includes(look?.size) ? look.size : base.size,
 });
+const ALT_HOLDS = [0, 150, 250, 400, 600];
+const cleanAlt = (alt, base = DEFAULTS.alt) => ({
+  hold: ALT_HOLDS.includes(alt?.hold) ? alt.hold : base.hold,
+  alone: typeof alt?.alone === 'boolean' ? alt.alone : base.alone,
+  numbers: typeof alt?.numbers === 'boolean' ? alt.numbers : base.numbers,
+});
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 let state = null;
@@ -186,6 +196,7 @@ function load() {
   state.keys = cleanKeys(state.keys);
   state.replies = cleanReplies(state.replies);
   state.look = cleanLook(state.look);
+  state.alt = cleanAlt(state.alt);
   return state;
 }
 
@@ -292,6 +303,7 @@ export function setState(patch) {
   if (patch.keys && typeof patch.keys === 'object') next.keys = cleanKeys(patch.keys);
   if (Array.isArray(patch.replies)) next.replies = cleanReplies(patch.replies);
   if (patch.look && typeof patch.look === 'object') next.look = cleanLook(patch.look, next.look);
+  if (patch.alt && typeof patch.alt === 'object') next.alt = cleanAlt(patch.alt, next.alt);
   if (typeof patch.pomodoro === 'string') { const p = pomodoroFrom(patch.pomodoro, next.pomodoro); if (p) next.pomodoro = p; }
   if (patch.focus != null) { const f = focusFrom(patch.focus, next.sleep); if (f) next.focus = f; }
   if (patch.sleep && typeof patch.sleep === 'object') {
