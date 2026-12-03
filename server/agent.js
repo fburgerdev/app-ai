@@ -386,6 +386,14 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
     text += await say('The filled form is in **Formular ausgefüllt.pdf**.');
   }
 
+  if (/COPY-TEST/.test(prompt) && artifactsDir) {
+    // A file a command copied into the artifacts folder, and one only claimed (served.js).
+    fs.mkdirSync(artifactsDir, { recursive: true });
+    fs.writeFileSync(path.join(artifactsDir, 'Liste 04.12.2026.pdf'), '%PDF-1.4 stand-in\n');
+    onEvent?.({ type: 'tool-result' });
+    text += await say('The sheet `Liste 04.12.2026.pdf` is attached here, and so is `Ablauf.pdf`.');
+  }
+
   if (/draft|entwurf|mail/i.test(prompt)) {
     fs.mkdirSync(artifactsDir, { recursive: true });
     const file = path.join(artifactsDir, 'Mail an das Büro.md');

@@ -6,6 +6,18 @@ import { diffWords } from '../public/diff.js';
 import { parseRanks } from '../server/projects.js';
 import { IGNORE, clearStaleLock, pushTakingIn, whenUnlocked } from '../server/datasync.js';
 import { replaceFile } from '../server/util.js';
+import { checkReply, namedFiles } from '../server/served.js';
+
+test('the reply check: named documents are shown or reported, code and vault notes are not', () => {
+  assert.deepEqual(namedFiles('The sheet `Liste Übersicht und Muster 04.12.2026.pdf` is attached; see `server/runner.js`.'), ['Liste Übersicht und Muster 04.12.2026.pdf']);
+  // A script's copy the reply names is shown; one already shown is left alone.
+  assert.deepEqual(checkReply('Attached here: `Liste.pdf`', { shown: [], unshown: ['Liste.pdf', 'pylib/x.pyc'] }), { serve: ['Liste.pdf'], missing: [] });
+  assert.deepEqual(checkReply('Attached here: `Liste.pdf`', { shown: ['Liste.pdf'], unshown: [] }), { serve: [], missing: [] });
+  // Claimed but nowhere: reported. Without a hand-over word, or as a vault note or a Files/ document: not.
+  assert.deepEqual(checkReply('The PDF `Plan.pdf` is attached here.', {}).missing, ['Plan.pdf']);
+  assert.deepEqual(checkReply('I rebuilt `Plan.pdf` in the repo.', {}).missing, []);
+  assert.deepEqual(checkReply('Attached: `Agent/Reply Format.md` and `Files/2026-11-09 Konzept.pdf`.', {}).missing, []);
+});
 
 test('saving a file: a target another program holds for a moment is tried again', () => {
   const held = (code) => Object.assign(new Error(`${code}: operation not permitted, rename`), { code });

@@ -171,7 +171,7 @@ export function buildPolicy({ mode, cwd, artifactsDir, workDir = '', readDirs = 
         if (toolName !== 'Bash' && toolName !== 'PowerShell') return allow(input); // the output of a command already allowed, or stopping it
         const command = String(input.command || '');
         if (/(^|[\s;&|(])(git|gh)(\.exe)?\s/i.test(command)) return deny('No git here: the vault is the app\'s to manage, and code lives in repos. Call open_repo to work in one.');
-        if (!startsIn(command, bench)) return deny(`Without a repo, commands run on this thread's workbench: start the command with cd "${bench}". Keep scripts, libraries and everything made on the way there; write only the finished file into the artifacts folder, or hand it over with show_file. Never write into the vault.`);
+        if (!startsIn(command, bench)) return deny(`Without a repo, commands run on this thread's workbench: start the command with cd "${bench}". Keep scripts, libraries and everything made on the way there, and hand the finished file over with show_file: a file a command puts into the artifacts folder is not shown. Never write into the vault.`);
         // Florian's secrets, as APP_SECRET_<NAME> for this command only (a form a script
         // fills). Only a path to a file holding them goes in front of the command.
         if (secretsKey) return allow({ ...input, command: withEnv(command, secretsKey, toolName) });

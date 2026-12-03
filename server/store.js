@@ -509,6 +509,14 @@ export function scanArtifacts(id, by = 'claude', { serve = [] } = {}) {
 // After a turn: files in the artifacts folder that were never shown go to the
 // workbench (work/unshown/), so the folder holds what Florian sees and nothing else, and
 // none of it is saved to GitHub with the app's data.
+// The files in the artifacts folder: those shown in the thread, and those a script left
+// there unshown (what tidyArtifacts would move out). Names are relative, with `/`.
+export function artifactNames(id) {
+  const index = readJson(artifactIndexFile(id), {});
+  const all = fs.existsSync(artifactsDir(id)) ? [...walk(artifactsDir(id))] : [];
+  return { shown: Object.keys(index), unshown: all.filter((n) => !index[n]) };
+}
+
 export function tidyArtifacts(id) {
   const dir = artifactsDir(id);
   const index = readJson(artifactIndexFile(id), {});

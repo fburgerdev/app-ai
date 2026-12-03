@@ -13,6 +13,7 @@
 import { runAgent } from './agent.js';
 import * as brain from './brain.js';
 import * as store from './store.js';
+import { checkReply } from './served.js';
 import { DATA_DIR, log } from './config.js';
 import * as google from './google.js';
 import { logRead, logToolRead } from './reads.js';
@@ -816,11 +817,16 @@ async function runTurn(threadId, prompt) {
   };
 
   // show_file: a file a script made goes into the artifacts folder and is shown.
+  // The workbench exists from the start, so the first `cd` into it works.
   const workDir = store.workDir(threadId);
+  try { fs.mkdirSync(workDir, { recursive: true }); } catch { /* a command makes it later */ }
   const showFile = async ({ path: given, name }) => {
     const from = path.resolve(workDir, String(given || ''));
-    const inside = (root) => { const rel = path.relative(root, from); return rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
-    if (!inside(workDir) && !inside(artifactsDir)) throw new Error(`Only files on the workbench (${workDir}) or in the artifacts folder can be shown.`);
+    const inside = (root) => { if (!root) return false; const rel = path.relative(root, from); return rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
+    // A deliverable built in the repo this turn opened can be shown too: it is only copied.
+    const repo = repoDir();
+    if (!inside(workDir) && !inside(artifactsDir) && !inside(repo)) throw new Error(`Only files on the workbench (${workDir}), in the artifacts folder${repo ? ` or in the repo this turn opened (${repo})` : ''} can be shown. Pass such a file to show_file; copying it into the artifacts folder with a command does not show it.`);
+    if (inside(repo) && path.relative(repo, from).split(path.sep)[0] === '.git') throw new Error('Files inside .git cannot be shown.');
     if (!fs.existsSync(from) || !fs.statSync(from).isFile()) throw new Error(`There is no file at ${from}.`);
     const shown = String(name || path.basename(from)).replace(/[\\/:*?"<>|]/g, '-').trim() || path.basename(from);
     let target = inside(artifactsDir) && !name ? from : path.join(artifactsDir, shown);
@@ -1089,6 +1095,16 @@ async function runTurn(threadId, prompt) {
     // has read ready for an hour, per model (stickyTier below).
     store.updateThread(threadId, { turnEndedAt: Date.now(), ...(result.context ? { contextTokens: result.context } : {}) }, { quiet: true });
     recordArtifacts();
+    // The files the reply speaks of: one a script left in the artifacts folder is shown
+    // after all, since the reply names it; one it claims to hand over that is nowhere gets
+    // a note, so Florian is not left looking for it (served.js).
+    let missingFiles = [];
+    try {
+      const { serve, missing } = checkReply(run.text, store.artifactNames(threadId));
+      for (const name of serve) serveName(name);
+      if (serve.length) recordArtifacts();
+      missingFiles = missing;
+    } catch { /* the turn ends without the check */ }
     // What was never shown leaves the artifacts folder for the workbench.
     try { store.tidyArtifacts(threadId); } catch { /* next turn */ }
     // Claude Code puts an error into the reply as text too; it is shown once, as the error.
@@ -1110,6 +1126,10 @@ async function runTurn(threadId, prompt) {
       if (!result.aborted && retry.turnPlan({ auto: store.getThread(threadId)?.auto, error: result.error, didWork: run.didWork, opts: config.autoRetry })?.kind === 'retry') message.retried = true;
     }
     if (parts.length || message.error || message.stopped) store.appendMessage(threadId, message);
+    if (missingFiles.length && !result.error && !result.aborted) {
+      const list = missingFiles.slice(0, 5).map((n) => `"${n}"`).join(', ');
+      store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[The reply speaks of ${list} as handed over, but the app has shown no such file in this thread. Claude has to pass it to show_file for it to appear.]` });
+    }
 
     // A brain update's thread: what the turn wrote into the vault is committed now, or
     // thrown away if the turn did not finish. Messages of his that came in after the turn
