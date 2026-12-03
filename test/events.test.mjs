@@ -416,6 +416,17 @@ test('only files Claude chose to show are shown; what a script leaves behind goe
   // A mail written with the file tool is shown as before.
   const m = (await call('POST', '/api/threads', { text: 'Please draft a mail to the office' })).data.thread;
   assert.deepEqual((await ready(m.id)).artifacts.map((a) => a.name), ['Mail an das Büro.md']);
+  // The workbench is there from the first turn, even when nothing wrote into it.
+  assert.ok(fs.existsSync(path.join(data, 'threads', m.id, 'work')));
+});
+
+test('a file the reply hands over is shown even when a command copied it; one that is nowhere gets a note', async () => {
+  const t = (await call('POST', '/api/threads', { text: 'COPY-TEST build the sheet' })).data.thread;
+  const done = await ready(t.id);
+  assert.deepEqual(done.artifacts.map((a) => a.name), ['Liste 04.12.2026.pdf']);
+  const note = done.messages.find((m) => m.event && /Ablauf\.pdf/.test(m.text || ''));
+  assert.ok(note, 'a note for the file only claimed');
+  assert.doesNotMatch(note.text, /Liste/);
 });
 
 test('an event that is not open yet can be opened now, to prepare already', async () => {

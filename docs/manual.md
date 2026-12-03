@@ -232,7 +232,7 @@ Any thread can work in any of your GitHub repos: from the project's `repo:` line
 
 ## Scripts on files
 
-A thread without a repo can run scripts in a workbench of its own (`threads/<id>/work/`): filling a PDF form, reading or editing a Word or Excel file, converting a file. Every command has to start with `cd` into that folder, and git is refused. Only what Claude hands over (with its `show_file` tool) appears in the thread; the workbench itself is never saved. `artifactsShell: false` turns this off.
+A thread without a repo can run scripts in a workbench of its own (`threads/<id>/work/`): filling a PDF form, reading or editing a Word or Excel file, converting a file. Every command has to start with `cd` into that folder, and git is refused. Only what Claude hands over (with its `show_file` tool, from the workbench, the artifacts folder or the repo the turn opened) appears in the thread; the workbench itself is never saved, and exists from the thread's first turn. At the end of a turn the app checks the reply: a file it names that a command copied into the artifacts folder is shown after all, and a document it claims to hand over that is nowhere gets a note in the thread. `artifactsShell: false` turns this off.
 
 ## Secrets
 
