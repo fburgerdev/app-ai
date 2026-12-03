@@ -500,6 +500,16 @@ test('the calendar is worth a run only when it holds an entry no run has looked 
   assert.deepEqual(unseenEntries(['a 2026-11-20T14:00:00+01:00'], seen), ['a 2026-11-20T14:00:00+01:00'], 'an entry that moved');
 });
 
+test('chases neither fill the stock nor take the opportunities\' places', async () => {
+  const { pickCards, stockCount } = await import('../server/cards.js');
+  const c = (type, n) => ({ type, key: `${type}${n}` });
+  const run = [c('chase', 1), c('chase', 2), c('chase', 3), c('proposal', 1), c('proposal', 2), c('opportunity', 1)];
+  const keys = pickCards(run, 2).map((x) => x.key);
+  assert.deepEqual(keys, ['chase1', 'chase2', 'chase3', 'opportunity1', 'proposal1'], 'every chase, then opportunities before proposals');
+  assert.equal(pickCards(Array.from({ length: 8 }, (_, i) => c('chase', i)), 3).length, 5, 'at most five chases');
+  assert.equal(stockCount([{ card: { type: 'chase' } }, { card: { type: 'chase' } }, { card: { type: 'opportunity' } }]), 1);
+});
+
 test('the live line says what runs now; the steps say what was done', async () => {
   const { nowDoing } = await import('../server/runner.js');
   assert.equal(nowDoing('Ran npm test'), 'Running npm test');

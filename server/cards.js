@@ -37,6 +37,7 @@ let running = false;
 let lastRun = 0;
 let lastLook = 0; // when the calendar was last looked at
 let lastMade = -1;
+let lastOpp = -1; // opportunity cards the last run made; none means the long pause
 let lastError = '';
 
 // When the last run and the last look at the calendar were, and which calendar entries
@@ -45,7 +46,7 @@ let lastError = '';
 const STATE = path.join(DIR, 'state.json');
 let seenEntries = []; // `id start` of the calendar entries a run has looked at
 function saveRunState() {
-  try { fs.writeFileSync(STATE, JSON.stringify({ lastRun, lastLook, lastMade, seenEntries })); } catch { /* never in the way */ }
+  try { fs.writeFileSync(STATE, JSON.stringify({ lastRun, lastLook, lastMade, lastOpp, seenEntries })); } catch { /* never in the way */ }
 }
 
 export function initCards(cfg) {
@@ -56,6 +57,7 @@ export function initCards(cfg) {
     lastRun = Number(s.lastRun) || 0;
     lastLook = Number(s.lastLook) || 0;
     if (Number.isInteger(s.lastMade)) lastMade = s.lastMade;
+    if (Number.isInteger(s.lastOpp)) lastOpp = s.lastOpp;
     if (Array.isArray(s.seenEntries)) seenEntries = s.seenEntries.map(String);
   } catch { /* the first start */ }
 }
@@ -129,7 +131,19 @@ function valid(card) {
 }
 
 const calendarOn = () => config.fake || google.googleConnected();
-const enoughCards = () => openCards().length >= (Number(config.cards.keepReady) || 3);
+// Chases do not fill the stock: a few unanswered chases used to stop every run, and with
+// them the opportunities (seen 20-11 to 03-12-2026: 26 chases, 10 opportunities).
+export const stockCount = (threads) => threads.filter((t) => t.card?.type !== 'chase').length;
+const enoughCards = () => stockCount(openCards()) >= (Number(config.cards.keepReady) || 3);
+const MAX_CHASES = 5;
+
+// Which of a run's cards the app takes: every chase up to MAX_CHASES, and opportunities
+// and proposals up to `count`, opportunities first.
+export function pickCards(cards, count) {
+  const chases = cards.filter((c) => c.type === 'chase').slice(0, MAX_CHASES);
+  const rest = [...cards.filter((c) => c.type === 'opportunity'), ...cards.filter((c) => c.type === 'proposal')].slice(0, count);
+  return [...chases, ...rest];
+}
 
 // Starts a run if it is time for one. Called whenever Florian moves through the queue.
 // Two things can make it time: fewer cards waiting than there should be, or the calendar
@@ -139,8 +153,8 @@ export const setMayRun = (fn) => { mayRun = fn; };
 
 export function maybeMakeCards() {
   if (!config.cards.auto || running || !brain.brainStatus().ready || !mayRun()) return false;
-  // After a run that found nothing, wait much longer before looking again.
-  const pause = (lastMade === 0 ? 6 * 60 : Number(config.cards.pauseMinutes) || 45) * 60_000;
+  // After a run that found no opportunity, wait much longer before looking again.
+  const pause = (lastOpp === 0 ? 6 * 60 : Number(config.cards.pauseMinutes) || 45) * 60_000;
   // While he focuses no new cards are made; the calendar is still looked at (events).
   const wantCards = !inFocus() && !enoughCards() && Date.now() - lastRun >= pause;
   const wantCalendar = calendarOn() && Date.now() - lastLook >= (Number(config.cards.calendarHours) || 3) * 3600_000;
@@ -208,6 +222,7 @@ export async function makeCards({ cards: wantCards = true } = {}) {
     const known = new Set([...readCardLog().filter((e) => !oldPrep(e)).map((e) => e.key), ...openCards().map((t) => t.card.key), ...store.listThreads().filter((t) => t.event?.key).map((t) => t.event.key)]);
     let count = 0;
     let preps = 0;
+    const messages = [];
     for (const name of fs.readdirSync(outDir).filter((n) => n.endsWith('.json'))) {
       let card;
       try { card = JSON.parse(fs.readFileSync(path.join(outDir, name), 'utf8')); } catch { continue; }
@@ -223,19 +238,24 @@ export async function makeCards({ cards: wantCards = true } = {}) {
         fs.appendFileSync(LOG, JSON.stringify({ ts: Date.now(), key: card.key, type: 'prep', channel: 'thread', title: thread.title, project: thread.project, to: '', outcome: 'started', how: 'by itself, from the calendar, as an event', edited: false, mood: getState().mood.trim(), proposed: card.text }) + '\n');
         continue;
       }
-      if (!wantCards) continue;
-      createCard(card);
-      count += 1;
+      if (wantCards) messages.push(card);
     }
-    if (wantCards) lastMade = count;
+    const picked = pickCards(messages, Math.max(1, Number(config.cards.perRun) || 3));
+    for (const card of picked) createCard(card);
+    count = picked.length;
+    if (wantCards) {
+      lastMade = count;
+      lastOpp = picked.filter((c) => c.type === 'opportunity').length;
+    }
     // What the run has looked at in the calendar is not looked at again.
     if (!config.fake && google.googleConnected()) seenEntries = await upcomingEntries().catch(() => seenEntries);
-    log(`cards: made ${count}${preps ? `, ${preps} event${preps === 1 ? '' : 's'} to prepare` : ''}`);
+    log(`cards: made ${count}${wantCards ? ` (${lastOpp} opportunit${lastOpp === 1 ? 'y' : 'ies'})` : ''}${preps ? `, ${preps} event${preps === 1 ? '' : 's'} to prepare` : ''}`);
   } catch (err) {
     // The network being away or the usage limit is nothing to tell him about: the next round runs.
     lastError = isNetworkError(err.message) || isNotCode(err.message) ? '' : err.message;
     report('looking for opportunities', err.message);
     lastMade = -1;
+    lastOpp = -1;
     log(`cards: run failed: ${err.message}`);
   } finally {
     running = false;
