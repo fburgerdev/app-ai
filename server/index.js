@@ -32,6 +32,7 @@ import { buildPolicy, runAgent } from './agent.js';
 import { git as runGit } from './git.js';
 import { initShip, isShipping, anyShipping, onMerged } from './ship.js';
 import { initPi } from './pi.js';
+import { initWorkFiles } from './workfiles.js';
 import { stats, recount as recountStats } from './stats.js';
 import { initLabels, reloadLabels } from './labels.js';
 import * as nextActions from './nextactions.js';
@@ -63,6 +64,7 @@ initReads(config);
 speech.initSpeech(config);
 queue.initQueue(config);
 cards.initCards(config);
+initWorkFiles({ log });
 await datasync.initDataSync(config);
 // Threads are loaded after the data repo had its chance to restore them.
 store.loadThreads();

@@ -43,6 +43,7 @@ import { saveNow } from './datasync.js';
 import { getState, readPad, setState, writePad } from './state.js';
 import * as nextActions from './nextactions.js';
 import { exportThreads } from './threadexport.js';
+import { exportWorkFiles } from './workfiles.js';
 import { overLimit } from './notelimits.js';
 import { refreshSecrets } from './secrets.js';
 import * as gate from './gate.js';
@@ -624,6 +625,13 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
       } catch (err) {
         log(`brain update: the threads could not be written into the vault: ${err.stack || err.message}`);
         exportError = err.message;
+      }
+      // Each project's working documents, as the app holds them now (workfiles.js).
+      try {
+        const work = exportWorkFiles(brain.brainDir());
+        log(`brain update: working documents of ${work.projects} projects in the vault, ${work.written} written, ${work.folded} folded`);
+      } catch (err) {
+        log(`brain update: the working documents could not be written into the vault: ${err.stack || err.message}`);
       }
     }
     setStep('Committing and pushing');
