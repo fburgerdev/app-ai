@@ -24,6 +24,7 @@ import { messageText, readPrompt, todayLine, dateDMY, dateTimeDMY, voiceActivity
 import { getState, setState, MODELS, TIERS, TIER_NAMES, isTier, allTiers, quickNames } from './state.js';
 import { projectContext, repoOf, projectChoices, followRenames } from './projects.js';
 import { lastThreadOn } from './threadexport.js';
+import { projectFilesDir, projectFilesNote } from './workfiles.js';
 import * as repos from './repos.js';
 import * as secrets from './secrets.js';
 import * as repair from './repair.js';
@@ -706,8 +707,9 @@ function threadInstructions(thread) {
         '',
         ...project.map((f) => `<vault-file path="${f.path}">\n${f.text.trim()}\n</vault-file>`),
         ...lastThreadNote(thread),
+        ...projectFilesNote(thread.project),
       ].join('\n')
-    : '';
+    : (thread.project ? projectFilesNote(thread.project).join('\n').trim() : '');
   const g = google.googleStatus();
   const repo = thread.repo
     ? `This thread's repo is ${thread.repo}${thread.repoBranch ? `; its work so far is on the branch \`${thread.repoBranch}\`` : ''}. Call \`open_repo\` before you read or change its code in this turn.`
@@ -1009,7 +1011,7 @@ async function runTurn(threadId, prompt) {
       artifactsDir,
       workDir,
       showFile,
-      readDirs: [store.uploadsDir(threadId)],
+      readDirs: [store.uploadsDir(threadId), ...(thread.project ? [projectFilesDir(thread.project)] : [])],
       protectedPaths: thread.filesItself ? [...config.protectedPaths, brain.THREADS_FOLDER, brain.ARCHIVE_FOLDER] : config.protectedPaths,
       vaultWrite: Boolean(filing),
       rerunBrain: thread.kind === 'brain-update' && typeof thread.brainOnly === 'string' && rerunBrain ? async () => {
