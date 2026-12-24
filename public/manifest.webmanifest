@@ -1,6 +1,6 @@
 {
-  "name": "Dot",
-  "short_name": "Dot",
+  "name": "app-ai",
+  "short_name": "app-ai",
   "description": "Work in threads and steer each reply with feedback.",
   "start_url": "/",
   "display": "standalone",
