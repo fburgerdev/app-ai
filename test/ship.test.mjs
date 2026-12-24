@@ -96,9 +96,9 @@ test('tests fail: nothing is merged, Claude tries to fix it by itself, then the 
   const t = (await call('POST', '/api/threads', { text: 'REPO-TEST=bad change it' })).data.thread;
   const said = await until(async () => { const n = await notes(t.id); return /does not try again by itself/.test(n) ? n : null; }, 'gave up fixing', 90000);
   assert.match(said, /1 failing/, 'with the end of the test output');
-  assert.match(said, /Claude fixes it by itself now, and the app then tries the merge again/);
+  assert.match(said, /The assistant fixes it by itself now, and the app then tries the merge again/);
   assert.equal((said.match(/started a turn by itself on .* to fix it/g) || []).length, 2, 'two turns tried to fix it');
-  assert.match(said, /Claude already tried to fix it 2 times by itself/);
+  assert.match(said, /The assistant already tried to fix it 2 times by itself/);
   const fixed = (await thread(t.id)).messages.filter((m) => m.role === 'assistant');
   assert.equal(fixed.length, 3, 'his turn and two fixing turns');
   assert.ok(!onMain(bad).includes('CHANGED-BY-CLAUDE.md'), 'main is untouched');

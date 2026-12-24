@@ -27,7 +27,7 @@ Inside each level, put first what has the larger consequence for what he wants t
 - Work on the app (app-ai) and its tools is at most one line in `made` for the whole day, naming the main changes, and stays out of the other levels.
 - English, plain words, addressed to him ("you"). Dates as DD-MM-YYYY.
 - `area` is the name of the area or project from the material, as short as possible; empty if it belongs to none.
-- Leave out: reading, questions to Claude that led to nothing, small fixes, the brain update, declined cards, things from other days.
+- Leave out: reading, questions to the assistant that led to nothing, small fixes, the brain update, declined cards, things from other days.
 
 # Answer
 

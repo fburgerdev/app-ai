@@ -45,9 +45,9 @@ export function onMergeFailed(fn) { failedHook = fn; }
 function whatNext(threadId, failure, detail, where = {}) {
   let next = null;
   try { next = failedHook?.(threadId, { failure, detail, ...where }) || null; } catch (err) { log(`ship: carrying on by itself failed: ${err.message}`); }
-  if (next?.fix) return ' Claude fixes it by itself now, and the app then tries the merge again.';
+  if (next?.fix) return ' The assistant fixes it by itself now, and the app then tries the merge again.';
   if (next?.remerge) return ` The app tries the merge again by itself at ${clock(next.remerge)}.`;
-  if (next?.stop) return ` The app does not try again by itself: ${next.stop}. Ask Claude to fix it, or merge it yourself from the repo panel.`;
+  if (next?.stop) return ` The app does not try again by itself: ${next.stop}. Ask the assistant to fix it, or merge it yourself from the repo panel.`;
   return '';
 }
 
@@ -290,7 +290,7 @@ async function shipOne(threadId, full, { repair, note }) {
           const out = tail(result.out);
           const who = onGithub ? 'GitHub ran' : 'The app ran';
           const app = onGithub ? 'the app' : 'it';
-          failed = { failure: 'tests', detail: out, where, text: (next) => `${who} the tests of ${full} on this branch and they did not pass, so ${app} did not merge into ${main}. The branch ${branch} is on GitHub.${next || ' Ask Claude to fix it, or merge it yourself from the repo panel.'}${result.url ? `
+          failed = { failure: 'tests', detail: out, where, text: (next) => `${who} the tests of ${full} on this branch and they did not pass, so ${app} did not merge into ${main}. The branch ${branch} is on GitHub.${next || ' Ask the assistant to fix it, or merge it yourself from the repo panel.'}${result.url ? `
 
 The run: ${result.url}` : ''}
 
@@ -307,8 +307,8 @@ ${out}` };
         const tested = !result.ran ? 'found no tests in this repo and'
           : onGithub ? 'had GitHub run the tests, they passed, and it' : 'ran the tests, they passed, and it';
         note(repair
-          ? `The app ${tested} merged the fix into ${base} of ${full} and pushed it, on ${dateTimeDMY(Date.now())}. The app takes it as soon as nothing is running; while Claude works, the line at the top of the page offers to lock for the update.`
-          : `The app ${tested} merged the branch ${branch} into ${base} of ${full} and pushed it, on ${dateTimeDMY(Date.now())}. The next change in this repo starts on a new branch.${full.toLowerCase() === (config?.repair?.repo || 'fburgerdev/app-ai').toLowerCase() ? ' The app takes it as soon as nothing is running; while Claude works, the line at the top of the page offers to lock for the update.' : ''}`);
+          ? `The app ${tested} merged the fix into ${base} of ${full} and pushed it, on ${dateTimeDMY(Date.now())}. The app takes it as soon as nothing is running; while the assistant works, the line at the top of the page offers to lock for the update.`
+          : `The app ${tested} merged the branch ${branch} into ${base} of ${full} and pushed it, on ${dateTimeDMY(Date.now())}. The next change in this repo starts on a new branch.${full.toLowerCase() === (config?.repair?.repo || 'fburgerdev/app-ai').toLowerCase() ? ' The app takes it as soon as nothing is running; while the assistant works, the line at the top of the page offers to lock for the update.' : ''}`);
         if (repair) store.updateThread(threadId, { state: 'done', doneAt: Date.now() });
         log(`ship: merged ${branch} into ${full} ${base}${result.ran ? ` after its tests passed${onGithub ? ' on GitHub' : ''}` : ' (no tests)'}`);
       };
@@ -326,6 +326,6 @@ ${out}` };
     // after a turn that had changed only the vault.)
     if (!failure) { log(`ship: nothing left to merge for "${thread.title}" in ${full}`); return { done: true }; }
     log(`ship: could not merge for "${thread.title}" in ${full}: ${err.message}`);
-    return { failed: { failure, detail: reason, where: { repo: full, branch, main: thread.repoMain || 'main' }, text: (next) => `The app could not merge this branch (${branch} of ${full}) into main by itself: ${next ? reason.replace(/\s*Ask Claude.*$/, '') : reason}${next || ' The branch is on GitHub; the Merge button in the repo panel tries again.'}` } };
+    return { failed: { failure, detail: reason, where: { repo: full, branch, main: thread.repoMain || 'main' }, text: (next) => `The app could not merge this branch (${branch} of ${full}) into main by itself: ${next ? reason.replace(/\s*Ask the assistant.*$/, '') : reason}${next || ' The branch is on GitHub; the Merge button in the repo panel tries again.'}` } };
   }
 }

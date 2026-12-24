@@ -26,7 +26,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const isoDate = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 
 function speaker(m) {
-  if (m.role !== 'user') return 'Claude';
+  if (m.role !== 'user') return 'The assistant';
   if (m.event) return 'The app (what happened, not said by Florian)';
   if (m.auto) return 'The app (automatic, not Florian)';
   if (m.unanswered) return 'Florian (for the record; closed without an answer)';
@@ -53,7 +53,7 @@ export function renderThread(thread, messages) {
   for (const artifact of store.listArtifacts(thread.id)) {
     const last = artifact.versions.at(-1);
     const sent = artifact.mail?.sentAt ? `, sent by Florian ${dateTimeDMY(artifact.mail.sentAt)}` : '';
-    files.push(`### File "${artifact.name}" (${artifact.versions.length} ${artifact.versions.length === 1 ? 'version' : 'versions'}; the last ${last.by === 'you' ? 'edited by Florian' : last.by === 'app' ? 'put in by the app, the mails as they are in Gmail' : 'written by Claude'}, ${dateTimeDMY(last.ts)}${sent})`);
+    files.push(`### File "${artifact.name}" (${artifact.versions.length} ${artifact.versions.length === 1 ? 'version' : 'versions'}; the last ${last.by === 'you' ? 'edited by Florian' : last.by === 'app' ? 'put in by the app, the mails as they are in Gmail' : 'written by the assistant'}, ${dateTimeDMY(last.ts)}${sent})`);
     if (!TEXT_FILE.test(artifact.name)) { files.push('', '(not a text file; kept in the app)', ''); continue; }
     let text = '';
     try { text = (store.readArtifactText(thread.id, artifact.name) || '').trim(); } catch { /* gone */ }
@@ -73,14 +73,14 @@ export function renderThread(thread, messages) {
     ...(thread.repo ? [`Repo: ${thread.repo}`] : []),
     ...(thread.spunFrom ? [`Spun off from: "${thread.spunTitle}" (what was said before the spin-off is in that thread's file)`] : []),
     '',
-    'Written by the app from its own data; never edited by hand. Each turn says who spoke. Only what Florian said is his position; what Claude said is what Claude proposed at that time.',
+    'Written by the app from its own data; never edited by hand. Each turn says who spoke. Only what Florian said is his position; what the assistant said is what the assistant proposed at that time.',
     '',
     '## Conversation',
     '',
     turns.join('\n\n') || 'Nothing said yet.',
     '',
     ...(thread.notes?.text?.trim() ? [`## Florian's notes during the entry (typed by him, last changed ${dateTimeDMY(thread.notes.ts)})`, '', thread.notes.text.trim(), ''] : []),
-    ...(files.length ? ['## Files Claude made in this thread', '', ...files] : []),
+    ...(files.length ? ['## Files the assistant made in this thread', '', ...files] : []),
   ].join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
   return redact(text);
 }

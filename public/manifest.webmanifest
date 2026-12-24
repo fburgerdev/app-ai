@@ -1,7 +1,7 @@
 {
   "name": "Dot",
   "short_name": "Dot",
-  "description": "Threads with Claude that you steer by feedback.",
+  "description": "Work in threads and steer each reply with feedback.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#1b1d2a",

@@ -21,7 +21,7 @@ const VERDICTS = ['goahead', 'needs', 'done'];
 export function fakeVerdict({ reply = '', queued = [] }) {
   const r = String(reply);
   const verdict = /say go on|when you're back/i.test(r) ? 'goahead' : /DECIDE-TEST/.test(r) ? 'needs' : 'done';
-  return { verdict, next: queued.length && verdict === 'needs' ? 'hold' : 'run', why: verdict === 'needs' ? 'Claude asked you something first' : verdict === 'goahead' ? 'it only asked for a go-ahead' : '' };
+  return { verdict, next: queued.length && verdict === 'needs' ? 'hold' : 'run', why: verdict === 'needs' ? 'The assistant asked you something first' : verdict === 'goahead' ? 'it only asked for a go-ahead' : '' };
 }
 
 export function parseVerdict(text) {
@@ -42,7 +42,7 @@ export async function supervise({ reply = '', queued = [], trouble = '', model =
   try {
     const result = await runAgent({
       prompt: readPrompt('supervise.md', {
-        reply: tail || '(Claude wrote nothing)',
+        reply: tail || '(The assistant wrote nothing)',
         trouble: trouble ? `What went wrong in the turn: ${trouble}` : '',
         queued: queued.length ? `Florian queued this to run after the turn ("Next"), before he saw the reply:\n\n${queued.map((q) => `> ${String(q).slice(0, 1500).replace(/\n/g, '\n> ')}`).join('\n\n')}` : 'Nothing is queued; answer "run" for next.',
       }),

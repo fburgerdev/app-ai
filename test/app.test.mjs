@@ -342,7 +342,7 @@ test('update brain raises the water level to the press, files the notes and empt
   assert.equal(run.status, 'updated');
   assert.equal(run.notes, true);
   assert.ok(seen.length > 0, 'the update\'s thread was looked at while it ran');
-  assert.deepEqual(seen.filter((s) => /closed while Claude was working/.test(s)), [], 'a running brain update is not a turn that is gone');
+  assert.deepEqual(seen.filter((s) => /closed while the assistant was working/.test(s)), [], 'a running brain update is not a turn that is gone');
 
   const mailNow = await thread(mailThread);
   assert.equal(mailNow.thread.extractedCount, before.messages.length, 'the level is where the thread stood at the press');

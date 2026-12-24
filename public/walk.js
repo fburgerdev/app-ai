@@ -215,7 +215,7 @@ function hostSaid(msg) {
 
 function showStatus(msg) {
   thinking = Boolean(msg.thinking);
-  els.nowTitle.textContent = msg.thread ? msg.thread.title : msg.composing ? 'New thread: say what Claude should work on' : 'None';
+  els.nowTitle.textContent = msg.thread ? msg.thread.title : msg.composing ? 'New thread: say what the assistant should work on' : 'None';
   els.nowTitle.classList.toggle('is-none', !msg.thread && !msg.composing);
   const parts = [];
   if (msg.waiting) parts.push(`${msg.waiting} waiting`);

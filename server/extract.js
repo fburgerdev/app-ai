@@ -173,7 +173,7 @@ export function notesSection(thread) {
 }
 
 function speaker(m) {
-  if (m.role !== 'user') return 'Claude';
+  if (m.role !== 'user') return 'The assistant';
   if (m.auto) return 'The app (automatic, not Florian)';
   // "Send and done": said for the record, Claude did not answer it.
   if (m.unanswered) return 'Florian (for the record; closed without an answer)';
@@ -216,7 +216,7 @@ async function writeThreads(dir, changed) {
         const base = safeFileName(artifact.name.slice(0, artifact.name.length - ext.length).replace(/\//g, ' - '));
         const dest = path.join(filesDir, `${base} (v${version.v})${ext}`);
         fs.copyFileSync(src, dest);
-        const who = version.by === 'you' ? 'edited by Florian' : version.by === 'app' ? 'put in by the app, the mails as they are in Gmail' : 'written by Claude';
+        const who = version.by === 'you' ? 'edited by Florian' : version.by === 'app' ? 'put in by the app, the mails as they are in Gmail' : 'written by the assistant';
         const sent = artifact.mail?.sentVersion === version.v ? `, SENT by Florian ${dateTimeDMY(artifact.mail.sentAt)}` : '';
         artifactLines.push(`- "${artifact.name}" version ${version.v}, ${who}, ${dateTimeDMY(version.ts)}${sent}: \`${dest}\``);
       }
@@ -250,11 +250,11 @@ async function writeThreads(dir, changed) {
       ...(thread.deferred ? [`Deferred by Florian, ${dateTimeDMY(thread.deferredAt)}: he put this thread to sleep. File what it produced, then write its to-do as one line into \`${brain.corePath('Next Actions.md')}\` (see "Next actions" in your instructions). The app deletes the thread afterwards.`] : []),
       ...(thread.spunFrom ? [`Spin-off: Florian spun this thread off from the thread "${thread.spunTitle}". Its first ${thread.spunAt} messages are a copy of that thread and are filed from there.`] : []),
       '',
-      '## Files Claude made in this thread',
+      '## Files the assistant made in this thread',
       '',
       artifactLines.length ? artifactLines.join('\n') : 'None.',
       '',
-      ...(mailLines.length ? ['## Mail attachments Claude downloaded in this thread', '', ...mailLines, ''] : []),
+      ...(mailLines.length ? ['## Mail attachments the assistant downloaded in this thread', '', ...mailLines, ''] : []),
       ...notesSection(thread),
       '## Earlier (filed by a previous brain update; context only, do not file again)',
       '',
@@ -273,7 +273,7 @@ function writeCards(dir, cards) {
   const blocks = cards.map((c) => [
     `## ${c.outcome === 'accepted' ? 'Accepted' : 'Declined'}: ${c.title}`,
     '',
-    `- Kind: ${c.type}${c.type === 'proposal' ? ' (work Claude offered to do in a thread)' : `, by ${c.channel}`}`,
+    `- Kind: ${c.type}${c.type === 'proposal' ? ' (work the assistant offered to do in a thread)' : `, by ${c.channel}`}`,
     `- To: ${c.to || 'not named'}`,
     `- Project or area: ${c.project || 'none named'}`,
     `- Decided: ${dateTimeDMY(c.ts)}${c.how ? ` (${c.how})` : ''}`,

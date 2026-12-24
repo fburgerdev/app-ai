@@ -51,9 +51,9 @@ test('threads are written into the vault as labelled conversations, without tool
   assert.match(text, /^Project: \[\[Motion\]\]$/m);
   assert.match(text, /^State: open$/m);
   assert.match(text, /^### Florian, \d{2}-\d{2}-\d{4} \d{2}:\d{2}\n\nThe session is on 03-12-2026\.$/m);
-  assert.match(text, /^### Claude, .*\n\nThen the motion has to be in by 19-11-2026\./m);
+  assert.match(text, /^### The assistant, .*\n\nThen the motion has to be in by 19-11-2026\./m);
   assert.ok(!text.includes('SECRET-TOOL-OUTPUT'), 'tool output stays out');
-  assert.match(text, /### File "Plan\.md" \(1 version; the last written by Claude/);
+  assert.match(text, /### File "Plan\.md" \(1 version; the last written by the assistant/);
   assert.ok(text.includes('Hand in the motion.'), 'the final text of a file Claude made is kept');
 
   // Nothing changed: nothing is written again.

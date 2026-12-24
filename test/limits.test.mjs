@@ -123,7 +123,7 @@ test('cancelling a hold gives the thread back; a hold survives a restart of the 
   server = start();
   await brainReady();
   const after = await thread(id);
-  assert.notEqual(after.thread.error, 'The app was closed while Claude was working on this. Send a message to pick it up again.');
+  assert.notEqual(after.thread.error, 'The app was closed while the assistant was working on this. Send a message to pick it up again.');
   const t = await ready(id);
   assert.equal(t.thread.error, '');
   assert.equal(t.messages.at(-1).role, 'assistant');

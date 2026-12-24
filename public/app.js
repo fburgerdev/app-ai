@@ -23,7 +23,7 @@ const S = {
   pad: null, // name of the pad shown on the stage, when one is
   newProject: '', // project a new thread will belong to
   view: null, // { messages, artifacts } of the current thread
-  live: null, // parts of the message Claude is writing in the current thread
+  live: null, // parts of the message the assistant is writing in the current thread
   brain: null,
   config: {},
   connections: null,
@@ -58,7 +58,7 @@ const PARTS = [
   { group: 'Top bar', key: 'pomodoro', label: 'Pomodoro timer', sel: '#pomodoro' },
   { group: 'Top bar', key: 'reports', label: 'Daily reports', sel: '#open-reports' },
   { group: 'Top bar', key: 'computer', label: 'Which computer works (Laptop / Pi)', sel: '.laptop-wrap' },
-  { group: 'Top bar', key: 'usage', label: 'What Claude used today', sel: '#usage' },
+  { group: 'Top bar', key: 'usage', label: 'Plan usage', sel: '#usage' },
   { group: 'Top bar', key: 'videokit', label: 'Video Kit', sel: '#videokit-link' },
   { group: 'Top bar', key: 'codekit', label: 'Code Kit', sel: '#codekit-link' },
   { group: 'Top bar', key: 'talk', label: 'Talk', sel: '#talk-link' },
@@ -176,7 +176,7 @@ const KEY_ACTIONS = [
   { id: 'prev', code: 'KeyK', group: 'Threads', text: 'Previous thread in the inbox (also Alt ↑)' },
   { id: 'search', code: 'KeyP', group: 'Showing and hiding', text: 'Search every thread, or run a command (also Ctrl K)' },
   { id: 'inbox', code: 'KeyL', group: 'Showing and hiding', text: 'Show or hide the inbox (or hold Alt, or move the pointer to the left edge); while holding Alt, keeps it open' },
-  { id: 'files', code: 'KeyA', group: 'Showing and hiding', text: 'Show or hide the files Claude made in this thread' },
+  { id: 'files', code: 'KeyA', group: 'Showing and hiding', text: 'Show or hide the files the assistant made in this thread' },
   { id: 'brain', code: 'KeyU', group: 'Brain', text: 'Update the brain' },
 ];
 // Key -> action. A key he gave to one action is taken from the action that had it.
@@ -349,12 +349,12 @@ function heldText(held) {
   const at = holdClock(held.until);
   if (held.kind === 'retry') return held.restart ? 'The app restarted mid-turn · carries on by itself now' : `Ended on an error · tries again by itself at ${at}`;
   if (held.kind === 'continue') return `Waiting for ${held.reason || 'work still running'} · carries on by itself at ${at}`;
-  if (held.kind === 'merge') return `Could not merge · Claude fixes it by itself at ${at}`;
+  if (held.kind === 'merge') return `Could not merge · the assistant fixes it by itself at ${at}`;
   // Parked for a repo: it carries on when the repo is free, not by the clock (its `until` is a week away).
   if (held.kind === 'repo') return `Waiting for ${held.repo || held.reason}${held.holder ? `, held by ${held.holder}` : ''} · carries on by itself when it is free`;
   // A lead waiting for its stack: it carries on when a subthread finishes (server/stack.js).
   if (held.kind === 'stack') return `Its stack is at work (${held.reason || 'subthreads running'}) · carries on when a subthread finishes`;
-  if (held.kind === 'goahead') return `Claude only needed a go-ahead · the supervisor carries on at ${at}`;
+  if (held.kind === 'goahead') return `The assistant only needed a go-ahead · the supervisor carries on at ${at}`;
   return `Held by the ${LIMIT_NAMES[held.type] || 'usage limit'} · carries on at ${at}`;
 }
 // Waiting for the lock (an update or a handover): it starts once that is through.
@@ -594,12 +594,12 @@ function queueLists() {
     ...pings,
     note ? h('p', { class: 'group-note' }, note) : null,
     laterLine,
-    ...(ready.length ? withDeepLabels(ready) : [h('p', { class: 'group-empty' }, busy.length ? 'Nothing yet. Claude is still working.' : 'Nothing is waiting.')]),
+    ...(ready.length ? withDeepLabels(ready) : [h('p', { class: 'group-empty' }, busy.length ? 'Nothing yet. The assistant is still working.' : 'Nothing is waiting.')]),
     h('p', { class: 'group-foot' }, S.cards.running
       ? h('span', { class: 'looking' }, h('span', { class: 'pulse' }), 'Looking for opportunities')
       : h('button', { class: 'link', type: 'button', onclick: () => api('POST', '/api/cards/make', {}).catch((e) => toast(e.message)) }, 'Look for opportunities')),
   ], null, 'queue'));
-  if (busy.length) parts.push(section('Claude is working', busy.length, busy.map(railItem)));
+  if (busy.length) parts.push(section('Working', busy.length, busy.map(railItem)));
   const toggle = closed.length ? h('button', { class: 'link', type: 'button', onclick: () => { S.showDone = !S.showDone; renderRail(); } }, S.showDone ? 'Hide' : 'Show') : null;
   parts.push(section('Done', closed.length, [
     h('p', { class: 'group-drop' }, 'Drop a thread here to close it'),
@@ -838,7 +838,7 @@ function pinnedSection() {
     const row = railItem(t);
     row.classList.add('pin-item');
     // A pin is pull only: it says nothing while it rests, so it never reads as "waiting for you".
-    const state = t.state === 'working' ? 'Claude…' : t.ping ? 'new' : '';
+    const state = t.state === 'working' ? 'Working…' : t.ping ? 'new' : '';
     if (state) row.append(h('span', { class: `event-phase pin-state is-${t.state}` }, state));
     return row;
   };
@@ -851,7 +851,7 @@ function pinnedSection() {
   h('span', { class: 'sleep-main' },
     h('span', { class: 'sleep-text' }, t.title),
     h('span', { class: 'sleep-sub' }, soon && armedEvent === t.id ? 'Click again to prepare it now' : `${eventWhen(t.event)}${t.event.where ? ` · ${t.event.where}` : ''}${soon ? ` · opens ${eventWhen({ start: t.event.showAt }).toLowerCase()}` : ''}`)),
-  soon ? null : h('span', { class: `event-phase is-${eventPhase(t.event).toLowerCase()}` }, t.state === 'working' ? 'Claude…' : t.state === 'ready' ? `${eventPhase(t.event)} · yours` : eventPhase(t.event))));
+  soon ? null : h('span', { class: `event-phase is-${eventPhase(t.event).toLowerCase()}` }, t.state === 'working' ? 'Working…' : t.state === 'ready' ? `${eventPhase(t.event)} · yours` : eventPhase(t.event))));
   return [section('Pinned', events.length + mine.length, [
     ...events.map((t) => item(t, false)),
     // Unfolds on a click only, not under the pointer (Florian, 01-12-2026).
@@ -914,7 +914,7 @@ async function startThreads(which, name = '') {
   try {
     const out = await api('POST', '/api/projects/start', { which, name });
     toast(out.started
-      ? `Started ${out.started} ${out.started === 1 ? 'thread' : 'threads'}${out.skipped ? `; ${out.skipped} already had one` : ''}. They come into the inbox as Claude finishes.`
+      ? `Started ${out.started} ${out.started === 1 ? 'thread' : 'threads'}${out.skipped ? `; ${out.skipped} already had one` : ''}. They come into the inbox as the assistant finishes.`
       : out.skipped ? 'Each of them already has an open thread.' : 'There is nothing to start a thread on.');
   } catch (err) { toast(err.message); }
 }
@@ -1198,7 +1198,7 @@ function renderRail() {
   els.inboxCount.textContent = n ? String(n) : '';
   els.inboxCount.classList.toggle('has-ready', n > 0);
   els.inboxCount.classList.toggle('is-working', busy > 0 && n > 0);
-  els.openInbox.title = `${n} waiting${busy ? `, Claude is working on ${busy}` : ''}. Hold Alt, Alt L, or move the pointer to the left edge.`;
+  els.openInbox.title = `${n} waiting${busy ? `, the assistant is working on ${busy}` : ''}. Hold Alt, Alt L, or move the pointer to the left edge.`;
   numberQueue();
   // No count in the title or on the taskbar icon: there is always something waiting.
   document.title = 'Dot';
@@ -1490,7 +1490,7 @@ function setBrain(status) {
     if (last.status === 'held') toast(last.error);
     else if (last.status === 'failed') toast(`The ${what} failed: ${last.error}`);
     else if (last.status === 'nothing') toast(last.mailOnly ? 'No new mail that needs filing.' : 'Brain update finished. Nothing needed filing.');
-    else toast(`${last.mailOnly ? 'Mail taken in' : 'Brain updated'}: ${last.changes.length} ${last.changes.length === 1 ? 'file' : 'files'}${last.hasQuestions ? ', and Claude has questions for you in its thread' : ''}${last.replyThreads?.length ? `, ${last.replyThreads.length} to answer` : ''}.`);
+    else toast(`${last.mailOnly ? 'Mail taken in' : 'Brain updated'}: ${last.changes.length} ${last.changes.length === 1 ? 'file' : 'files'}${last.hasQuestions ? ', and the assistant has questions for you in its thread' : ''}${last.replyThreads?.length ? `, ${last.replyThreads.length} to answer` : ''}.`);
     if (S.panel?.kind === 'run') openPanel({ kind: 'run', run: last });
     loadProjects();
   }
@@ -1728,8 +1728,8 @@ function shortNote(text) {
     return { line: `Not merged: tests of ${m[1].split('/').pop()} failed`, more: t.split('The end of the test output:')[1]?.trim() || '', bad: true };
   }
   if ((m = /^The app could not merge this branch into main by itself: (.*?)(?: The branch is on GitHub|$)/s.exec(t))) return { line: `Not merged: ${m[1].replace(/\.$/, '')}`, bad: true };
-  if ((m = /^Claude renamed the GitHub repo (\S+) to (\S+?)\.? on/.exec(t))) return { line: `Repo renamed to ${m[2]}` };
-  if ((m = /^Claude created the GitHub repo (\S+)/.exec(t))) return { line: `Repo ${m[1]} created` };
+  if ((m = /^(?:Claude|The assistant) renamed the GitHub repo (\S+) to (\S+?)\.? on/.exec(t))) return { line: `Repo renamed to ${m[2]}` };
+  if ((m = /^(?:Claude|The assistant) created the GitHub repo (\S+)/.exec(t))) return { line: `Repo ${m[1]} created` };
   const first = t.split(/(?<=[.!?])\s/)[0];
   return { line: first.length > 110 ? `${first.slice(0, 109).trim()}…` : first };
 }
@@ -1744,7 +1744,7 @@ function messageEl(threadId, m) {
     return h('article', { class: 'msg msg-supervisor' },
       h('p', { class: 'supervisor-label' }, 'Supervisor', m.ts ? h('span', { class: 'supervisor-time' }, ` · ${stamp(m.ts)}`) : null),
       h('div', { class: 'msg-body' }, renderMarkdown(text)),
-      m.prompt ? h('details', { class: 'supervisor-prompt' }, h('summary', {}, 'What Claude got'), h('div', { class: 'msg-body' }, renderMarkdown(m.prompt))) : null);
+      m.prompt ? h('details', { class: 'supervisor-prompt' }, h('summary', {}, 'Turn instructions'), h('div', { class: 'msg-body' }, renderMarkdown(m.prompt))) : null);
   }
   if (m.role === 'user' && m.event) {
     const n = shortNote(m.text);
@@ -1764,7 +1764,7 @@ function messageEl(threadId, m) {
       m.files?.length ? h('div', { class: 'msg-files' }, m.files.map((f) => h('a', {
         class: 'chip', href: `/api/threads/${threadId}/upload?name=${encodeURIComponent(f.name)}`, target: '_blank', rel: 'noopener', title: `Open ${f.name}`,
       }, h('span', { class: 'chip-name' }, f.name), h('span', { class: 'chip-size' }, fileSize(f.size))))) : null,
-      h('time', { class: 'msg-time' }, stamp(m.ts), m.unanswered ? ' · sent and done, no answer' : '', m.steered ? ' · added while Claude worked' : '', m.queuedAt ? ` · queued as Next at ${clock(m.queuedAt)}` : ''),
+      h('time', { class: 'msg-time' }, stamp(m.ts), m.unanswered ? ' · sent and done, no answer' : '', m.steered ? ' · added while the assistant worked' : '', m.queuedAt ? ` · queued as Next at ${clock(m.queuedAt)}` : ''),
     );
   }
   const body = h('div', { class: 'msg-body' });
@@ -1779,8 +1779,8 @@ function messageEl(threadId, m) {
     try { await copyFilled(written); button.textContent = 'Copied'; setTimeout(() => { button.textContent = 'Copy'; }, 1600); } catch { toast('The browser did not allow copying.'); }
   } }, 'Copy') : null;
   if (m.ts || tier || copy) el.append(h('p', { class: 'msg-time msg-tier' }, copy, h('span', { title: tier ? 'The effort this answer ran on' : '' }, m.ts ? stamp(m.ts) : '', m.ts && tier ? ' · ' : '', tier)));
-  if (m.stopped) el.append(h('p', { class: 'msg-note' }, 'You stopped Claude here.'));
-  if (m.limit) el.append(h('p', { class: 'msg-note' }, `Claude's ${LIMIT_NAMES[m.limit.type] || 'usage limit'} cut the turn off here. The app carries on by itself when it lifts.`));
+  if (m.stopped) el.append(h('p', { class: 'msg-note' }, 'You stopped the assistant here.'));
+  if (m.limit) el.append(h('p', { class: 'msg-note' }, `The ${LIMIT_NAMES[m.limit.type] || 'usage limit'} cut the turn off here. The app carries on by itself when it lifts.`));
   // An error the app tried again after by itself is a note, not an alarm: the work went on below.
   if (m.error && m.retried) {
     // Nothing of the turn to show: the note of the app right below says what happened, once.
@@ -1981,7 +1981,7 @@ function renderHead() {
     // Stopped with an error: one click runs it once more, from where it stopped.
     if (t.error) {
       actions.push('retry', h('button', {
-        class: 'btn btn-retry', type: 'button', title: `The last turn ended on an error: ${t.error}\nTry again: Claude carries on where it stopped. You can also just write.`,
+        class: 'btn btn-retry', type: 'button', title: `The last turn ended on an error: ${t.error}\nTry again: the assistant carries on where it stopped. You can also just write.`,
         onclick: async (e) => {
           e.currentTarget.disabled = true;
           try { S.threads.set(t.id, (await api('POST', `/api/threads/${t.id}/retry`, {})).thread); renderHead(); renderRail(); } catch (err) { toast(err.message); renderHead(); }
@@ -2087,10 +2087,10 @@ function renderComposer() {
   if (!els.spin.firstElementChild) els.spin.replaceChildren(h('span', { class: 'spin-long' }, 'Send into spin-off'), h('span', { class: 'spin-short' }, 'Spin off'));
   let verb = 'Send';
   if (!t) {
-    els.input.placeholder = 'What should Claude work on?';
+    els.input.placeholder = 'What should the assistant work on?';
     verb = 'Start';
   } else if (t.state === 'working') {
-    els.input.placeholder = t.held ? (t.held.kind === 'gate' ? 'Add to it. It goes along when it starts.' : t.held.kind && t.held.kind !== 'limit' ? 'Reply. Claude starts on it at once.' : 'Add to this thread. Claude gets it when the limit lifts.') : 'Add to this thread. Then pick: Claude reads it now, or it runs next.';
+    els.input.placeholder = t.held ? (t.held.kind === 'gate' ? 'Add to it. It goes along when it starts.' : t.held.kind && t.held.kind !== 'limit' ? 'Reply. The assistant starts on it at once.' : 'Add to this thread. The assistant gets it when the limit lifts.') : 'Add to this thread. Then pick: the assistant reads it now, or it runs next.';
     verb = t.held?.kind && t.held.kind !== 'limit' ? 'Send' : 'Add';
   } else {
     els.input.placeholder = t.state === 'done' ? 'Reply to reopen this thread.'
@@ -2126,7 +2126,7 @@ function updateButton() {
         error: `It did not work: ${r.status?.error || 'see the log'}.`,
       }[r.outcome];
       if (r.outcome === 'waiting') {
-        out.replaceChildren(`A new version (${r.status.available || r.status.waiting}) is there while Claude works. `,
+        out.replaceChildren(`A new version (${r.status.available || r.status.waiting}) is there while the assistant works. `,
           h('button', { class: 'link', type: 'button', onclick: async () => { try { await api('POST', '/api/update/lock', { on: true }); out.textContent = 'Locked: the app updates as soon as nothing runs.'; checkUpdate(); } catch (err) { out.textContent = err.message; } } }, 'Lock for update'),
           ' (waits for it) or ', h('button', { class: 'link', type: 'button', onclick: () => go(true) }, 'update now'), ' (cuts it off).');
         checkUpdate();
@@ -2209,9 +2209,9 @@ function askTier(go) {
 }
 function askWhen(go) {
   askChoice({
-    label: 'When?', aria: 'When should Claude get this?',
+    label: 'When?', aria: 'When should the assistant get this?',
     items: [
-      { key: 'add', label: 'Add now', about: 'Claude reads it at its next step, in the work that is running.' },
+      { key: 'add', label: 'Add now', about: 'The assistant reads it at its next step, in the work that is running.' },
       { key: 'next', label: 'Next', about: 'Runs after this turn, as a new command. The supervisor holds it if the reply asks you something first.' },
     ],
     def: 'add',
@@ -2252,7 +2252,7 @@ function disarmDefer() {
 async function deferThread() {
   const t = S.current && S.threads.get(S.current);
   if (!t || t.kind === 'card') return;
-  if (t.state === 'working') { toast('Claude is still working on this. Defer it when the turn has ended.'); return; }
+  if (t.state === 'working') { toast('The assistant is still working on this. Defer it when the turn has ended.'); return; }
   if (armedDefer !== t.id) {
     armedDefer = t.id;
     els.defer.classList.add('is-armed');
@@ -2325,10 +2325,10 @@ function renderEmpty() {
   const ready = inbox().length;
   const busy = working().length;
   let line = 'Nothing is waiting for you.';
-  if (busy) line += ` Claude is working on ${busy} ${busy === 1 ? 'thread' : 'threads'}; the first one to finish opens here.`;
+  if (busy) line += ` The assistant is working on ${busy} ${busy === 1 ? 'thread' : 'threads'}; the first one to finish opens here.`;
   els.messages.replaceChildren(h('div', { class: 'empty' },
-    h('p', { class: 'empty-lead' }, S.newProject ? `Start a thread on ${S.newProject}. Claude begins with the project’s notes loaded.` : ready ? 'Start something new here, or pick a thread from the inbox.' : line),
-    h('p', { class: 'empty-sub' }, 'Each thread is its own conversation. Claude reads your brain before answering, and nothing reaches the brain until you update it.'),
+    h('p', { class: 'empty-lead' }, S.newProject ? `Start a thread on ${S.newProject}. The assistant begins with the project’s notes loaded.` : ready ? 'Start something new here, or pick a thread from the inbox.' : line),
+    h('p', { class: 'empty-sub' }, 'Each thread is its own conversation. The assistant reads your brain before answering, and nothing reaches the brain until you update it.'),
   ));
 }
 
@@ -2458,7 +2458,7 @@ async function renderCard(t) {
   const head = h('div', { class: 'card-head' },
     h('p', { class: 'card-why' }, card.why || ''),
     work
-      ? h('p', { class: 'card-to' }, 'Claude proposes to do this in a thread', t.project ? [' for ', h('strong', {}, t.project)] : null, '. The text is the brief; change it if you like.')
+      ? h('p', { class: 'card-to' }, 'The assistant proposes to do this in a thread', t.project ? [' for ', h('strong', {}, t.project)] : null, '. The text is the brief; change it if you like.')
       : h('p', { class: 'card-to' }, card.channel === 'linkedin' ? 'LinkedIn note to ' : card.channel === 'mail' ? 'Mail to ' : 'Message to ', h('strong', {}, card.to || 'someone'),
         card.link ? [' (', h('a', { href: card.link, target: '_blank', rel: 'noopener noreferrer' }, 'open their page'), ')'] : null),
   );
@@ -2472,7 +2472,7 @@ async function renderCard(t) {
       const out = await api('POST', `/api/threads/${t.id}/card`, { outcome, reason: reason.value });
       S.threads.set(t.id, out.thread);
       if (out.started) S.threads.set(out.started.id, out.started);
-      toast(outcome !== 'accepted' ? 'Declined.' : work ? 'Accepted. Claude has started on it.' : 'Accepted. The text is copied.');
+      toast(outcome !== 'accepted' ? 'Declined.' : work ? 'Accepted. The assistant has started on it.' : 'Accepted. The text is copied.');
       advance(t.id);
     } catch (err) { toast(err.message); }
   };
@@ -2697,7 +2697,7 @@ async function openPad() {
     } catch (err) { state.textContent = 'Not saved'; toast(err.message); }
   }, 500);
   area.addEventListener('input', () => { state.textContent = ''; save(); });
-  els.messages.replaceChildren(h('p', { class: 'pad-about' }, 'Yours alone. It saves as you type. Claude never reads it, in any thread or run.'), area);
+  els.messages.replaceChildren(h('p', { class: 'pad-about' }, 'Yours alone. It saves as you type. The assistant never reads it, in any thread or run.'), area);
   enter(els.messages);
   area.focus();
   area.setSelectionRange(area.value.length, area.value.length);
@@ -2755,7 +2755,7 @@ async function send(done = false, tier = '', mode = '', say = '') {
       forgetDraft(from || 'new');
     }
     S.attach.delete(from || 'new');
-    if (done) toast(from && S.threads.get(from)?.state === 'working' ? 'Kept. The thread closes when this turn ends; Claude does not answer it.' : 'Kept for the brain update. Done, with no answer.');
+    if (done) toast(from && S.threads.get(from)?.state === 'working' ? 'Kept. The thread closes when this turn ends; the assistant does not answer it.' : 'Kept for the brain update. Done, with no answer.');
     // An event's thread is a session, and so is a pin (offline mode): it stays open while Claude answers.
     if (!still || (!done && from && (S.threads.get(from)?.kind === 'event' || isPinned(S.threads.get(from))))) { renderRail(); return; }
     advance(from);
@@ -2931,7 +2931,7 @@ function notesBox(threadId, { alone = false } = {}) {
   });
   area.addEventListener('blur', save);
   const send = h('button', {
-    class: 'btn', type: 'button', title: 'Send the notes as your message, and Claude starts the debrief',
+    class: 'btn', type: 'button', title: 'Send the notes as your message, and the assistant starts the debrief',
     onclick: async () => {
       const text = area.value.trim();
       if (!text) { toast('No notes yet.'); return; }
@@ -2939,10 +2939,10 @@ function notesBox(threadId, { alone = false } = {}) {
       await save();
       try {
         await api('POST', `/api/threads/${threadId}/messages`, { text: `My notes from ${S.threads.get(threadId)?.title || 'the call'}, for the debrief:\n\n${text}` });
-        toast('Sent to Claude.');
+        toast('Debrief started.');
       } catch (err) { toast(err.message); }
     },
-  }, 'Send to Claude for the debrief');
+  }, 'Start debrief');
   return h('section', { class: `notes-box${alone ? ' is-alone' : ''}` },
     h('div', { class: 'notes-head' }, h('span', {}, 'Notes during the call'), state),
     area,
@@ -2952,7 +2952,7 @@ function notesBox(threadId, { alone = false } = {}) {
 function toggleFiles() {
   if (S.panel && (S.panel.kind === 'artifact' || S.panel.kind === 'files')) { closePanel(); return; }
   const files = S.view?.artifacts || [];
-  if (!files.length) { toast('Claude has not made a file in this thread.'); return; }
+  if (!files.length) { toast('The assistant has not made a file in this thread.'); return; }
   if (files.length === 1) openPanel({ kind: 'artifact', threadId: S.current, name: files[0].name });
   else openPanel({ kind: 'files' });
 }
@@ -3016,7 +3016,7 @@ async function showRepo(panel) {
   body.append(h('div', { class: 'repo-pick' }, h('label', { class: 'panel-note' }, 'Works in'), picker, list));
 
   if (!t.repo) {
-    body.append(h('p', { class: 'panel-note' }, 'Pick a repo, or just tell Claude in the thread which one to work in.'));
+    body.append(h('p', { class: 'panel-note' }, 'Pick a repo, or just tell the assistant in the thread which one to work in.'));
     return;
   }
   let st;
@@ -3028,11 +3028,11 @@ async function showRepo(panel) {
   const tools = [h('a', { class: 'btn btn-quiet', href: st.url, target: '_blank', rel: 'noopener' }, 'GitHub')];
   panelFrame(st.repo, tools, body);
 
-  if (st.holder) body.append(h('p', { class: 'panel-note repo-busy' }, `${st.holderJob ? st.holder : `“${st.holder}”`} is working in this repo right now. This thread waits for it before Claude touches the repo.`));
+  if (st.holder) body.append(h('p', { class: 'panel-note repo-busy' }, `${st.holderJob ? st.holder : `“${st.holder}”`} is working in this repo right now. This thread waits for it before the assistant touches the repo.`));
   if (!st.cloned || !st.branch) {
-    body.append(h('p', { class: 'panel-note' }, st.merged ? 'Merged into ' + st.main + '. The next change Claude makes starts a fresh branch.'
-      : !st.cloned ? 'Not on the app’s machine yet. It is cloned the moment Claude opens it.'
-        : 'Claude has not changed anything here yet. The first change starts a branch of its own for this thread.'));
+    body.append(h('p', { class: 'panel-note' }, st.merged ? 'Merged into ' + st.main + '. The next change the assistant makes starts a fresh branch.'
+      : !st.cloned ? 'Not on the app’s machine yet. It is cloned the moment the assistant opens it.'
+        : 'The assistant has not changed anything here yet. The first change starts a branch of its own for this thread.'));
     return;
   }
 
@@ -3042,7 +3042,7 @@ async function showRepo(panel) {
   // The buttons: nothing leaves the machine without them.
   const busy = t.state === 'working' || Boolean(st.holder);
   const actions = h('div', { class: 'repo-actions' });
-  if (busy) actions.append(h('p', { class: 'panel-note' }, 'Buttons come back when Claude’s turn ends.'));
+  if (busy) actions.append(h('p', { class: 'panel-note' }, 'Buttons come back when the assistant’s turn ends.'));
   else if (st.ahead || st.uncommitted) {
     actions.append(
       h('button', { class: 'btn', type: 'button', onclick: async (e) => {
@@ -3189,12 +3189,12 @@ function showRun(run) {
       h('p', { class: 'panel-note' }, 'Nothing counts as filed yet. You can also press Update brain yourself once the limit has lifted.'));
   } else if (run.status === 'failed') {
     body.append(h('p', { class: 'panel-note is-error' }, `This update failed and wrote nothing: ${run.error}`),
-      h('p', { class: 'panel-note' }, run.threadId ? 'Nothing counts as filed. Say “retry” in its thread, or ask Claude there to look into it.' : 'Nothing counts as filed. Update the brain again when the cause is fixed.'));
+      h('p', { class: 'panel-note' }, run.threadId ? 'Nothing counts as filed. Say “retry” in its thread, or ask the assistant there to look into it.' : 'Nothing counts as filed. Update the brain again when the cause is fixed.'));
     if (run.threadId && S.threads.has(run.threadId)) body.append(h('button', { class: 'btn btn-brain', type: 'button', onclick: () => openThread(run.threadId, { keepPanel: true }) }, 'Open its thread'));
   } else {
     const took = [];
     if (run.threads.length) took.push(`${run.threads.length} ${run.threads.length === 1 ? 'thread' : 'threads'} (${run.threads.join(', ')})`);
-    if (run.notes) took.push('your notes for Claude');
+    if (run.notes) took.push('your notes for the assistant');
     if (run.cardCount) took.push(`${run.cardCount} ${run.cardCount === 1 ? 'card' : 'cards'} you decided`);
     if (run.mailCount) took.push(`${run.mailCount} mail ${run.mailCount === 1 ? 'conversation' : 'conversations'}`);
     body.append(h('p', { class: 'panel-note' }, took.length ? `Read: ${took.join('; ')}.` : 'There was nothing new to read.'));
@@ -3213,9 +3213,9 @@ function showRun(run) {
     if (run.written) body.append(renderMarkdown(run.written));
     const own = run.threadId || run.questionsThread;
     if (own && S.threads.has(own)) {
-      body.append(h('button', { class: 'btn btn-brain', type: 'button', onclick: () => openThread(own, { keepPanel: true }) }, run.hasQuestions ? 'Open Claude’s questions' : 'Open its thread'));
+      body.append(h('button', { class: 'btn btn-brain', type: 'button', onclick: () => openThread(own, { keepPanel: true }) }, run.hasQuestions ? 'Open the assistant’s questions' : 'Open its thread'));
     }
-    if (run.replyThreads?.length) body.append(h('p', { class: 'panel-note' }, `${run.replyThreads.length} ${run.replyThreads.length === 1 ? 'mail needs' : 'mails need'} an answer. Claude is drafting; ${run.replyThreads.length === 1 ? 'it appears' : 'they appear'} in the queue.`));
+    if (run.replyThreads?.length) body.append(h('p', { class: 'panel-note' }, `${run.replyThreads.length} ${run.replyThreads.length === 1 ? 'mail needs' : 'mails need'} an answer. The assistant is drafting; ${run.replyThreads.length === 1 ? 'it appears' : 'they appear'} in the queue.`));
     if (run.restored?.length) body.append(h('p', { class: 'panel-note' }, `Left untouched on purpose: ${run.restored.join(', ')}.`));
     if (run.redacted?.length) body.append(h('p', { class: 'panel-note' }, `A secret value was in ${run.redacted.join(', ')}; it went in as its placeholder, not as the value.`));
   }
@@ -3281,7 +3281,7 @@ els.openSettings.addEventListener('click', () => openSettings());
 // The app keeps the last count and hands it over at once; while a newer one runs, the
 // table shows the kept one with its time and is filled in again when the count is done.
 // The very first time there is nothing kept, so grey bars in the table's shape stand in.
-const STATS_SHAPE = [['Threads', 2], ['Mail', 2], ['Opportunities', 2], ['Brain', 5], ['Code', 1], ['Claude', 1]];
+const STATS_SHAPE = [['Threads', 2], ['Mail', 2], ['Opportunities', 2], ['Brain', 5], ['Code', 1], ['AI usage', 1]];
 function statsPlaceholder() {
   const bar = () => h('td', {}, h('span', { class: 'stats-bar' }));
   return h('table', { class: 'stats is-loading', 'aria-busy': 'true', 'aria-label': 'Counting' },
@@ -3314,7 +3314,7 @@ function showStats(body, s) {
         h('tr', { class: 'stats-group' }, h('th', { colspan: String(s.periods.length + 1) }, g)),
         ...s.rows.filter((r) => r.group === g).map((r) => h('tr', {}, h('td', { class: 'stats-label' }, r.label), ...s.periods.map((p) => cell(r.values[p.key])))))),
       h('tbody', {},
-        h('tr', { class: 'stats-group' }, h('th', { colspan: String(s.periods.length + 1) }, 'Claude')),
+        h('tr', { class: 'stats-group' }, h('th', { colspan: String(s.periods.length + 1) }, 'AI usage')),
         h('tr', {}, h('td', { class: 'stats-label' }, 'Cost (API prices)'), ...s.periods.map((p) => h('td', {}, `$${s.cost[p.key].toFixed(2)}`))))),
     h('p', { class: 'panel-note' }, `Weeks start on Monday. "All time" goes back to ${new Date(s.since).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}. Projects started and closed, people and areas come from the vault's history (a project note removed is a project closed); merges from the repos this app works in; the rest from the app's own records.`));
 }
@@ -3551,7 +3551,7 @@ function secretsBlock() {
     state.className = `conn-state${s.enabled ? ' is-on' : ''}`;
     state.textContent = s.enabled ? `${s.names.length} saved` : 'off';
     note.textContent = s.enabled
-      ? 'Keys, codes and numbers go here, never into a thread. The app encrypts the value into the brain (Core/Secrets.md.age); Claude only writes {{secret:name}}, and the value, wherever it was typed before, is replaced by that in threads, Threads/ and the backup. A name that exists already gets the new value.'
+      ? 'Keys, codes and numbers go here, never into a thread. The app encrypts the value into the brain (Core/Secrets.md.age); the assistant only writes {{secret:name}}, and the value, wherever it was typed before, is replaced by that in threads, Threads/ and the backup. A name that exists already gets the new value.'
       : `${s.reason || 'Secrets are off on this computer.'} Nothing can be saved here until then.`;
     names.textContent = s.enabled && s.names.length ? `Saved: ${s.names.join(', ')}` : '';
     form.hidden = !s.enabled;
@@ -3587,7 +3587,7 @@ async function fillSystem(body, token) {
   if (c.app?.commit) {
     const when = (ts) => new Date(ts).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     body.append(block('Version and updates', { text: `${c.app.commit}${c.app.date ? ` · ${when(Date.parse(c.app.date))}` : ''}` },
-      note(`${c.app.subject}.${c.app.startedAt ? ` Running since ${when(c.app.startedAt)}.` : ''}${c.app.update?.enabled ? ` Updates itself from GitHub every ten minutes${c.app.update.waiting ? `; a new version is waiting until Claude has finished` : ''}.` : ''}`),
+      note(`${c.app.subject}.${c.app.startedAt ? ` Running since ${when(c.app.startedAt)}.` : ''}${c.app.update?.enabled ? ` Updates itself from GitHub every ten minutes${c.app.update.waiting ? `; a new version is waiting until the assistant has finished` : ''}.` : ''}`),
       c.app.update?.enabled ? updateButton() : null));
   }
 
@@ -3831,7 +3831,7 @@ function fillKeys(body) {
     Writing: [
       ['Enter', 'Send, then open what the queue puts next'],
       ['Shift Enter', 'New line'],
-      ['Ctrl Enter', 'Send and done: the message is kept for the brain update and the thread closes, with no answer from Claude'],
+      ['Ctrl Enter', 'Send and done: the message is kept for the brain update and the thread closes, with no answer from the assistant'],
       ['Alt Enter', 'Send into a spin-off: a new thread that starts as a copy of this one'],
     ],
     Threads: [['Y / N', 'On a card: accept / decline (Alt Y, Alt N or Ctrl Enter while typing)']],
@@ -4008,7 +4008,7 @@ function paletteCommands() {
   ].filter(Boolean);
 }
 
-const stateWord = (t) => (t.state === 'working' ? (t.held ? 'held' : 'Claude is working') : t.state === 'ready' ? 'waiting for you' : t.archived ? 'archived' : t.deferred ? 'deferred' : 'done');
+const stateWord = (t) => (t.state === 'working' ? (t.held ? 'held' : 'The assistant is working') : t.state === 'ready' ? 'waiting for you' : t.archived ? 'archived' : t.deferred ? 'deferred' : 'done');
 const stateClass = (t) => (t.kind === 'event' ? 'event' : t.state === 'working' ? 'working' : t.state === 'ready' ? 'ready' : 'done');
 const lastTouched = (t) => Math.max(t.lastUserAt || 0, t.updatedAt || 0, t.doneAt || 0);
 
@@ -4032,7 +4032,7 @@ function drawPalette() {
   const sections = [
     [q ? 'Threads' : 'Recent threads', threads.map((t) => threadRow(t, [stateWord(t), t.project, ago(lastTouched(t))].filter(Boolean).join(' · ')))],
     ['Commands', commands.map((c) => ({ run: c.run, el: h('span', { class: 'palette-main' }, h('span', { class: 'palette-dot is-command', 'aria-hidden': 'true' }), h('span', { class: 'palette-text' }, h('span', { class: 'palette-title' }, c.title)), c.hint ? h('kbd', {}, c.hint) : null) }))],
-    ['Said in a thread', hits.map((x) => threadRow(S.threads.get(x.id), `${{ you: 'You', claude: 'Claude', app: 'The app' }[x.who] || ''}: ${x.snippet}`, words[0]))],
+    ['Said in a thread', hits.map((x) => threadRow(S.threads.get(x.id), `${{ you: 'You', claude: 'The assistant', app: 'The app' }[x.who] || ''}: ${x.snippet}`, words[0]))],
   ];
   palette.rows = [];
   const out = [];
@@ -4342,7 +4342,7 @@ function renderStatus() {
   const onPi = l.enabled && l.active === 'remote';
   // What still keeps the laptop from sleeping, or from handing over.
   const running = [];
-  if (st.busy.threads.length) running.push(`Claude is working on ${quoted(st.busy.threads)}`);
+  if (st.busy.threads.length) running.push(`The assistant is working on ${quoted(st.busy.threads)}`);
   if (st.busy.extracting) running.push('the brain update is running');
   if (st.busy.cards) running.push('the app is looking for new cards');
   const unsaved = st.saved.enabled && (st.saved.files || st.saved.ahead);
@@ -4361,12 +4361,12 @@ function renderStatus() {
   if (l.enabled && l.step && l.choice === 'remote' && !onPi) {
     tone = 'ready';
     const finished = [
-      ...(st.busy.threads.length ? [`Claude has finished ${quoted(st.busy.threads)}`] : []),
+      ...(st.busy.threads.length ? [`The assistant has finished ${quoted(st.busy.threads)}`] : []),
       ...(st.busy.extracting ? ['the brain update is through'] : []),
       ...(st.busy.cards ? ['the card run is through'] : []),
     ];
-    text = l.step === 'Waiting for Claude to finish here'
-      ? `Handover as soon as ${finished.join(' and ') || 'Claude has finished here'}. Anything new is queued and starts on the ${pi.toLowerCase()}. Keep awake.`
+    text = l.step === 'Waiting for the assistant to finish here'
+      ? `Handover as soon as ${finished.join(' and ') || 'The assistant has finished here'}. Anything new is queued and starts on the ${pi.toLowerCase()}. Keep awake.`
       : `Handover: ${l.step.toLowerCase()}… Keep awake.`;
     buttons.push(act('Cancel', 'local', { quiet: true }));
   } else if (l.enabled && l.step && onPi) {
@@ -4496,7 +4496,7 @@ function renderUpdate() {
     if (waits.length) buttons.push(now);
   } else {
     text = `New version of the app${u.subject ? `: ${clip(u.subject, 80)}` : ''}.`;
-    buttons.push(btn('Lock for update', () => post('/api/update/lock', { on: true }), { title: 'What runs finishes; everything new (your messages, Claude carrying on, the brain update) waits in its own colour. As soon as nothing runs, the app restarts and starts what waited.' }));
+    buttons.push(btn('Lock for update', () => post('/api/update/lock', { on: true }), { title: 'What runs finishes; everything new (your messages, the assistant carrying on, the brain update) waits in its own colour. As soon as nothing runs, the app restarts and starts what waited.' }));
     buttons.push(now);
   }
   bar.hidden = false;

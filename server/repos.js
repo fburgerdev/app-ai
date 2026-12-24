@@ -958,7 +958,7 @@ export async function fileDiff(threadId, file) {
 export async function push(threadId) {
   const thread = store.getThread(threadId);
   if (!thread?.repo || !thread.repoBranch) throw new Error('This thread has no branch to push.');
-  if (thread.state === 'working') throw new Error('Claude is still working in this thread. Push when it is done.');
+  if (thread.state === 'working') throw new Error('The assistant is still working in this thread. Push when it is done.');
   const dir = dirFor(threadId, thread.repo);
   return serial(thread.repo, async () => {
     if ((await currentBranch(dir)) === thread.repoBranch) await commitLeftovers(dir, `Work in progress: ${thread.title}`);
@@ -979,7 +979,7 @@ export function withMergeLock(full, fn) {
   return run;
 }
 
-const CLASH = (base) => `Main has changed in a way that clashes with this branch. Ask Claude in this thread to bring the branch up to date with ${base}, then merge again.`;
+const CLASH = (base) => `Main has changed in a way that clashes with this branch. Ask the assistant in this thread to bring the branch up to date with ${base}, then merge again.`;
 
 // In a parallel repo, before the tests: main as it is now goes into the thread's branch, in
 // its worktree, so what is tested is what main will be. A clash stops it (ship.js: a turn fixes it).
@@ -1035,7 +1035,7 @@ export async function merge(threadId, { locked = false, full: which = '' } = {})
   const full = which || thread?.repo;
   const current = isCurrent(thread, full);
   if (!full || !branchIn(thread, full)) throw new Error('This thread has no branch to merge.');
-  if (thread.state === 'working') throw new Error('Claude is still working in this thread. Merge when it is done.');
+  if (thread.state === 'working') throw new Error('The assistant is still working in this thread. Merge when it is done.');
   if (!(await acquire(full, threadId, { wait: false, mode: 'shared' }))) throw new Error(`${(holderName(full, threadId) || 'A thread waiting to work in it alone').replace(/^the /, 'The ')} ${holders(full).length ? 'is working' : 'goes first'} in ${full} right now. Merge when it is done.`);
   try {
     const { dir, base: main } = await ensure(full);

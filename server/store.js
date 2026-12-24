@@ -56,8 +56,8 @@ export function newId() {
 // ever sees the saved copy of a turn that is still running there, and must leave it be:
 // marking it "ended on an error" was wrong, and its copy then won over the real answer.
 const HOST = os.hostname();
-const CLOSED = 'The app was closed while Claude was working on this. Send a message to pick it up again.';
-export const RESTARTED = 'The app restarted while Claude was working on this. It carries on by itself in a moment.';
+const CLOSED = 'The app was closed while the assistant was working on this. Send a message to pick it up again.';
+export const RESTARTED = 'The app restarted while the assistant was working on this. It carries on by itself in a moment.';
 export const mine = (meta) => !meta.workingOn || meta.workingOn === HOST;
 
 // Loads every thread from disk. A turn this computer was running when the app closed
@@ -164,7 +164,7 @@ export function settleOrphans({ isRunning, otherGone = false, olderThanMs = 10 *
     updateThread(t.id, {
       state: 'ready', queuedAt: now, activity: '', pending: [], workingOn: '',
       error: here ? CLOSED
-        : 'Claude was working on this on the other computer, which went away before it finished. Send a message to pick it up again.',
+        : 'The assistant was working on this on the other computer, which went away before it finished. Send a message to pick it up again.',
     });
     settled += 1;
   }
@@ -183,7 +183,7 @@ function finishedAnswer(t) {
 export function clearFalseErrors() {
   let cleared = 0;
   for (const t of threads.values()) {
-    if (t.state !== 'ready' || !/^Claude was working on this on the other computer(,| when this one took over)/.test(t.error || '')) continue;
+    if (t.state !== 'ready' || !/^(?:Claude|The assistant) was working on this on the other computer(,| when this one took over)/.test(t.error || '')) continue;
     if (finishedAnswer(t)) { updateThread(t.id, { error: '' }); cleared += 1; }
   }
   return cleared;

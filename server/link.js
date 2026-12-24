@@ -214,7 +214,7 @@ async function settle() {
     setNote(`${config.remoteName} is not reachable.`);
     return;
   }
-  if (want === 'remote' && isBusy()) { step = 'Waiting for Claude to finish here'; setNote(''); return; }
+  if (want === 'remote' && isBusy()) { step = 'Waiting for the assistant to finish here'; setNote(''); return; }
   switching = true;
   try {
     if (want === 'remote') { await toRemote(); setNote(''); } else await toLocal();
