@@ -26,8 +26,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DATA_DIR, log } from './config.js';
-import { runAgent } from './agent.js';
-import { limitedUntil } from './limits.js';
+import { automaticJobLimited, runAgent } from './agent.js';
 import * as brain from './brain.js';
 import * as store from './store.js';
 import * as google from './google.js';
@@ -431,7 +430,7 @@ export function dueDay({ now, at, madeAt, active }) {
 
 const settled = new Set(); // days over and done, not looked at again
 function tick() {
-  if (!config.report?.auto || running || pending.length || !deps.mayRun() || limitedUntil() || !brain.brainStatus().ready) return;
+  if (!config.report?.auto || running || pending.length || !deps.mayRun() || automaticJobLimited('plain') || !brain.brainStatus().ready) return;
   const now = Date.now();
   const before = shiftDay(dayOf(now), -1);
   const due = dueDay({

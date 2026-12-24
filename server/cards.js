@@ -13,8 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, log } from './config.js';
-import { runAgent } from './agent.js';
-import { limitedUntil } from './limits.js';
+import { automaticJobLimited, runAgent } from './agent.js';
 import * as brain from './brain.js';
 import * as google from './google.js';
 import * as store from './store.js';
@@ -152,7 +151,7 @@ let mayRun = () => true; // false on the computer that is not doing the work rig
 export const setMayRun = (fn) => { mayRun = fn; };
 
 export function maybeMakeCards() {
-  if (!config.cards.auto || running || !brain.brainStatus().ready || !mayRun()) return false;
+  if (!config.cards.auto || running || !brain.brainStatus().ready || !mayRun() || automaticJobLimited('thread')) return false;
   // After a run that found no opportunity, wait much longer before looking again.
   const pause = (lastOpp === 0 ? 6 * 60 : Number(config.cards.pauseMinutes) || 45) * 60_000;
   // While he focuses no new cards are made; the calendar is still looked at (events).
@@ -180,7 +179,7 @@ function startWork(card, text, lead) {
 
 export async function makeCards({ cards: wantCards = true } = {}) {
   if (running) return cardsStatus();
-  if (limitedUntil()) return cardsStatus(); // the usage limit is on: this round is skipped
+  if (automaticJobLimited('thread')) return cardsStatus();
   if (!brain.brainStatus().ready) throw new Error('The brain is not cloned yet.');
   running = true;
   if (wantCards) lastRun = Date.now();
