@@ -62,7 +62,7 @@ export function wake({ project, text }) {
 export function defer(threadId, note = '') {
   const thread = store.getThread(threadId);
   if (!thread) throw new Error('No such thread');
-  if (thread.state === 'working') throw new Error('Claude is still working on this thread.');
+  if (thread.state === 'working') throw new Error('The assistant is still working on this thread.');
   if (note.trim()) store.appendMessage(threadId, { role: 'user', text: note.trim(), unanswered: true });
   return store.updateThread(threadId, { state: 'done', doneAt: Date.now(), deferred: true, deferredAt: Date.now(), archived: false, error: '', activity: '' });
 }

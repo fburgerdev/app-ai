@@ -26,8 +26,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DATA_DIR, log } from './config.js';
-import { runAgent } from './agent.js';
-import { limitedUntil } from './limits.js';
+import { automaticJobLimited, runAgent } from './agent.js';
 import * as brain from './brain.js';
 import * as store from './store.js';
 import * as google from './google.js';
@@ -219,7 +218,7 @@ export async function gather(day, { now = Date.now() } = {}) {
       ...(o.notes ? [{ ...o.notes, letter: 'M', kind: 'said', pre: 'his notes during the entry: ' }] : []),
     ].sort((a, b) => a.ts - b.ts);
     for (const m of all) lines.push(`[${add('M', { kind: m.kind, ref })}] ${hm(m.ts)} Florian: ${m.pre || ''}${cut(m.text, 1100)}`);
-    if (o.answer) lines.push(`(Claude's last answer that day, context only: ${cut(o.answer, 500)})`);
+    if (o.answer) lines.push(`(The assistant's last answer that day, context only: ${cut(o.answer, 500)})`);
     threadText.push(lines.join('\n'));
   }
   if (threadText.length) sections.push(`## His threads\n\n${threadText.join('\n\n')}`);
@@ -253,7 +252,7 @@ export async function gather(day, { now = Date.now() } = {}) {
 
   const saved = await savedInRepos(win);
   if (saved.length) sections.push(`## Work of his that a repo recorded\n\n${saved.map((s) => `[${add('R', { kind: 'work', ref: null })}] ${hm(s.ts)} ${s.repo}: ${cut(s.text, 200)}`).join('\n')}`);
-  if (merges.length) sections.push(`## Changes merged into a repo (Claude's work on his word; never a result by themselves)\n\n${merges.sort((a, b) => a.ts - b.ts).map((m) => `[${add('G', { kind: 'merge', ref: m.ref })}] ${hm(m.ts)} ${m.repo}, from the thread "${m.ref.title}"${m.project ? ` (${m.project})` : ''}`).join('\n')}`);
+  if (merges.length) sections.push(`## Changes merged into a repo (The assistant's work on his word; never a result by themselves)\n\n${merges.sort((a, b) => a.ts - b.ts).map((m) => `[${add('G', { kind: 'merge', ref: m.ref })}] ${hm(m.ts)} ${m.repo}, from the thread "${m.ref.title}"${m.project ? ` (${m.project})` : ''}`).join('\n')}`);
 
   const added = readReport(day)?.added || [];
   if (added.length) sections.unshift(`## What Florian added to this report himself (it happened; place it where it belongs)\n\n${added.map((a) => `[${add('A', { kind: 'said', ref: null })}] ${cut(a.text, 1500)}`).join('\n')}`);
@@ -431,7 +430,7 @@ export function dueDay({ now, at, madeAt, active }) {
 
 const settled = new Set(); // days over and done, not looked at again
 function tick() {
-  if (!config.report?.auto || running || pending.length || !deps.mayRun() || limitedUntil() || !brain.brainStatus().ready) return;
+  if (!config.report?.auto || running || pending.length || !deps.mayRun() || automaticJobLimited('plain') || !brain.brainStatus().ready) return;
   const now = Date.now();
   const before = shiftDay(dayOf(now), -1);
   const due = dueDay({

@@ -168,7 +168,7 @@ test('commands, a held thought, a new thread and a thread by name', async () => 
   app.threads.find((t) => t.id === 'a').state = 'ready';
   host.threadReady(app.threads[0]);
   await host.queue;
-  assert.equal(said.at(-1), 'Claude has finished "Mail to the office". Say next to hear it.');
+  assert.equal(said.at(-1), 'The assistant has finished "Mail to the office". Say next to hear it.');
   await host.heard('next');
   assert.match(said.at(-1), /^Mail to the office\. Digest of a\.$/);
   await host.key('4');
@@ -176,7 +176,7 @@ test('commands, a held thought, a new thread and a thread by name', async () => 
   app.threads.find((t) => t.id === 'b').state = 'ready';
   host.threadReady(app.threads[1]);
   await host.queue;
-  assert.match(said.at(-1), /^Claude has finished one\. Grant deadline\./);
+  assert.match(said.at(-1), /^The assistant has finished one\. Grant deadline\./);
 
   await host.heard('new thread');
   await host.heard('Draft the agenda for Monday');

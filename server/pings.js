@@ -18,6 +18,6 @@ export function pingLine(text, { error = '' } = {}) {
   const clean = pick.replace(/^\s*(?:>\s*)+/, '').replace(/^\s*(?:[-*+]|\d+\.)\s+/, '').replace(/^#+\s*/, '')
     .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim();
-  if (!clean) return 'Claude answered';
+  if (!clean) return 'The assistant answered';
   return clean.length > 140 ? `${clean.slice(0, 139).trimEnd()}…` : clean;
 }

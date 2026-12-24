@@ -333,7 +333,7 @@ export function runQueued(threadId) {
   const t = store.getThread(threadId);
   if (!t) throw new Error('No such thread');
   if (!t.queued?.length) throw new Error('Nothing is queued here.');
-  if (t.state === 'working') throw new Error('Claude is still working on this thread; it runs when the turn ends.');
+  if (t.state === 'working') throw new Error('The assistant is still working on this thread; it runs when the turn ends.');
   const tierPick = t.queued.find((q) => q.tier)?.tier || '';
   store.updateThread(threadId, { doneAfter: false, deferred: false, auto: null, remerge: null, interrupted: 0, ...(tierPick ? { nextTier: tierPick } : {}) }, { quiet: true });
   const prompts = takeQueued(threadId);
@@ -540,7 +540,7 @@ export function retryInterrupted({ mayRun = () => true, now = Date.now() } = {})
     const plan = retry.turnPlan({ auto: t.auto, error: reason, didWork: true, opts: config.autoRetry, now });
     if (!plan?.kind) {
       // Not carried on by itself after all (switched off, or it ran by itself too often): then it is his.
-      store.updateThread(t.id, { error: 'The app was closed while Claude was working on this. Send a message to pick it up again.', pending: [], ...(plan?.stop ? { auto: plan.auto } : {}) });
+      store.updateThread(t.id, { error: 'The app was closed while the assistant was working on this. Send a message to pick it up again.', pending: [], ...(plan?.stop ? { auto: plan.auto } : {}) });
       if (plan?.stop) supervisorNote(t.id, `[The app stopped carrying on by itself: ${plan.stop}. Send a message to pick it up again.]`);
       continue;
     }
@@ -682,7 +682,7 @@ function lastThreadNote(thread) {
   if (!last) return [];
   return [
     '',
-    `The last thread on "${thread.project}" before this one is \`${last.path}\` ("${last.title}", last written in ${dateTimeDMY(last.last)}). If you have not read it in this thread yet, read it in full before you answer: it holds where the work stood, in more detail than the note's \`Left off:\` line. What Claude said in it is what Claude proposed then, not what Florian decided.`,
+    `The last thread on "${thread.project}" before this one is \`${last.path}\` ("${last.title}", last written in ${dateTimeDMY(last.last)}). If you have not read it in this thread yet, read it in full before you answer: it holds where the work stood, in more detail than the note's \`Left off:\` line. What the assistant said in it is what the assistant proposed then, not what Florian decided.`,
   ];
 }
 
@@ -731,7 +731,7 @@ function threadInstructions(thread) {
 function recap(threadId, newPrompt) {
   const thread = store.getThread(threadId);
   const earlier = store.readMessages(threadId).slice(0, -1);
-  const lines = earlier.map((m) => `### ${m.role === 'user' ? (m.auto ? 'The app' : 'Florian') : 'Claude'}, ${dateTimeDMY(m.ts)}\n\n${messageText(m)}${m.files?.length ? `\n\n[He attached: ${m.files.map((f) => path.join(store.uploadsDir(threadId), f.name)).join(', ')}]` : ''}`);
+  const lines = earlier.map((m) => `### ${m.role === 'user' ? (m.auto ? 'The app' : 'Florian') : 'The assistant'}, ${dateTimeDMY(m.ts)}\n\n${messageText(m)}${m.files?.length ? `\n\n[He attached: ${m.files.map((f) => path.join(store.uploadsDir(threadId), f.name)).join(', ')}]` : ''}`);
   // A long conversation keeps its beginning (what the thread is for) and its end (where
   // it stands); only the middle is left out. Until 19-11-2026 everything but the last
   // 60,000 characters was cut, so a long thread that changed computers lost its task.
@@ -953,7 +953,7 @@ async function runTurn(threadId, prompt) {
         store.updateThread(threadId, { repoSet: true });
         // Merged at the end of the turn even if the turn goes on to another repo (ship.js).
         repos.addShip(threadId, full);
-        if (alone && exclusive && repos.isParallel(full)) store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[Claude took ${full} alone (the exclusive lock) on ${dateTimeDMY(Date.now())}; other threads wait until this turn ends.]` });
+        if (alone && exclusive && repos.isParallel(full)) store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[The assistant took ${full} alone (the exclusive lock) on ${dateTimeDMY(Date.now())}; other threads wait until this turn ends.]` });
         return { dir, branch, base, full, parallel: repos.isParallel(full), exclusive: alone, shared: repos.repoSettings(full).shared };
       } catch (err) {
         repos.release(full, threadId);
@@ -962,12 +962,12 @@ async function runTurn(threadId, prompt) {
     },
     rename: async ({ repo, new_name: name }) => {
       const to = await repos.rename(repo, name);
-      store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[Claude renamed the GitHub repo ${repos.repoName(repo)} to ${to} on ${dateTimeDMY(Date.now())}. Notes in the vault that name the old repo need the new name.]` });
+      store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[The assistant renamed the GitHub repo ${repos.repoName(repo)} to ${to} on ${dateTimeDMY(Date.now())}. Notes in the vault that name the old repo need the new name.]` });
       return to;
     },
     create: async ({ name, private: isPrivate, description }) => {
       const full = await repos.create(name, { isPrivate, description });
-      store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[Claude created the GitHub repo ${full} (${isPrivate === false ? 'public' : 'private'}) on ${dateTimeDMY(Date.now())}.]` });
+      store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[The assistant created the GitHub repo ${full} (${isPrivate === false ? 'public' : 'private'}) on ${dateTimeDMY(Date.now())}.]` });
       return full;
     },
     describe: ({ repo, description }) => repos.describe(repo, description),
@@ -1041,7 +1041,7 @@ async function runTurn(threadId, prompt) {
       ...(secrets.secretsEnabled() ? { secretsKey: threadId, useDocument } : {}),
       mcpServers: !config.fake && google.googleConnected() ? { google: await google.buildGoogleServer({
         // An invitation went out to other people: the thread says so, for him and for the brain update.
-        onInvite: ({ title, start, invited }) => store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[Claude added "${title}" (${String(start).slice(0, 16).replace('T', ' ')}) to the calendar on ${dateTimeDMY(Date.now())}, and Google sent an invitation to: ${invited.join(', ')}.]` }),
+        onInvite: ({ title, start, invited }) => store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[The assistant added "${title}" (${String(start).slice(0, 16).replace('T', ' ')}) to the calendar on ${dateTimeDMY(Date.now())}, and Google sent an invitation to: ${invited.join(', ')}.]` }),
         // A mail attachment goes onto this thread's workbench, never into the vault.
         saveAttachment: async (file, where) => {
           const { file: saved, again } = store.saveMailFile(threadId, file, where);
@@ -1130,7 +1130,7 @@ async function runTurn(threadId, prompt) {
     if (parts.length || message.error || message.stopped) store.appendMessage(threadId, message);
     if (missingFiles.length && !result.error && !result.aborted) {
       const list = missingFiles.slice(0, 5).map((n) => `"${n}"`).join(', ');
-      store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[The reply speaks of ${list} as handed over, but the app has shown no such file in this thread. Claude has to pass it to show_file for it to appear.]` });
+      store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[The reply speaks of ${list} as handed over, but the app has shown no such file in this thread. The assistant has to pass it to show_file for it to appear.]` });
     }
 
     // A brain update's thread: what the turn wrote into the vault is committed now, or
@@ -1217,7 +1217,7 @@ async function runTurn(threadId, prompt) {
     // or a stop it waits for him too.
     let nextTier = '';
     if (fresh.queued?.length) {
-      const why = result.aborted ? 'you stopped Claude' : result.error ? 'the turn ended on an error' : verdict?.next === 'hold' ? (verdict.why || 'Claude asked you something first') : '';
+      const why = result.aborted ? 'you stopped the assistant' : result.error ? 'the turn ended on an error' : verdict?.next === 'hold' ? (verdict.why || 'The assistant asked you something first') : '';
       if (why) {
         store.updateThread(threadId, { queuedHeld: why });
         if (!result.aborted) supervisorNote(threadId, `[The supervisor held what you queued as "Next": ${why}. Run it as it is, change it, or write something else.]`);
@@ -1362,8 +1362,8 @@ export function spokenDigest(threadId, lang = 'en') {
     let text;
     if (last.error && !(last.parts || []).length) {
       text = lang === 'de'
-        ? 'Claude hat in diesem Thread mit einem Fehler aufgehört. Schau ihn dir am Bildschirm an.'
-        : 'Claude stopped with an error in this thread. Have a look at it on a screen.';
+        ? 'Der Assistent hat in diesem Thread mit einem Fehler aufgehört. Schau ihn dir am Bildschirm an.'
+        : 'The assistant stopped with an error in this thread. Have a look at it on a screen.';
     } else {
       const reply = messageText(last);
       const result = await runAgent({
@@ -1401,7 +1401,7 @@ export const THREAD_TYPES = ['thinking', 'mail', 'build', 'document', 'question'
 const signing = new Set();
 const NO_GUESS = new Set(['card', 'brain-update', stack.TASK, stack.MERGE]);
 
-const speaker = (m) => (m.role === 'user' ? (m.auto ? 'The app' : 'Florian') : 'Claude');
+const speaker = (m) => (m.role === 'user' ? (m.auto ? 'The app' : 'Florian') : 'The assistant');
 const firstOwnLine = (messages) => messages.find((m) => m.role === 'user' && !m.auto);
 
 // Whether the app may rename it. Threads from before `titleAuto` existed count as the
@@ -1583,7 +1583,7 @@ export async function tierFor(threadId, prompt) {
   const settings = getState();
   const provider = (settings.quickByProvider && thread?.preferredProvider) || thread?.sessionProvider || (thread?.sessionId && 'claude') || thread?.brainProvider || (thread?.stackOf && store.getThread(thread.stackOf)?.sessionProvider) || settings.automaticProvider;
   const messages = store.readMessages(threadId);
-  const earlier = messages.slice(-5, -1).map((m) => `${m.role === 'user' ? 'Florian' : 'Claude'}: ${messageText(m).slice(0, 400)}`).join('\n');
+  const earlier = messages.slice(-5, -1).map((m) => `${m.role === 'user' ? 'Florian' : 'The assistant'}: ${messageText(m).slice(0, 400)}`).join('\n');
   let answer = '';
   try {
     if (config.fake) {
@@ -1629,7 +1629,7 @@ export async function tierFor(threadId, prompt) {
 export function tryAgain(threadId) {
   const thread = store.getThread(threadId);
   if (!thread) throw new Error('No such thread');
-  if (thread.state === 'working') throw new Error('Claude is already working on this thread.');
+  if (thread.state === 'working') throw new Error('The assistant is already working on this thread.');
   if (!thread.error) throw new Error('This thread did not stop with an error.');
   const last = [...store.readMessages(threadId)].reverse().find((m) => m.role === 'user' && !m.event && !m.auto);
   const about = thread.turnPrompt || (last ? promptFor(threadId, messageText(last), last.files || []) : '');
@@ -1645,7 +1645,7 @@ export function tryAgain(threadId) {
 export function againHigher(threadId) {
   const thread = store.getThread(threadId);
   if (!thread) throw new Error('No such thread');
-  if (thread.state === 'working') throw new Error('Claude is still working on this thread.');
+  if (thread.state === 'working') throw new Error('The assistant is still working on this thread.');
   const messages = store.readMessages(threadId);
   const last = [...messages].reverse().find((m) => m.role === 'user');
   if (!last) throw new Error('There is nothing to run again here.');

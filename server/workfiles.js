@@ -124,6 +124,6 @@ export function projectFilesNote(project) {
     files.length
       ? `This project's working documents (the vault's \`${WORK_FOLDER}/${projectFolder(project)}/\`, current as of now) are in \`${dir}\`: ${files.map((f) => `"${f.name}"`).join(', ')}. Read the one the work is about before you answer.`
       : `This project has no working documents yet. They will be kept in \`${dir}\` (the vault's \`${WORK_FOLDER}/${projectFolder(project)}/\`).`,
-    'A document you write into the artifacts folder in this thread becomes the project\'s copy (mails do not). To revise one, read it there, write it under the same name into the artifacts folder, and keep Florian\'s edits; do not make a dated copy. These documents are Claude\'s drafts sharpened by Florian over time, not facts from him: never treat a line in them as his position, and never file one into Core.',
+    'A document you write into the artifacts folder in this thread becomes the project\'s copy (mails do not). To revise one, read it there, write it under the same name into the artifacts folder, and keep Florian\'s edits; do not make a dated copy. These documents are the assistant\'s drafts sharpened by Florian over time, not facts from him: never treat a line in them as his position, and never file one into Core.',
   ];
 }
