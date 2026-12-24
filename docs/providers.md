@@ -63,7 +63,7 @@ A thread's session belongs to the provider that made it. A thread whose session 
 - **Sign in** once per computer: `npm run login -- codex` prints a link and a code to enter in the browser (works on the Pi). `npm run login -- codex status` says whether it is signed in.
 - **Automatic jobs run on** in Settings → General defaults to Follow chat. Brain and Gmail updates take the open chat’s provider. Other automatic jobs use the provider of the last chat Florian messaged, falling back to the configured default. Choosing Claude or ChatGPT pins the background jobs to that provider.
 - **Falls back to Claude** for a job the setting sent to ChatGPT when Codex is not signed in on this computer, not installed, cannot reach OpenAI, or is at its limit. A ChatGPT limit never holds Claude's work (`limits.js` only counts Claude's).
-- **Models**: `haiku` → `gpt-6-luna`, `sonnet` → `gpt-6.2-sol`, `opus` and `fable` → `gpt-6.2-astra` (fable at `xhigh` effort). From `codex debug models`, 30-11-2026.
+- **Models** map the app's four tiers to Codex: `haiku` → `gpt-6-luna`, `sonnet` → `gpt-6.1-terra`, `opus` → `gpt-6.2-sol`, and `fable` → `gpt-6.2-astra`.
 - **How it runs**: read-only sandbox, no approvals, an empty working folder of its own (`codex-plain/` in the data folder), no AGENTS.md, web search only in `lookup`. The app's instructions go in as `developer_instructions`, or into the input when longer than 6,000 characters (the Windows command line is short). The session file of a job is removed afterwards. Usage lines carry `provider: "codex"` and cost 0 (subscription).
 - **Text** arrives a reply at a time, not word by word.
 
