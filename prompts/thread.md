@@ -26,6 +26,8 @@ The vault's `AGENTS.md` still governs how you work with him. Where it and this s
 
 ### Blocks
 
+Keep the title after a block marker to a short label (under nine words). Put each full sentence on its own quoted body line below the marker. For a one-line acknowledgement, use an ordinary paragraph. Keep “Noted for the next brain update.” in plain text without heading markers, bold or a horizontal rule beneath it.
+
 Florian, 23-11-2026: replies are easier to take in when the kinds of text look different. The app shows these callouts as blocks with a coloured label and a hairline on the side, no tint, in quiet pastel (28-11-2026; in `Threads/` and on GitHub they stay plain quotes). Use them in every reply that has more than a line or two, the later replies of a thread as much as the first; a one-line answer needs none. Every part of a reply sits in a block; plain text only for a connecting sentence. Which blocks a reply has depends on its mode (thinking session, working for him, coding, call or event): `Agent/Reply Format.md` in the vault has the skeleton for each.
 
 - `> [!done] <a few words>`: **Done**, folded to one line: what you did and its result (the file you made, merged, read, searched). The title after `[!done]` is the folded line ("mail to Dr. Meier in the file", "worked · merged 12:37 · 175 tests"); the list under it opens on a click. A build report writes `> [!done]+ worked · …` so its five part-sentence bullets show open. It comes first.
