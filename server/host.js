@@ -102,19 +102,19 @@ const PHRASES = {
   en: {
     waiting: (n) => `${n === 1 ? 'One thread is' : `${n} threads are`} waiting. `,
     nothing: 'Nothing is waiting.',
-    working: (n) => ` Claude is working on ${n === 1 ? 'one thread' : `${n} threads`}; I will tell you when one is ready.`,
-    idleHint: ' Ask me anything, or tell me what Claude should work on.',
+    working: (n) => ` The assistant is working on ${n === 1 ? 'one thread' : `${n} threads`}; I will tell you when one is ready.`,
+    idleHint: ' Ask me anything, or tell me what the assistant should work on.',
     everything: 'That is everything for now.',
-    tellYou: ' I will tell you when Claude finishes another one.',
-    finishedOne: 'Claude has finished one. ',
-    finished: (title) => `Claude has finished "${title}". Say next to hear it.`,
+    tellYou: ' I will tell you when the assistant finishes another one.',
+    finishedOne: 'The assistant has finished one. ',
+    finished: (title) => `The assistant has finished "${title}". Say next to hear it.`,
     sent: 'Sent. ',
     started: (title) => `Started a thread: ${title}.`,
     later: 'Later. ',
     closed: 'Closed. ',
     dropped: 'Dropped.',
     nothingToDrop: 'There is nothing to drop.',
-    newThread: 'New thread. What should Claude work on?',
+    newThread: 'New thread. What should the assistant work on?',
     nothingToSend: 'There is nothing to send. Just say what you want; I work out where it goes.',
     noThread: 'No thread is open.',
     bye: 'Goodbye.',
@@ -122,7 +122,7 @@ const PHRASES = {
     moodSet: 'Mood line set.',
     unsorted: 'I could not work out where that goes. Say send to give it to the open thread as it is, or say it again.',
     unsortedNew: 'I could not work out where that goes. Say send to start a thread with it, or say it again.',
-    noAnswer: 'I could not get an answer to that right now. Say new thread and the question, and Claude will find out.',
+    noAnswer: 'I could not get an answer to that right now. Say new thread and the question, and the assistant will find out.',
     noSuchThread: 'I do not see that thread among the ones waiting.',
     wrong: 'Something went wrong on my side. Try that again.',
     help: 'Just talk. What you say after hearing a thread goes to that thread, and I move on to the next. Ask me something and I answer it myself. Say next to put a thread off, done to close it, repeat to hear it again, new thread to start one, and goodbye to stop.',
@@ -130,19 +130,19 @@ const PHRASES = {
   de: {
     waiting: (n) => `${n === 1 ? 'Ein Thread wartet' : `${n} Threads warten`}. `,
     nothing: 'Es wartet nichts.',
-    working: (n) => ` Claude arbeitet an ${n === 1 ? 'einem Thread' : `${n} Threads`}; ich sage Bescheid, wenn einer fertig ist.`,
-    idleHint: ' Frag mich etwas, oder sag mir, woran Claude arbeiten soll.',
+    working: (n) => ` Der Assistent arbeitet an ${n === 1 ? 'einem Thread' : `${n} Threads`}; ich sage Bescheid, wenn einer fertig ist.`,
+    idleHint: ' Frag mich etwas, oder sag mir, woran der Assistent arbeiten soll.',
     everything: 'Das ist alles für den Moment.',
-    tellYou: ' Ich sage Bescheid, wenn Claude den nächsten fertig hat.',
-    finishedOne: 'Claude ist mit einem fertig. ',
-    finished: (title) => `Claude ist fertig mit „${title}“. Sag weiter, um es zu hören.`,
+    tellYou: ' Ich sage Bescheid, wenn der Assistent den nächsten fertig hat.',
+    finishedOne: 'Der Assistent ist mit einem fertig. ',
+    finished: (title) => `Der Assistent ist fertig mit „${title}“. Sag weiter, um es zu hören.`,
     sent: 'Gesendet. ',
     started: (title) => `Thread gestartet: ${title}.`,
     later: 'Später. ',
     closed: 'Erledigt. ',
     dropped: 'Verworfen.',
     nothingToDrop: 'Es gibt nichts zu verwerfen.',
-    newThread: 'Neuer Thread. Woran soll Claude arbeiten?',
+    newThread: 'Neuer Thread. Woran soll der Assistent arbeiten?',
     nothingToSend: 'Es gibt nichts zu senden. Sag einfach, was du willst; ich sortiere es ein.',
     noThread: 'Es ist kein Thread offen.',
     bye: 'Tschüss.',
@@ -150,7 +150,7 @@ const PHRASES = {
     moodSet: 'Stimmung gesetzt.',
     unsorted: 'Ich konnte das nicht einordnen. Sag senden, um es so an den offenen Thread zu geben, oder sag es noch einmal.',
     unsortedNew: 'Ich konnte das nicht einordnen. Sag senden, um damit einen Thread zu starten, oder sag es noch einmal.',
-    noAnswer: 'Darauf bekomme ich gerade keine Antwort. Sag neuer Thread und die Frage, dann findet Claude es heraus.',
+    noAnswer: 'Darauf bekomme ich gerade keine Antwort. Sag neuer Thread und die Frage, dann findet der Assistent es heraus.',
     noSuchThread: 'Diesen Thread sehe ich nicht unter den wartenden.',
     wrong: 'Bei mir ist etwas schiefgegangen. Versuch es noch einmal.',
     help: 'Sprich einfach. Was du nach einem Thread sagst, geht an diesen Thread, und ich gehe zum nächsten. Frag mich etwas, und ich antworte selbst. Sag weiter, um einen Thread zu verschieben, erledigt, um ihn zu schließen, wiederholen, um ihn noch einmal zu hören, neuer Thread, um einen zu starten, und tschüss zum Beenden.',
@@ -491,7 +491,7 @@ export class HostSession {
     lines.push(inbox.length ? 'Waiting, in order:' : 'Waiting: nothing');
     inbox.slice(0, 15).forEach((t, i) => lines.push(`${i + 1}. ${t.title}${t.gist ? `: ${short(t.gist, 110)}` : ''}`));
     const working = this.app.workingTitles();
-    if (working.length) lines.push(`Claude is working on: ${working.slice(0, 8).join('; ')}`);
+    if (working.length) lines.push(`The assistant is working on: ${working.slice(0, 8).join('; ')}`);
     const words = this.app.words();
     if (words) lines.push(`Names and words he uses: ${short(words, 700)}`);
     return lines;

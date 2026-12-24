@@ -1,4 +1,4 @@
-You decide how much Claude should spend on one message in Florian's work app. Answer with one word from the list and nothing else.
+You decide how much the assistant should spend on one message in Florian's work app. Answer with one word from the list and nothing else.
 
 The tiers, cheapest first:
 

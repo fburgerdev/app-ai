@@ -589,7 +589,7 @@ app.post('/api/threads/:id/messages', (req, res) => {
   const text = answers.length ? runner.answersText(answers, typed) : typed;
   const waitingFiles = pendingFiles(req.body.files);
   if (!text && !waitingFiles.length) return res.status(400).json({ error: 'Write a message first.' });
-  if (answers.length && !typed && !waitingFiles.length && answers.every((a) => a.confirm) && !runner.unsentConfirms(thread).length) return res.status(400).json({ error: 'These answers have gone to Claude already.' });
+  if (answers.length && !typed && !waitingFiles.length && answers.every((a) => a.confirm) && !runner.unsentConfirms(thread).length) return res.status(400).json({ error: 'These answers have gone to the assistant already.' });
   if (thread.kind === 'card') return res.status(409).json({ error: 'A card takes no reply. Edit its text, then accept or decline.' });
   if (thread.state === 'done') store.updateThread(thread.id, { state: 'ready' });
   // "Send and done": the message is kept and the thread closes, with no answer.
@@ -637,7 +637,7 @@ app.post('/api/threads/:id/spinoff', (req, res) => {
 app.post('/api/threads/:id/state', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
-  if (thread.state === 'working') return res.status(409).json({ error: 'Claude is still working on this thread.' });
+  if (thread.state === 'working') return res.status(409).json({ error: 'The assistant is still working on this thread.' });
   const { state } = req.body;
   if (state === 'done') {
     queue.recordDecision('done', thread);
@@ -872,7 +872,7 @@ app.post('/api/threads/:id/repo', (req, res) => {
   const raw = String(req.body.repo || '').trim();
   const full = raw ? repos.repoName(raw) : '';
   if (raw && !full) return res.status(400).json({ error: `"${raw}" is not a repo name. Use owner/name or just the name.` });
-  if (thread.state === 'working') return res.status(409).json({ error: 'Claude is working in this thread. Change the repo when it is done.' });
+  if (thread.state === 'working') return res.status(409).json({ error: 'The assistant is working in this thread. Change the repo when it is done.' });
   const same = full && thread.repo && full.toLowerCase() === thread.repo.toLowerCase();
   res.json({ thread: store.updateThread(thread.id, { repo: full, repoSet: true, ...(same ? {} : { repoBranch: '', repoMain: '' }) }) });
 });
@@ -1072,7 +1072,7 @@ async function attachedFiles(threadId, names = []) {
         try { doc = await secrets.decryptDocument(name); } catch (err) { throw new Error(`The attachment "${name}" could not be decrypted: ${err.message}`); }
       } else if (/\.age$/i.test(name) && fs.existsSync(full)) throw new Error(`The attachment "${name}" is encrypted, and this computer has no key for it (secretsKey in config.json).`);
     } else file = store.artifactLivePath(threadId, name) || store.uploadPath(threadId, name);
-    if (!doc && (!file || !fs.statSync(file).isFile())) throw new Error(`The attachment "${name}" is not among this thread's files. Take the line out of the mail, or ask Claude to put the file there.`);
+    if (!doc && (!file || !fs.statSync(file).isFile())) throw new Error(`The attachment "${name}" is not among this thread's files. Take the line out of the mail, or ask the assistant to put the file there.`);
     const data = doc ? doc.data : fs.readFileSync(file);
     total += data.length;
     if (total > MAX_ATTACHED) throw new Error('The attachments are larger than 15 MB together. Send a link instead, or fewer files.');
@@ -1264,7 +1264,7 @@ function openBrowser() {
 }
 
 const server = app.listen(config.port, '127.0.0.1', () => {
-  log(`app-ai is running at ${url}  (data: ${DATA_DIR}${config.fake ? ', stand-in Claude' : ''})`);
+  log(`app-ai is running at ${url}  (data: ${DATA_DIR}${config.fake ? ', stand-in assistant' : ''})`);
   if (wantsOpen) openBrowser();
   brain.ensureClone().then(() => brain.refresh({ force: true })).then(() => store.events.emit('brain', extraction.extractionStatus()))
     // The stats are counted once at the start, so the first look at them is instant.

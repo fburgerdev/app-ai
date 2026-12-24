@@ -241,11 +241,11 @@ export function createPruner(deps) {
       await discardChanges();
       if (r.error) {
         if (isLimitError(r.error)) return `limit:${r.error}`;
-        if (isAuthError(r.error)) return `Claude is not signed in on the Pi (${r.error}).`;
-        return `Claude did not answer the check (${r.error}).`;
+        if (isAuthError(r.error)) return `The provider is not signed in on the Pi (${r.error}).`;
+        return `The assistant did not answer the check (${r.error}).`;
       }
       const said = String(r.finalText || r.text || '');
-      if (!/CHECK-OK/.test(said) || left) return `Claude could not write and delete a file in the vault: ${said.replace(/\s+/g, ' ').trim().slice(0, 300) || 'no answer'}.`;
+      if (!/CHECK-OK/.test(said) || left) return `The assistant could not write and delete a file in the vault: ${said.replace(/\s+/g, ' ').trim().slice(0, 300) || 'no answer'}.`;
       return '';
     });
   }
@@ -313,7 +313,7 @@ export function createPruner(deps) {
           const failed = await preflight().catch((err) => `the checks themselves failed (${err.message}).`);
           if (failed.startsWith('limit:')) {
             if (await waitForLimit(failed.slice(6))) continue;
-            run.stopped = `Claude's usage limit does not lift before ${fmtTime(run.deadline)}. Nothing was changed.`;
+            run.stopped = `The usage limit does not lift before ${fmtTime(run.deadline)}. Nothing was changed.`;
             break;
           }
           if (failed) { run.stopped = `${failed} Nothing was changed.`; break; }

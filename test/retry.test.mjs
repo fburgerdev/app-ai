@@ -80,7 +80,7 @@ test('what the thread shows and what Claude is told', () => {
   const { prompt, note } = resumeText(held, now);
   assert.match(prompt, /you called continue_later \("the render"\)/);
   assert.match(prompt, /Render v14$/);
-  assert.match(note, /Claude was waiting for the render; the app carried on by itself/);
+  assert.match(note, /The assistant was waiting for the render; the app carried on by itself/);
   const retried = resumeText({ ...held, kind: 'retry', reason: 'Stream closed', tries: 2 }, now);
   assert.match(retried.prompt, /ended on an error .*"Stream closed".*automatic try 2/s);
   assert.match(retried.note, /try 2/);
@@ -178,7 +178,7 @@ test('"Try again" runs a thread that stopped with an error once more, without a 
 test('when Claude calls continue_later the app carries on by itself, and a message of his starts at once', async () => {
   const id = (await call('POST', '/api/threads', { text: 'Render v14 CONTINUE-TEST' })).data.thread.id;
   const t = await settled(id, 2);
-  assert.match(notes(t), /Claude was waiting for the test render; the app carried on by itself/);
+  assert.match(notes(t), /The assistant was waiting for the test render; the app carried on by itself/);
   assert.equal(answers(t)[0].parts.some((p) => p.type === 'tool' && /Carries on by itself/.test(p.summary)), true);
   assert.equal(t.thread.error, '');
 

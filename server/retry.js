@@ -100,7 +100,7 @@ export function mergePlan({ auto, failure, opts, now = Date.now() }) {
     return { kind: 'remerge', at: now + o.remergeMin * 60_000, tries: remerges, auto: { ...a, remerges } };
   }
   const fixes = (a.fixes || 0) + 1;
-  if (fixes > o.mergeFixes) return { stop: `Claude already tried to fix it ${o.mergeFixes} times by itself`, tries: o.mergeFixes };
+  if (fixes > o.mergeFixes) return { stop: `The assistant already tried to fix it ${o.mergeFixes} times by itself`, tries: o.mergeFixes };
   if ((a.runs || 0) >= o.maxRuns) return { stop: `it already ran ${a.runs} times by itself since your last message`, tries: fixes - 1 };
   return { kind: 'merge', until: now + o.mergeFixDelayMs, tries: fixes, auto: { ...a, runs: (a.runs || 0) + 1, fixes } };
 }
@@ -110,8 +110,8 @@ export function holdLine(held, now = Date.now()) {
   const at = clock(held.until, now);
   if (held.kind === 'retry') return held.restart ? 'The app restarted mid-turn: carries on by itself now' : `Ended on an error: tries again by itself at ${at}`;
   if (held.kind === 'continue') return `Waiting (${held.reason}): carries on by itself at ${at}`;
-  if (held.kind === 'merge') return `Could not merge: Claude fixes it by itself at ${at}`;
-  if (held.kind === 'goahead') return `Claude only needed a go-ahead: the supervisor carries on at ${at}`;
+  if (held.kind === 'merge') return `Could not merge: the assistant fixes it by itself at ${at}`;
+  if (held.kind === 'goahead') return `The assistant only needed a go-ahead: the supervisor carries on at ${at}`;
   if (held.kind === 'gate') return gateLine(held);
   if (held.kind === 'stack') return `Its stack is at work (${held.reason || 'subthreads running'}): carries on by itself when one finishes`;
   if (held.kind === 'repo') return `Waiting for ${held.repo || held.reason}${held.mode === 'exclusive' ? ' (alone)' : ''}${held.holder ? `, held by ${held.holder}` : ''}: carries on by itself when it is free`;
@@ -140,7 +140,7 @@ export function resumeText(held, now = Date.now()) {
   if (held.kind === 'continue') {
     return {
       prompt: `[The app: at the end of the last turn you called continue_later ("${held.reason}"). It is ${dateTimeDMY(now)} now, and the app started this turn by itself; Florian has not written anything since, unless a message follows below. Check on what you were waiting for and carry on with the work. If it is still running and has moved on since your last look, call continue_later again. If it has not moved, or it failed, do not wait again: find out why and fix it if you can; otherwise tell Florian what is stuck. The message the work is about:]\n\n${held.prompt}`,
-      note: `[Claude was waiting for ${held.reason}; the app carried on by itself on ${dateTimeDMY(now)}.]`,
+      note: `[The assistant was waiting for ${held.reason}; the app carried on by itself on ${dateTimeDMY(now)}.]`,
     };
   }
   if (held.kind === 'goahead') {
@@ -148,7 +148,7 @@ export function resumeText(held, now = Date.now()) {
       prompt: `[Supervisor (the app, not Florian): your last reply only waited for a go-ahead (${held.reason}). Carry on with the work. Florian has not written since, unless a message follows below. If you do need a decision from him, ask it in one line and stop. The message the work is about:]
 
 ${held.prompt}`,
-      note: `[Claude only needed a go-ahead (${held.reason}); the supervisor told it to carry on on ${dateTimeDMY(now)}.]`,
+      note: `[The assistant only needed a go-ahead (${held.reason}); the supervisor told it to carry on on ${dateTimeDMY(now)}.]`,
     };
   }
   if (held.kind === 'gate') {

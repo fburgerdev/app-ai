@@ -15,7 +15,7 @@
 
   --you: #f5b75c;      /* waiting for you, the send button */
   --you-ink: #2a1f08;
-  --work: #7aa8ff;     /* Claude is working, links to notes */
+  --work: #7aa8ff;     /* the assistant is working, links to notes */
   --done: #8fd0a8;
   --quote: #c3a6ff;    /* quoted text and your comments on it */
   --head: #f3dfb5;     /* headings */
@@ -28,7 +28,7 @@
 
   /* What a thread is, in the inbox and wherever its state is shown (Florian, 13-11-2026). */
   --s-ready: #8fd0a8;   /* waiting for you */
-  --s-working: #f5b75c; /* Claude is working */
+  --s-working: #f5b75c; /* the assistant is working */
   --s-done: #7aa8ff;    /* done */
   --s-event: #c3a6ff;   /* an event from the calendar */
   --s-sleep: #6b7192;   /* a next action, asleep */
@@ -233,7 +233,7 @@ kbd {
 }
 .mood::placeholder { color: var(--faint); }
 .mood:focus { outline: none; border-color: var(--quote); }
-.is-fake .topbar::after { content: 'Stand-in Claude'; color: var(--you); font-size: 12px; white-space: nowrap; }
+.is-fake .topbar::after { content: 'Stand-in assistant'; color: var(--you); font-size: 12px; white-space: nowrap; }
 
 .app {
   position: relative;
@@ -1983,7 +1983,7 @@ html.is-arranging .out-folded-list { max-height: 60vh; overflow: auto; }
 .progress-body :is(strong, b) { color: var(--text); }
 
 /* The supervisor: what the app did by itself (carried on, tried again, held a Next).
-   Its own colour, so it never reads as something you wrote or Claude answered. */
+   Its own colour, so it never reads as something you wrote or the assistant answered. */
 .msg-supervisor {
   align-self: center;
   max-width: min(92%, 40rem);
