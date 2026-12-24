@@ -1,9 +1,20 @@
-# The laptop and the Pi
+# Running app-ai on the hub
 
-The app runs on the laptop and the laptop does the work: it is the faster side, and it is
-there whether or not the Pi is. The Pi is the side that is always on: for the phone, and for
-when the laptop sleeps. A switch in the top bar hands everything over to the Pi and takes it
-back.
+The intended everyday host is the hub. Open the inbox from the laptop and leave the work
+on the hub. Take it back explicitly for an exception, then hand it back to the hub.
+Laptop sleep, wake and loss of connectivity should preserve the selected host.
+
+Before the first move, identify the running app-ai checkout and data directory on each
+device. Atlas can report its own inbox on the hub while standalone app-ai still serves
+the current threads on the laptop. Verify the destination profile, private route, data
+repository and provider sign-ins before connecting the two. A configured remote starts
+syncing even before the first handover.
+
+## Earlier Pi setup
+
+The instructions below describe the older heartbeat-based pairing. Its background lease
+expires after three minutes without the laptop. A hub deployment that must preserve a
+laptop exception through disconnection needs durable ownership.
 
 ## Setting it up on the laptop
 
