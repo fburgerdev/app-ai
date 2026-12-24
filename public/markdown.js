@@ -6,6 +6,7 @@ import { Marked } from '/vendor/marked/marked.esm.js';
 import DOMPurify from '/vendor/dompurify/purify.es.mjs';
 import hljs from '/vendor/highlight/es/highlight.min.js';
 import katex from '/vendor/katex/katex.mjs';
+import { BLOCK_ALIAS, BLOCK_TITLE, normalizeReplyBlocks } from './reply-blocks.js';
 
 const escapeHtml = (s) => String(s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -98,14 +99,6 @@ const marked = new Marked({
 });
 
 const CALLOUT = /^\s*\[!(\w+)\]([+-]?)\s*(.*)$/;
-
-// The blocks of a reply (Florian, 23-11-2026, three more 28-11-2026): what Claude did,
-// where a thinking session stands, his own points mirrored back, a briefing, what Claude
-// found, what Claude makes of it, what is his to do, and lines for him to confirm.
-// Claude writes them as callouts, `> [!move]`, so in `Threads/` and on GitHub they still
-// read as plain quotes.
-const BLOCK_ALIAS = { you: 'move', yourmove: 'move', mytake: 'take', sofar: 'yours', briefing: 'brief' };
-const BLOCK_TITLE = { move: 'Your move', take: 'My take', found: 'Found', done: 'Done', confirm: 'To confirm', stage: 'Stage', yours: 'So far', brief: 'Briefing' };
 
 // A line to confirm, as its text: its own words, without a list nested under it.
 function lineText(li) {
@@ -326,10 +319,10 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   if (node.tagName === 'A' && node.getAttribute('target') === '_blank') node.setAttribute('rel', 'noopener noreferrer');
 });
 
-export function renderMarkdown(text) {
+export function renderMarkdown(text, { replyBlocks = false } = {}) {
   const el = document.createElement('div');
   el.className = 'md';
-  renderInto(el, text);
+  renderInto(el, replyBlocks ? normalizeReplyBlocks(text) : text);
   return el;
 }
 

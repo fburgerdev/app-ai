@@ -1677,7 +1677,7 @@ function partNodes(threadId, parts, { live = false } = {}) {
     if (part.type === 'tool') { tools.push(part); return; }
     flush(false);
     if (part.type === 'text') {
-      if (part.text.trim()) out.push(renderMarkdown(part.text));
+      if (part.text.trim()) out.push(renderMarkdown(part.text, { replyBlocks: true }));
     } else if (part.type === 'artifact') out.push(artifactCard(threadId, part));
   });
   flush(true);
