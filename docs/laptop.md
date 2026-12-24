@@ -4,11 +4,25 @@ The intended everyday host is the hub. Open the inbox from the laptop and leave 
 on the hub. Take it back explicitly for an exception, then hand it back to the hub.
 Laptop sleep, wake and loss of connectivity should preserve the selected host.
 
-Before the first move, identify the running app-ai checkout and data directory on each
-device. Atlas can report its own inbox on the hub while standalone app-ai still serves
-the current threads on the laptop. Verify the destination profile, private route, data
-repository and provider sign-ins before connecting the two. A configured remote starts
-syncing even before the first handover.
+Both devices run the standalone app-ai checkout. Set `hubHandover: true` in both
+profiles. On the hub, use an empty `remote` and a private bare data repository.
+On the laptop, set `remoteName` to `Hub` and point `dataRepo` to the same repository
+over SSH. A fresh hub waits for an explicit handover. During an exception the hub
+remembers the laptop owns the inbox, including through a restart.
+
+For the staged installation the hub service is `app-ai.service` under `flo@hub`,
+with the checkout at `~/app-ai`, loopback port 4318 and the bare repository at
+`/home/flo/.local/share/app-ai-handover/data.git`. The laptop repository address is
+`flo@hub:/home/flo/.local/share/app-ai-handover/data.git`. When putting the pair into
+service, forward port 4318 privately with
+`ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:4318:127.0.0.1:4318 flo@hub`
+and set the laptop remote to `http://127.0.0.1:4318`. Reopen the tunnel after a
+disconnect. The selected owner survives the interruption.
+
+Activate these laptop settings when ready to sync the live profile. The normal data
+timer can publish as soon as the laptop restarts. Confirm the app's provider sign-ins,
+start the hub service in standby and use the laptop's handover switch for the first move.
+Both hosts check that they received the saved revision before accepting work.
 
 ## Earlier Pi setup
 

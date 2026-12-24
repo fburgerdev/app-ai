@@ -154,8 +154,37 @@ const pruner = createPruner({
 // update waited an hour on 23-11-2026 for a turn the laptop ran.)
 const isBusy = () => store.listThreads().some((t) => t.state === 'working' && !t.held && store.mine(t)) || extraction.extractionStatus().running || cards.cardsStatus().running || Boolean(days.reportsRunning()) || pruner.status().partRunning || anyShipping();
 await link.initLink(config, { busy: () => Boolean(isBusy()) });
+if (config.hubHandover && !config.remote) {
+  app.get('/api/sync/hub', (req, res) => res.json({ protocol: 1, active: !link.hubStandby() }));
+  app.post('/api/sync/hub/activate', async (req, res) => {
+    if (!datasync.dataSyncStatus().enabled) return res.status(503).json({ error: 'Hub data sync is unavailable.' });
+    if (link.hubStandby()) {
+      await datasync.receiveHandover(req.query.revision);
+      link.assignHub(true);
+    }
+    res.json({ ok: true });
+  });
+  app.post('/api/sync/hub/pause', async (req, res) => {
+    if (!datasync.dataSyncStatus().enabled) return res.status(503).json({ error: 'Hub data sync is unavailable.' });
+    link.assignHub(false);
+    await datasync.saveNow('handover');
+    const error = await datasync.notOnGithub();
+    if (error) return res.status(503).json({ error });
+    res.json({ ok: true, revision: await datasync.handoverRevision() });
+  });
+  app.use('/api', (req, res, next) => link.hubStandby() && req.path !== '/health'
+    ? res.status(503).json({ error: 'The laptop owns app-ai.' }) : next());
+}
 app.get('/api/link', (req, res) => res.json(link.status()));
 app.post('/api/link', express.json(), async (req, res) => res.json(await link.choose(req.body?.choice)));
+if (config.hubHandover && config.remote) {
+  app.use('/api', (req, res, next) => {
+    const { active, choice } = link.status();
+    if (choice !== active && !['GET', 'HEAD'].includes(req.method))
+      return res.status(503).json({ error: 'Handover in progress. Try again once it finishes.' });
+    next();
+  });
+}
 // The other computer hands over: take in what it saved, or save what is here.
 app.post('/api/sync/pull', async (req, res) => {
   try { res.json({ ok: true, changed: await datasync.pullNow() }); } catch (err) { res.status(502).json({ error: err.message }); }
@@ -188,7 +217,7 @@ app.get('/api/status', async (req, res) => {
   // to be every 15 seconds whenever the page was open, which made up to 370 saves an hour
   // on GitHub, each of which the Pi took in by reading all its threads again (18-11-2026).
   const saveEvery = locked || l.switching ? 15_000 : Math.max(5, Number(config.statusSaveSeconds) || 60) * 1000;
-  if (!savedAll && !saved.error && Date.now() - lastStatusSave > saveEvery) { lastStatusSave = Date.now(); datasync.saveNow('state').catch(() => {}); }
+  if (link.maySyncPeriodically() && !savedAll && !saved.error && Date.now() - lastStatusSave > saveEvery) { lastStatusSave = Date.now(); datasync.saveNow('state').catch(() => {}); }
   // Unsaved changes only count as "still doing something" while he is leaving: otherwise
   // they are the ordinary state between two saves.
   const doing = busy || l.switching || (locked && !savedAll);
@@ -1243,7 +1272,7 @@ const server = app.listen(config.port, '127.0.0.1', () => {
 });
 
 attachVoice(server, config, allowedHosts);
-datasync.startDataSync();
+datasync.startDataSync(link.maySyncPeriodically);
 startSelfUpdate(config, { busy: () => Boolean(isBusy()) });
 initRepair(config, { send: runner.sendMessage, mayRun: link.mayRunBackground });
 initShip(config);

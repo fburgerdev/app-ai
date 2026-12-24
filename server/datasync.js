@@ -78,6 +78,13 @@ async function fetchOrigin() {
 }
 
 export const dataSyncStatus = () => ({ ...status, repo: config?.dataRepo || '' });
+export const handoverRevision = () => git(DATA_DIR, ['rev-parse', 'HEAD']).then(value => value.trim());
+export async function receiveHandover(revision) {
+  if (!status.enabled || !/^[a-f0-9]{40}$/.test(revision || '')) throw Error('Missing app-ai handover revision.');
+  await pullNow();
+  if (!await gitOk(DATA_DIR, ['merge-base', '--is-ancestor', revision, 'HEAD']))
+    throw Error('The receiving profile did not receive the saved app-ai revision.');
+}
 
 async function hasCommits() {
   return gitOk(DATA_DIR, ['rev-parse', '--verify', 'HEAD']);
@@ -124,11 +131,11 @@ export async function initDataSync(cfg) {
   }
 }
 
-export function startDataSync() {
+export function startDataSync(maySync = () => true) {
   if (!status.enabled || timer) return;
   const every = Math.max(1, Number(config.dataSyncMinutes) || 5) * 60_000;
   // Both ways: what the other computer saved comes in, what changed here goes out.
-  timer = setInterval(() => pullNow().catch(() => {}).then(() => saveNow()).catch(() => {}), every);
+  timer = setInterval(() => { if (maySync()) pullNow().catch(() => {}).then(() => maySync() && saveNow()).catch(() => {}); }, every);
   timer.unref?.();
 }
 

@@ -50,6 +50,18 @@ const LEASE_MS = 3 * 60_000;
 // lost ("went away before it finished") and opened events the laptop had opened already.
 // (`startGraceMs` in config.json; none with the stand-in Claude, so the tests need not wait.)
 let leaseAt = 0;
+let hubActive = false;
+const durable = () => config?.hubHandover === true;
+export const hubStandby = () => durable() && !enabled() && !hubActive;
+export const maySyncPeriodically = () => !durable() || (enabled() ? choice === 'local' && active === 'local' : hubActive);
+export function assignHub(active) {
+  if (!durable() || enabled()) throw Error('This device is not configured as the app-ai hub.');
+  if (!active && isBusy()) throw Error('Waiting for active hub work to finish.');
+  const file = CHOICE_FILE();
+  fs.writeFileSync(file + '.tmp', JSON.stringify({ hubActive: active }), { flush: true });
+  fs.renameSync(file + '.tmp', file);
+  hubActive = active;
+}
 const streams = new Set(); // passed-on requests still open (the live updates)
 
 export const enabled = () => Boolean(config?.remote);
@@ -58,15 +70,21 @@ export const isRemote = () => active === 'remote';
 // Where the choice is kept on this computer.
 const CHOICE_FILE = () => path.join(DATA_DIR, 'link.json');
 function remember() {
-  try { fs.writeFileSync(CHOICE_FILE(), JSON.stringify({ choice, handedOverAt }) + '\n'); } catch (err) { log(`link: could not remember the choice (${err.message})`); }
+  const file = CHOICE_FILE();
+  fs.writeFileSync(file + '.tmp', JSON.stringify({ choice, handedOverAt }) + '\n', { flush: true });
+  fs.renameSync(file + '.tmp', file);
 }
 function recall() {
-  try { return JSON.parse(fs.readFileSync(CHOICE_FILE(), 'utf8')); } catch { return {}; }
+  try { return JSON.parse(fs.readFileSync(CHOICE_FILE(), 'utf8')); } catch (err) {
+    if (durable() && err.code !== 'ENOENT') throw err;
+    return {};
+  }
 }
 function setChoice(next) {
   if (choice === next) return;
+  const previous = choice;
   choice = next;
-  remember();
+  try { remember(); } catch (err) { choice = previous; throw err; }
 }
 
 // Background work (cards, events, sorting threads) runs on one computer only: on the
@@ -126,15 +144,27 @@ function cutOver(to) {
 }
 
 async function toRemote() {
+  if (durable()) {
+    if (!datasync.dataSyncStatus().enabled) throw Error('Configure the shared app-ai data repository first.');
+    const peer = await remoteCall('GET', '/api/sync/hub');
+    if (peer.protocol !== 1) throw Error('The peer is not a prepared app-ai hub.');
+    if (peer.active) {
+      handedOverAt = Date.now();
+      remember();
+      cutOver('remote');
+      return;
+    }
+  }
   // The laptop's threads go to GitHub and the Pi takes them in, before anything moves.
   step = 'Saving to GitHub';
   await datasync.saveNow('handover');
   const unsaved = await datasync.notOnGithub();
   if (unsaved) throw new Error(`could not save to GitHub first (${unsaved})`);
   step = `${config.remoteName} takes everything in`;
-  await remoteCall('POST', '/api/sync/pull', { timeout: 120_000 });
+  if (!durable()) await remoteCall('POST', '/api/sync/pull', { timeout: 120_000 });
   // The Pi does the background work from now on.
-  await remoteCall('POST', '/api/sync/lease?release=1', { timeout: 10_000 }).catch(() => {});
+  if (durable()) await remoteCall('POST', '/api/sync/hub/activate?revision=' + await datasync.handoverRevision(), { timeout: 120_000 });
+  else await remoteCall('POST', '/api/sync/lease?release=1', { timeout: 10_000 }).catch(() => {});
   step = '';
   handedOverAt = Date.now();
   cutOver('remote');
@@ -142,6 +172,17 @@ async function toRemote() {
 }
 
 async function toLocal() {
+  if (durable()) {
+    if (!datasync.dataSyncStatus().enabled) throw Error('Configure the shared app-ai data repository first.');
+    step = 'Waiting for the hub to save';
+    const saved = await remoteCall('POST', '/api/sync/hub/pause', { timeout: 120_000 });
+    await datasync.receiveHandover(saved.revision);
+    handedOverAt = 0;
+    remember();
+    cutOver('local');
+    step = '';
+    return;
+  }
   step = `${config.remoteName} saves to GitHub`;
   if (online) await remoteCall('POST', '/api/sync/push', { timeout: 120_000 }).catch((err) => log(`link: ${config.remoteName} could not save first: ${err.message}`));
   step = 'Taking everything in';
@@ -164,6 +205,7 @@ async function settle() {
     return;
   }
   if (want === 'remote' && !online) {
+    if (durable()) { setNote('Waiting for the hub to reconnect.'); return; }
     // Not handed over yet, and the Pi is off: no handing over to a Pi that is off. One
     // missed answer is not "off": only two in a row give up.
     if (misses < 2) return;
@@ -179,7 +221,7 @@ async function settle() {
   } catch (err) {
     step = '';
     setNote(`Staying on ${active === 'remote' ? config.remoteName : config.localName}: ${err.message}`);
-    if (want === 'remote') setChoice('local');
+    if (want === 'remote' && !durable()) setChoice('local');
   } finally {
     switching = false;
   }
@@ -195,7 +237,7 @@ async function tick() {
     await ping();
     await settle();
     // Doing the work here: the Pi leaves the background work to the laptop.
-    if (online && active === 'local' && choice === 'local') remoteCall('POST', '/api/sync/lease', { timeout: 10_000 }).catch(() => {});
+    if (!durable() && online && active === 'local' && choice === 'local') remoteCall('POST', '/api/sync/lease', { timeout: 10_000 }).catch(() => {});
   } finally { ticking = false; lastTick = Date.now(); }
 }
 
@@ -207,6 +249,7 @@ export async function remoteSave() {
 }
 
 export function choose(next) {
+  if (durable() && (switching || choice !== active)) return Promise.resolve(status());
   setChoice(next === 'remote' ? 'remote' : 'local');
   note = '';
   if ((choice === 'remote') !== (active === 'remote')) step = choice === 'remote' ? 'Starting the handover' : 'Taking everything back';
@@ -218,10 +261,12 @@ export function choose(next) {
 export async function initLink(cfg, { busy }) {
   config = cfg;
   isBusy = busy;
+  if (durable()) gate.alsoWhen(() => hubStandby() || (enabled() && (choice !== 'local' || active !== 'local')) ? 'handover' : '');
   // A handover he asked for locks this computer until it has gone through: what is sent
   // meanwhile waits, and the Pi starts it once it has taken over (Florian, 23-11-2026).
   gate.alsoWhen(() => (enabled() && choice === 'remote' && active === 'local' ? 'handover' : ''));
   if (!enabled()) {
+    if (durable()) { hubActive = recall().hubActive === true; return; }
     const grace = Number(cfg.startGraceMs ?? (cfg.fake ? 0 : 45_000));
     if (grace > 0) leaseAt = Date.now() - LEASE_MS + grace;
     return;
@@ -229,19 +274,20 @@ export async function initLink(cfg, { busy }) {
   // Handed over before the app stopped: still handed over. The laptop did nothing since,
   // so the page goes straight to the Pi.
   const kept = recall();
+  if (durable() && kept.handedOverAt) { handedOverAt = kept.handedOverAt; active = 'remote'; }
   if (kept.choice === 'remote') {
     choice = 'remote';
     if (kept.handedOverAt) { handedOverAt = kept.handedOverAt; active = 'remote'; }
     log(`link: ${kept.handedOverAt ? 'still handed over to' : 'handing over to'} ${config.remoteName}, as before the restart`);
   } else log(`link: ${config.localName} does the work; ${config.remoteName} is ${config.remote}`);
   // Starting up: whatever the Pi has that is not on GitHub yet comes over first.
-  ping().then(async (up) => {
+  if (!durable()) ping().then(async (up) => {
     if (!up) return;
     await remoteCall('POST', '/api/sync/push', { timeout: 120_000 }).catch(() => {});
     await datasync.pullNow().catch(() => {});
   });
   // What the laptop saves, the Pi takes in straight away, so the phone is not behind.
-  datasync.onPushed(() => { if (online && active === 'local') remoteCall('POST', '/api/sync/pull', { timeout: 120_000 }).catch(() => {}); });
+  if (!durable()) datasync.onPushed(() => { if (online && active === 'local') remoteCall('POST', '/api/sync/pull', { timeout: 120_000 }).catch(() => {}); });
   const timer = setInterval(tick, Math.max(1, Number(config.remoteCheckSeconds) || 15) * 1000);
   timer.unref?.();
   // A handover waiting for Claude goes ahead as soon as Claude has finished.

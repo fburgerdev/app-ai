@@ -197,3 +197,31 @@ test('the background work runs on one side only; the status says when the laptop
   assert.equal(during.stage, 'busy');
   assert.equal(during.busy.threads[0].id, t.id);
 });
+
+test('hub ownership survives restarts and returns only on request', async () => {
+  await Promise.all([stop('pi'), stop('laptop')]);
+  const laptopConfig = { hubHandover: true, remote: pi, remoteName: 'Hub', remoteCheckSeconds: 1 };
+  start('hub', piPort, { hubHandover: true });
+  start('controller', lapPort, laptopConfig);
+  await Promise.all([up(pi), up(lap)]);
+  assert.equal((await call(pi, 'GET', '/api/state')).status, 503);
+  await call(lap, 'POST', '/api/link', { choice: 'remote' });
+  await linkIs('remote');
+  const work = (await call(lap, 'POST', '/api/threads', { text: 'Work from the hub' })).data.thread;
+  await answered(pi, work.id, 1);
+  await stop('controller');
+  await stop('hub');
+  start('hub', piPort, { hubHandover: true });
+  await up(pi);
+  assert.equal((await thread(pi, work.id)).thread.id, work.id);
+  start('controller', lapPort, laptopConfig);
+  await up(lap);
+  await linkIs('remote');
+  await call(lap, 'POST', '/api/link', { choice: 'local' });
+  await linkIs('local');
+  assert.equal((await thread(lap, work.id)).thread.id, work.id);
+  await stop('hub');
+  start('hub', piPort, { hubHandover: true });
+  await up(pi);
+  assert.equal((await call(pi, 'GET', '/api/state')).status, 503);
+});
