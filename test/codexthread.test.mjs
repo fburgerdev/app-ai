@@ -193,7 +193,7 @@ test('a ChatGPT button works in ordinary, filing and stack threads', () => {
   assert.equal(c.provider, undefined, 'an unknown AI is Claude');
   const tiers = allTiers([q, c]);
   assert.equal(tiers[q.id].provider, 'codex');
-  assert.match(tiers[q.id].about, /ChatGPT Astra/);
+  assert.match(tiers[q.id].about, /ChatGPT Sol/);
   assert.equal(threadProvider(tiers[q.id], { kind: 'thread' }), 'codex');
   assert.equal(threadProvider(tiers[c.id], { kind: 'thread' }), 'claude');
   assert.equal(threadProvider(tiers[q.id], { filesItself: true }), 'codex');
