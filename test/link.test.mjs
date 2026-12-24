@@ -72,7 +72,7 @@ test('the laptop does the work; the Pi hears about what it saves', async () => {
   assert.equal(l.enabled, true);
   assert.equal(l.active, 'local');
   assert.equal((await call(pi, 'GET', '/api/link')).data.enabled, false, 'the Pi has no switch');
-  first = (await call(lap, 'POST', '/api/threads', { text: 'Started on the laptop' })).data.thread;
+  first = (await call(lap, 'POST', '/api/threads', { text: 'Please draft a mail to the office' })).data.thread;
   await answered(lap, first.id, 1);
   assert.ok(fs.existsSync(path.join(dir, 'laptop', 'threads', first.id)));
   assert.ok(!(await threads(pi)).some((t) => t.id === first.id), 'not on the Pi yet');
@@ -81,8 +81,9 @@ test('the laptop does the work; the Pi hears about what it saves', async () => {
 });
 
 test('handing over: everything moves to the Pi and the page is passed on', async () => {
+  const [draft] = (await thread(lap, first.id)).artifacts;
+  const artifact = path.join('threads', first.id, 'artifacts', draft.name);
   await call(lap, 'POST', `/api/threads/${first.id}/messages`, { text: 'Last thing before the laptop sleeps' });
-  await answered(lap, first.id, 2);
   await call(lap, 'POST', '/api/link', { choice: 'remote' });
   const l = await linkIs('remote');
   assert.equal(l.step, '');
@@ -91,6 +92,8 @@ test('handing over: everything moves to the Pi and the page is passed on', async
   const st = await until(async () => { const x = (await call(lap, 'GET', '/api/status')).data; return x.stage === 'safe' ? x : null; }, 'handed over: the laptop can sleep');
   assert.equal(st.locked, true);
   assert.equal((await thread(pi, first.id)).messages.length, 4, 'the Pi has the whole conversation');
+  const draftText = host => fs.readFileSync(path.join(dir, host, artifact), 'utf8').replace(/\r\n/g, '\n');
+  assert.equal(draftText('pi'), draftText('laptop'));
   await call(lap, 'POST', `/api/threads/${first.id}/messages`, { text: 'Now through the Pi' });
   await answered(pi, first.id, 3);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'laptop', 'threads', first.id, 'thread.json'), 'utf8')).messageCount, 4, 'the laptop rests');
@@ -193,4 +196,32 @@ test('the background work runs on one side only; the status says when the laptop
   const during = await until(async () => { const x = (await call(lap, 'GET', '/api/status')).data; return x.busy.threads.length ? x : null; }, 'busy seen', 5000);
   assert.equal(during.stage, 'busy');
   assert.equal(during.busy.threads[0].id, t.id);
+});
+
+test('hub ownership survives restarts and returns only on request', async () => {
+  await Promise.all([stop('pi'), stop('laptop')]);
+  const laptopConfig = { hubHandover: true, remote: pi, remoteName: 'Hub', remoteCheckSeconds: 1 };
+  start('hub', piPort, { hubHandover: true });
+  start('controller', lapPort, laptopConfig);
+  await Promise.all([up(pi), up(lap)]);
+  assert.equal((await call(pi, 'GET', '/api/state')).status, 503);
+  await call(lap, 'POST', '/api/link', { choice: 'remote' });
+  await linkIs('remote');
+  const work = (await call(lap, 'POST', '/api/threads', { text: 'Work from the hub' })).data.thread;
+  await answered(pi, work.id, 1);
+  await stop('controller');
+  await stop('hub');
+  start('hub', piPort, { hubHandover: true });
+  await up(pi);
+  assert.equal((await thread(pi, work.id)).thread.id, work.id);
+  start('controller', lapPort, laptopConfig);
+  await up(lap);
+  await linkIs('remote');
+  await call(lap, 'POST', '/api/link', { choice: 'local' });
+  await linkIs('local');
+  assert.equal((await thread(lap, work.id)).thread.id, work.id);
+  await stop('hub');
+  start('hub', piPort, { hubHandover: true });
+  await up(pi);
+  assert.equal((await call(pi, 'GET', '/api/state')).status, 503);
 });
