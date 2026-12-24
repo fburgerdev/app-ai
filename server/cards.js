@@ -180,7 +180,8 @@ function startWork(card, text, lead) {
 
 export async function makeCards({ cards: wantCards = true } = {}) {
   if (running) return cardsStatus();
-  if (limitedUntil()) return cardsStatus(); // the usage limit is on: this round is skipped
+  const state = getState();
+  if (state.automaticProvider === 'claude' && limitedUntil()) return cardsStatus();
   if (!brain.brainStatus().ready) throw new Error('The brain is not cloned yet.');
   running = true;
   if (wantCards) lastRun = Date.now();
@@ -194,7 +195,6 @@ export async function makeCards({ cards: wantCards = true } = {}) {
     await brain.refresh();
     const made = [...readCardLog().filter((e) => !oldPrep(e)).map((e) => `- ${e.key} (${e.outcome}${e.reason ? `; he wrote: ${e.reason}` : ''}): ${e.title}`), ...openCards().map((t) => `- ${t.card.key} (waiting for him now): ${t.title}`)];
     const profile = (readPad('profile') || '').trim();
-    const state = getState();
     const result = await runAgent({
       prompt: readPrompt('cards.md', {
         today: todayLine(),
@@ -207,6 +207,7 @@ export async function makeCards({ cards: wantCards = true } = {}) {
       }),
       cwd: brain.brainDir(),
       systemAppend: 'You are running inside Florian\'s inbox app as its card run. The run\'s instructions are in the user message.',
+      provider: state.automaticProvider,
       model: state.model,
       effort: state.effort,
       mode: 'thread',

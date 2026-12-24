@@ -1,6 +1,6 @@
 {
-  "name": "Dot",
-  "short_name": "Dot",
+  "name": "app-ai",
+  "short_name": "app-ai",
   "description": "Threads with Claude that you steer by feedback.",
   "start_url": "/",
   "display": "standalone",

@@ -34,7 +34,7 @@ export const TIER_NAMES = ['cheap', 'low', 'default', 'high', 'extra'];
 const QUICK_ID = /^my-[a-z0-9]{1,10}$/;
 const MODEL_NAMES = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
 // The same four steps on ChatGPT (providers/codex.js): a button can run on either.
-const CHATGPT_NAMES = { haiku: 'ChatGPT Luna', sonnet: 'ChatGPT Sol', opus: 'ChatGPT Astra', fable: 'ChatGPT Astra' };
+const CHATGPT_NAMES = { haiku: 'ChatGPT Luna', sonnet: 'ChatGPT Terra', opus: 'ChatGPT Sol', fable: 'ChatGPT Astra' };
 export const THREAD_PROVIDERS = ['claude', 'codex'];
 const modelName = (model, provider) => (provider === 'codex' ? CHATGPT_NAMES : MODEL_NAMES)[model];
 let quickSeq = 0;

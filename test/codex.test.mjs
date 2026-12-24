@@ -98,7 +98,7 @@ test('the automatic provider routes brain updates and small jobs', async () => {
   assert.equal(chooseProvider({ mode: 'plain', background: 'claude' }).name, 'claude');
   assert.equal(chooseProvider({ mode: 'thread', provider: 'codex' }).name, 'codex', 'a turn that names one gets it');
   assert.equal(codex.effortFor('fable', 'high'), 'xhigh');
-  assert.equal(codex.modelFor('opus'), 'gpt-6.2-astra');
+  assert.deepEqual(['sonnet', 'opus', 'fable'].map(codex.modelFor), ['gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.3-astra']);
 });
 
 test('runAgent sends small jobs to ChatGPT when set, and to Claude when ChatGPT cannot run here', { skip }, async () => {

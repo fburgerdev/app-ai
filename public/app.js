@@ -1201,7 +1201,7 @@ function renderRail() {
   els.openInbox.title = `${n} waiting${busy ? `, Claude is working on ${busy}` : ''}. Hold Alt, Alt L, or move the pointer to the left edge.`;
   numberQueue();
   // No count in the title or on the taskbar icon: there is always something waiting.
-  document.title = 'Dot';
+  document.title = 'app-ai';
 }
 
 // On a phone, putting the cursor in the reply box brings up the keyboard over what you
@@ -3636,7 +3636,7 @@ function lookFields() {
 const MODEL_LABELS = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
 // The same four steps on ChatGPT (server/state.js); a button runs on Claude or on ChatGPT
 // (Florian's yes, 01-12-2026).
-const CHATGPT_LABELS = { haiku: 'Luna', sonnet: 'Sol', opus: 'Astra', fable: 'Astra' };
+const CHATGPT_LABELS = { haiku: 'Luna', sonnet: 'Terra', opus: 'Sol', fable: 'Astra' };
 const PAIRED_MODELS = Object.fromEntries(Object.keys(MODEL_LABELS).map(key => [key, `${MODEL_LABELS[key]} / ${CHATGPT_LABELS[key]}`]));
 const PROVIDER_LABELS = { claude: 'Claude', codex: 'ChatGPT' };
 function tierFields() {
