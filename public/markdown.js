@@ -286,12 +286,20 @@ function decorate(root) {
     if (BLOCK_TITLE[kind]) quote.classList.add('block');
     const title = document.createElement('div');
     title.className = 'callout-title';
-    title.textContent = m[3] || BLOCK_TITLE[kind] || kind.charAt(0).toUpperCase() + kind.slice(1);
-    if (m[3]?.trim().split(/\s+/).length > 8) title.classList.add('long-title');
+    let label = m[3].trim();
+    const misplacedBody = Object.hasOwn(BLOCK_TITLE, kind) && label.split(/\s+/).length > 8;
+    if (misplacedBody) {
+      // Keep the rendered inline Markdown when a reply puts prose beside the marker.
+      const body = document.createElement('p');
+      body.innerHTML = firstLine.replace(/\[!\w+\][+-]?\s*/i, '');
+      first.before(body);
+      label = '';
+    }
+    title.textContent = label || BLOCK_TITLE[kind] || kind.charAt(0).toUpperCase() + kind.slice(1);
     const rest = lines.slice(1).join('<br>');
     if (rest.trim()) first.innerHTML = rest;
     else first.remove();
-    if (kind === 'done') { foldDone(quote, m[3] || '', m[2] === '+'); continue; }
+    if (kind === 'done') { foldDone(quote, label, misplacedBody || m[2] === '+'); continue; }
     quote.prepend(title);
     if (kind === 'confirm') confirmLines(quote);
     if (kind === 'move') askLines(quote);
