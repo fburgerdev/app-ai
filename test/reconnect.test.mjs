@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+test('closed live feed retries without duplicating native retries or resetting selection', async () => {
+  const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const sources = [], timers = [];
+  let refreshed = 0;
+  class EventSource {
+    static CLOSED = 2;
+    constructor() { sources.push(this); }
+    addEventListener() {}
+    close() {}
+  }
+  const noop = () => {};
+  const context = {
+    EventSource, setTimeout: fn => timers.push(fn),
+    S: { current: 'selected', threads: new Map([['selected', {}]]) },
+    refreshThread: () => refreshed++, load: noop, loadProjects: noop,
+    connLost: noop, connBack: noop, checkStatus: noop, onThread: noop,
+    onThreadDeleted: noop, onMessage: noop, onLive: noop, onArtifacts: noop,
+    setBrain: noop, onReports: noop,
+  };
+  vm.runInNewContext(app.slice(app.indexOf('function connect('), app.indexOf('async function load()')) + '\nconnect(true);', context);
+  sources[0].readyState = 0;
+  sources[0].onerror();
+  assert.equal(timers.length, 0);
+  for (const i of [0, 1]) {
+    sources[i].readyState = EventSource.CLOSED;
+    sources[i].onerror();
+    assert.equal(timers.length, 1);
+    timers.shift()();
+  }
+  await sources[2].onopen();
+  assert.equal(refreshed, 1);
+});
+
+test('one missed probe stays online and a truncated feed reaches the browser', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-reconnect-'));
+  process.env.APP_AI_DATA = dir;
+  fs.writeFileSync(path.join(dir, 'link.json'), JSON.stringify({ choice: 'remote', handedOverAt: 1 }));
+  const link = await import('../server/link.js');
+  let probes = 0, stream;
+  const hub = http.createServer((req, res) => {
+    if (req.url === '/api/health') {
+      res.end(JSON.stringify({ ok: ++probes !== 2 }));
+    } else {
+      stream = res;
+      res.write('retry: 1500\n\n');
+    }
+  });
+  const laptop = http.createServer((req, res) => {
+    req.originalUrl = req.url;
+    link.passOn(req, res);
+  });
+  t.after(() => {
+    for (const server of [laptop, hub]) { server.close(); server.closeAllConnections(); }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const listen = async server => {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    return 'http://127.0.0.1:' + server.address().port;
+  };
+  const url = await listen(laptop);
+  await link.initLink({ remote: await listen(hub), hubHandover: true, remoteCheckSeconds: 1 }, { busy: () => false });
+  for (let i = 0; i < 100 && probes < 3; i++) {
+    await sleep(50);
+    if (probes >= 2) assert.equal(link.status().online, true);
+  }
+  assert.ok(probes >= 3);
+  assert.equal(link.status().active, 'remote');
+  const response = await fetch(url + '/api/events', { signal: AbortSignal.timeout(3000) });
+  stream.destroy();
+  await assert.rejects(response.text(), /terminated|socket|aborted/i);
+});

@@ -4372,6 +4372,9 @@ function renderStatus() {
   } else if (l.enabled && l.step && onPi) {
     tone = 'ready';
     text = `Taking everything back: ${l.step.toLowerCase()}…`;
+  } else if (onPi && !l.checkedAt && !l.online) {
+    tone = 'ready';
+    text = `Checking the connection to ${pi}…`;
   } else if (onPi && !l.online) {
     // Handed over, and the server does not answer: it stays handed over until he takes
     // it back, so the row says so and offers it.
@@ -5317,7 +5320,7 @@ function connBack() {
   renderConn();
 }
 
-function connect() {
+function connect(started = false) {
   const source = new EventSource('/api/events');
   const on = (name, fn) => source.addEventListener(name, (e) => fn(JSON.parse(e.data)));
   on('thread', onThread);
@@ -5342,8 +5345,17 @@ function connect() {
   on('update', (u) => { updateNow = { ...updateNow, ...u }; renderUpdate(); checkUpdate(); });
   // The page listens first and reads the state second, so nothing that happens in
   // between is missed. After a lost connection it reads the state again.
-  let started = false;
-  source.onerror = () => { connLost(); checkStatus(); };
+  source.onerror = () => {
+    connLost();
+    checkStatus();
+    // A proxy 502 can permanently close EventSource. Preserve the selected
+    // thread and timers, and leave normal retries to the browser.
+    if (source.readyState === EventSource.CLOSED) {
+      source.onerror = null;
+      source.close();
+      setTimeout(() => connect(started), 2000);
+    }
+  };
   source.onopen = async () => {
     connBack();
     const before = S.connections?.app?.commit;

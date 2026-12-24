@@ -127,7 +127,16 @@ async function remoteCall(method, route, { timeout = 5000 } = {}) {
 }
 
 async function ping() {
-  try { online = Boolean((await remoteCall('GET', '/api/health', { timeout: 4000 })).ok); } catch { online = false; }
+  const probe = async () => {
+    try { return Boolean((await remoteCall('GET', '/api/health', { timeout: 4000 })).ok); }
+    catch { return false; }
+  };
+  let ok = await probe();
+  if (!ok && durable() && online) {
+    await new Promise(resolve => setTimeout(resolve, 750));
+    ok = await probe();
+  }
+  online = ok;
   checkedAt = Date.now();
   misses = online ? 0 : misses + 1;
   return online;
@@ -288,6 +297,10 @@ export async function initLink(cfg, { busy }) {
   });
   // What the laptop saves, the Pi takes in straight away, so the phone is not behind.
   if (!durable()) datasync.onPushed(() => { if (online && active === 'local') remoteCall('POST', '/api/sync/pull', { timeout: 120_000 }).catch(() => {}); });
+  if (durable()) {
+    tick();
+    setInterval(() => { if (!online) tick(); }, 3000).unref?.();
+  }
   const timer = setInterval(tick, Math.max(1, Number(config.remoteCheckSeconds) || 15) * 1000);
   timer.unref?.();
   // A handover waiting for Claude goes ahead as soon as Claude has finished.
@@ -305,7 +318,11 @@ export function passOn(req, res) {
   const out = lib.request(target, { method: req.method, headers }, (back) => {
     res.writeHead(back.statusCode || 502, back.headers);
     back.pipe(res);
-    back.on('close', () => streams.delete(out));
+    back.on('close', () => {
+      streams.delete(out);
+      // Propagate truncated streams so the browser knows to reconnect.
+      if (!back.complete) res.destroy();
+    });
   });
   streams.add(out);
   out.on('error', (err) => {
