@@ -287,6 +287,7 @@ function decorate(root) {
     const title = document.createElement('div');
     title.className = 'callout-title';
     title.textContent = m[3] || BLOCK_TITLE[kind] || kind.charAt(0).toUpperCase() + kind.slice(1);
+    if (m[3]?.trim().split(/\s+/).length > 8) title.classList.add('long-title');
     const rest = lines.slice(1).join('<br>');
     if (rest.trim()) first.innerHTML = rest;
     else first.remove();

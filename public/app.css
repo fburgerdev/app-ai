@@ -832,6 +832,7 @@ a.wikilink-path code { color: var(--work); text-decoration: underline dashed rgb
    side and a coloured label, all in pastel, so a day of replies stays quiet. */
 .md .block { border-radius: 0; background: none; border-left: 1px solid var(--b); padding: 0.1em 0 0.1em 0.9em; margin: 0 0 1em; color: var(--read); }
 .md .block .callout-title { font: 700 0.72em/1.4 var(--sans); text-transform: uppercase; letter-spacing: 0.08em; color: var(--b); margin-bottom: 0.25em; }
+.md .block .callout-title.long-title { font-weight: 500; text-transform: none; letter-spacing: normal; }
 .md .callout-move, .md .callout-confirm { --b: color-mix(in srgb, var(--you) 72%, var(--read)); }
 .md .callout-take { --b: color-mix(in srgb, var(--work) 72%, var(--read)); }
 .md .callout-found { --b: var(--sea); }
