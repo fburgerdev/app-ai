@@ -9,8 +9,9 @@ import os from 'node:os';
 import path from 'node:path';
 import * as codex from '../server/providers/codex.js';
 import { chooseProvider, setStandIn } from '../server/providers/index.js';
-import { runAgent } from '../server/agent.js';
-import { setState } from '../server/state.js';
+import { automaticJobLimited, runAgent } from '../server/agent.js';
+import { noteLimit } from '../server/limits.js';
+import { getState, setState } from '../server/state.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-codex-'));
 const bin = path.join(dir, 'codex');
@@ -88,12 +89,42 @@ test('a limit and a missing sign-in are said plainly and mark Codex unavailable'
   codex.forgetLoginStatus();
 });
 
+test('opportunity runs and daily reports can use ChatGPT during a Claude hold', async () => {
+  const calls = [];
+  const previous = getState();
+  setStandIn('codex', { ...codex, run: async p => {
+    calls.push(p.usageKind);
+    return { text: 'ready', error: '', aborted: false };
+  } });
+  try {
+    noteLimit({ until: Date.now() + 60000 });
+    setState({ followChat: false, background: 'claude' });
+    assert.equal(automaticJobLimited('thread'), true);
+    setState({ background: 'codex' });
+    assert.equal(automaticJobLimited('thread'), false);
+    assert.equal(automaticJobLimited('plain'), false);
+    assert.equal((await runAgent({ mode: 'thread', usageKind: 'cards' })).provider, 'codex');
+    assert.deepEqual(calls, ['cards']);
+    setStandIn('codex', { ...codex, run: async () => ({
+      unavailable: true, sessionId: 'started', error: 'limit reached', aborted: false,
+    }) });
+    const partial = await runAgent({ mode: 'thread', usageKind: 'cards' });
+    assert.equal(partial.provider, 'codex');
+    assert.equal(partial.sessionId, 'started');
+  } finally {
+    setStandIn('codex', null);
+    noteLimit(null);
+    setState({ background: previous.background, followChat: previous.followChat });
+  }
+});
+
 test('the automatic provider routes brain updates and small jobs', async () => {
   assert.equal(setState({ followChat: true, background: 'claude', lastChatProvider: 'codex' }).automaticProvider, 'codex');
   assert.equal(setState({ followChat: false }).automaticProvider, 'claude');
   assert.deepEqual(chooseProvider({ mode: 'plain', background: 'codex' }), { name: 'codex', chosen: true });
   assert.deepEqual(chooseProvider({ mode: 'lookup', background: 'codex' }), { name: 'codex', chosen: true });
-  assert.equal(chooseProvider({ mode: 'thread', background: 'codex' }).name, 'claude');
+  assert.equal(chooseProvider({ mode: 'thread', background: 'codex' }).name, 'codex');
+  assert.equal(chooseProvider({ mode: 'thread', background: 'codex', provider: 'claude' }).name, 'claude');
   assert.equal(chooseProvider({ mode: 'extract', background: 'codex' }).name, 'codex');
   assert.equal(chooseProvider({ mode: 'plain', background: 'claude' }).name, 'claude');
   assert.equal(chooseProvider({ mode: 'thread', provider: 'codex' }).name, 'codex', 'a turn that names one gets it');
@@ -118,7 +149,7 @@ test('runAgent sends small jobs to ChatGPT when set, and to Claude when ChatGPT 
     assert.deepEqual(claudeRuns, ['plain']);
 
     await runAgent({ mode: 'thread', prompt: 'x' });
-    assert.deepEqual(claudeRuns, ['plain', 'thread'], 'threads stay on Claude');
+    assert.deepEqual(claudeRuns, ['plain', 'thread'], 'signed-out automatic thread falls back');
 
     setState({ background: 'claude' });
     delete process.env.FAKE_CODEX;
