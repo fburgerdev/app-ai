@@ -65,7 +65,7 @@ speech.initSpeech(config);
 queue.initQueue(config);
 cards.initCards(config);
 initWorkFiles({ log });
-await datasync.initDataSync(config);
+await datasync.initDataSync(config, { restore: !link.startsAsBridge(config) });
 // Threads are loaded after the data repo had its chance to restore them.
 store.loadThreads();
 // When the other computer's state comes in later, everything kept in memory is read again.

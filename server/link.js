@@ -29,6 +29,7 @@ import { DATA_DIR, log } from './config.js';
 import * as datasync from './datasync.js';
 import { events } from './store.js';
 import * as gate from './gate.js';
+import { bridgePage } from './bridge-page.js';
 
 let config;
 let isBusy = () => false;
@@ -76,12 +77,13 @@ function remember() {
   fs.writeFileSync(file + '.tmp', JSON.stringify({ choice, handedOverAt }) + '\n', { flush: true });
   fs.renameSync(file + '.tmp', file);
 }
-function recall() {
+function recall(strict = durable()) {
   try { return JSON.parse(fs.readFileSync(CHOICE_FILE(), 'utf8')); } catch (err) {
-    if (durable() && err.code !== 'ENOENT') throw err;
+    if (strict && err.code !== 'ENOENT') throw err;
     return {};
   }
 }
+export const startsAsBridge = (cfg) => Boolean(cfg.hubHandover && cfg.remote && recall(true).handedOverAt);
 function setChoice(next) {
   if (choice === next) return;
   const previous = choice;
@@ -323,7 +325,11 @@ function upstream(req) {
 export function passOn(req, res) {
   const { target, headers, lib } = upstream(req);
   delete headers.connection;
+  const page = durable() && req.method === 'GET' && /(?:^|,|\s)text\/html\b/.test(headers.accept || '');
+  const liveFeed = target.pathname.endsWith('/api/events');
   const out = lib.request(target, { method: req.method, headers }, (back) => {
+    clearTimeout(deadline);
+    if (liveFeed) back.setTimeout(45_000, () => back.destroy());
     res.writeHead(back.statusCode || 502, back.headers);
     back.pipe(res);
     back.on('close', () => {
@@ -332,11 +338,15 @@ export function passOn(req, res) {
       if (!back.complete) res.destroy();
     });
   });
+  const deadline = page || liveFeed ? setTimeout(() => out.destroy(new Error('Hub did not send response headers')), 4000) : null;
+  deadline?.unref();
   streams.add(out);
+  out.on('close', () => clearTimeout(deadline));
   out.on('error', (err) => {
     streams.delete(out);
     if (res.headersSent) { res.destroy(); return; }
-    res.status(502).json({ error: `${config.remoteName} did not answer (${err.code || err.message}). Checking whether it is still there…` });
+    if (page) res.status(502).set('Cache-Control', 'no-store').type('html').send(bridgePage);
+    else res.status(502).json({ error: `${config.remoteName} did not answer (${err.code || err.message}). Checking whether it is still there…` });
     tick();
   });
   res.on('close', () => { if (!res.writableEnded) out.destroy(); streams.delete(out); });
