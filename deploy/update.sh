@@ -13,7 +13,12 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-PORT="${APP_AI_PORT:-4317}"
+PORT="${APP_AI_PORT:-$(node --input-type=module -e '
+  import fs from "node:fs";
+  import { CONFIG_FILE } from "./server/config.js";
+  try { console.log(JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8")).port || 4317); }
+  catch (err) { if (err.code !== "ENOENT") throw err; console.log(4317); }
+')}" || exit 1
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/app-ai-update"
 mkdir -p "$STATE"
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S')  $*" | tee -a "$STATE/update.log"; }

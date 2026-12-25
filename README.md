@@ -94,7 +94,7 @@ Only the first row is required. Everything else adds one feature and can be left
 |---|---|---|
 | **The app itself** (threads, queue, brain update) | Node 20+ and Git; a Claude subscription, signed in once with `npm run login`; a vault repo on GitHub you can push to, set as `brainRepo` in `config.json` | below |
 | Threads and state kept on GitHub, and taken over by another computer | A second, private repo as `dataRepo` (leave it empty to keep everything local) | [manual: state](docs/manual.md#where-things-are-and-how-the-state-is-saved) |
-| The app starting with Windows and updating itself | Double-click `deploy\windows\install-autostart.cmd` once | [laptop.md](docs/laptop.md) |
+| Start the app automatically on Windows or Linux | Run the installer in `deploy/windows` or `deploy/linux` | [laptop.md](docs/laptop.md#autostart) |
 | Gmail and Calendar (mail cards that send, events, mail threads) | Your own Google Cloud OAuth client, about 10 minutes, free | [google.md](docs/google.md) |
 | The app on your phone, and the Talk page with speech | Tailscale on both devices, plus `tailscale serve` and `allowedHosts` (speech needs https) | [pi.md](docs/pi.md#without-a-pi-reaching-the-laptop-from-the-phone) |
 | Work going on while the laptop sleeps | A Raspberry Pi 4/5 (64-bit) with Tailscale, the systemd units in `deploy/`, and `remote` in the laptop's config | [pi.md](docs/pi.md), [laptop.md](docs/laptop.md) |
@@ -148,7 +148,7 @@ Be warned that the prompts in `prompts/` are written for one person and use his 
 server/     the app: runner, queue, cards, brain update, mail, repos, sync, voice
 public/     the page (index.html, app.js) and the Talk page (walk.html, walk.js)
 prompts/    the instructions for each kind of Claude run
-deploy/     systemd units and the update script for the Pi, autostart for Windows
+deploy/     autostart for Windows and Linux, systemd units and the Linux updater
 scripts/    login, demo, read-log viewer
 test/       node --test suites, run against a stand-in Claude
 docs/       the guides above

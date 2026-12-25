@@ -25,7 +25,7 @@ Claude has no tool for saving drafts, sending mail, deleting anything or invitin
    ```json
    "google": { "clientId": "….apps.googleusercontent.com", "clientSecret": "…" }
    ```
-7. Restart the app. Open **Settings** (top right) → **Connections** and press **Connect Google**. Sign in with the account that holds your mail (if you have several, the one the others forward into).
+7. Restart the app. To connect the hub through the laptop, put the credentials in the hub’s config and hand over first. Then open **Settings** (top right) → **Connections** and press **Connect Google**. Sign in with the account that holds your mail (if you have several, the one the others forward into).
 8. Google shows a warning that the app is not verified. That is expected for your own project: choose "Advanced" → "Go to … (unsafe)", then tick every permission Google lists (mail, drafts, managing mail, calendar entries).
 
 Connections now shows "connected". Every new turn in every thread can use mail and calendar.
@@ -33,6 +33,7 @@ Connections now shows "connected". Every new turn in every thread can use mail a
 ## Good to know
 
 - The sign-in is kept in `google-token.json` in the app's data folder. "Disconnect" in Connections deletes it. To withdraw access on Google's side as well: https://myaccount.google.com/permissions.
+- After handover, the laptop bridge forwards both the start of sign-in and the callback to the active host. The browser returns to `http://localhost:4317` by default, and the active host saves the token. If the bridge uses a different address, set `google.bridgeOrigin` on the active host to that browser origin and register its `/auth/google/callback` URI in Google Cloud. When you open the hub directly, register the callback for the address you open it at.
 - A mail is a file in its thread. You can edit it there, and every version is kept, yours and Claude's.
 - If a thread reports that Google refused the sign-in, connect again in Connections.
 - A sign-in from before 17-11-2026 cannot archive. Connections then shows **Connect Google again**; press it and allow everything.

@@ -189,6 +189,7 @@ const DEFAULTS = {
   google: {
     clientId: '',
     clientSecret: '',
+    bridgeOrigin: 'http://localhost:4317',
   },
 
   // Calling the inbox from a phone, through Twilio. Off until set up; see docs/calling.md.

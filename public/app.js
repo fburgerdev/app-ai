@@ -3228,6 +3228,8 @@ let settingsToken = 0;
 
 function openSettings(tab = S.settingsTab) {
   S.settingsTab = tab;
+  const instance = S.connections?.remote?.name;
+  els.settings.querySelector('.window-title').textContent = instance ? `Settings · ${instance}` : 'Settings';
   if (phone.matches) setRail(false);
   for (const b of els.settings.querySelectorAll('.window-tab')) b.classList.toggle('is-on', b.dataset.tab === tab);
   if (!els.settings.open) els.settings.showModal();
@@ -3598,7 +3600,7 @@ async function fillSystem(body, token) {
       : 'The state stays on this computer only. Set dataRepo in config.json to save it to GitHub.'))));
 
   const r = c.remote;
-  body.append(block('Where the app runs', { on: true, text: r.local ? 'this computer' : 'another computer' },
+  body.append(block('Where the app runs', { on: true, text: r.name || (r.local ? 'this computer' : 'another computer') },
     note(r.local
       ? (r.allowedHosts.length ? `Also reachable as ${r.allowedHosts.join(', ')}.` : 'Only this computer can reach it. To reach it from your phone or run it on a Raspberry Pi, see docs/pi.md.')
       : `You are reaching it at ${location.host}.`)));
@@ -4335,7 +4337,7 @@ const quoted = (list, n = 2) => list.slice(0, n).map((t) => `“${clip(t.title, 
 function renderStatus() {
   const bar = document.getElementById('statusbar');
   const st = statusNow;
-  if (!st?.show) { bar.hidden = true; document.getElementById('laptop-status').hidden = true; document.getElementById('status-pop').hidden = true; document.getElementById('talk-link').href = '/walk'; return; }
+  if (!st?.show) { bar.hidden = true; document.getElementById('laptop-status').hidden = true; document.getElementById('status-pop').hidden = true; return; }
   const l = st.link;
   const pi = l.remoteName && l.remoteName !== 'Pi' ? l.remoteName : 'Server';
   const lap = l.localName || 'Laptop';
@@ -4436,8 +4438,6 @@ function renderStatus() {
   const short = onPi ? 'handed over' : mark === 'safe' ? 'safe to suspend' : mark === 'ready' ? 'getting ready' : '';
   item.replaceChildren(h('span', { class: `status-dot is-${mark}`, 'aria-hidden': 'true' }), h('span', { class: 'top-label' }, onPi ? pi : lap), ...(short ? [h('span', { class: 'top-sub' }, short)] : []));
   if (!pop.hidden) pop.replaceChildren(h('div', { class: 'pop-head' }, side()), ...parts());
-  // Talking goes to wherever the threads are.
-  document.getElementById('talk-link').href = onPi ? `${l.remote}/walk` : '/walk';
 }
 
 // The panel under the laptop item: opened and closed by clicking it, closed by a click
@@ -4457,12 +4457,16 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !documen
 
 async function checkStatus() {
   try {
-    const next = await (await fetch('/api/status')).json();
+    const next = await (await fetch('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(2500) })).json();
     const moved = statusNow?.link && statusNow.link.active !== next.link.active;
     statusNow = next;
     renderStatus();
+    renderConn();
     if (moved) toast(next.link.active === 'remote' ? `Handed over to the ${next.link.remoteName}. Safe to suspend.` : `Back on the ${next.link.localName}.`);
-  } catch { /* the app is not running; the page says so itself */ }
+  } catch {
+    statusNow = null;
+    renderConn();
+  }
 }
 checkStatus();
 setInterval(() => { if (!document.hidden) checkStatus(); }, 4000);
@@ -5284,23 +5288,27 @@ function versionTitle(subject) {
 function renderConn() {
   const el = document.getElementById('conn');
   const gone = conn.lostAt ? Date.now() - conn.lostAt : 0;
+  const hub = statusNow?.link?.active === 'remote';
   let state = '';
   if (!conn.lostAt) state = '';
-  else if (gone > (conn.updating ? CONN_STUCK_UPDATE_MS : CONN_STUCK_MS)) state = 'stuck';
+  else if (gone > (conn.updating ? CONN_STUCK_UPDATE_MS : CONN_STUCK_MS)) state = hub ? 'hub-stuck' : 'stuck';
   else if (conn.updating) state = 'updating';
-  else if (gone > CONN_BLIP_MS) state = 'reconnecting';
+  else if (gone > CONN_BLIP_MS) state = hub ? 'hub' : 'reconnecting';
   document.body.classList.toggle('is-offline', Boolean(state));
   if (!el || state === conn.shown) return; // redrawing would restart the spinner
   conn.shown = state;
   if (!state) { el.hidden = true; return; }
   const [title, sub] = {
     updating: ['Updating the app', 'Back in a few seconds. This page reloads by itself.'],
-    reconnecting: ['Reconnecting…', 'Usually the app restarting. Back in a moment.'],
-    stuck: ['The app isn’t answering', 'If it does not come back, start it again with “npm start”. This page reconnects by itself.'],
+    hub: ['Reconnecting to the hub…', 'The laptop bridge is responding. This page keeps trying to reach the hub.'],
+    reconnecting: ['Reconnecting to the app…', 'This page keeps trying to reach the app.'],
+    'hub-stuck': ['The hub isn’t answering', 'The laptop bridge is responding. Check the hub and, if you use one, the SSH tunnel. This page keeps trying.'],
+    stuck: ['The app isn’t answering', 'If it does not come back, start it again with “npm start”. This page keeps trying.'],
   }[state];
-  el.className = `conn${state === 'stuck' ? ' is-stuck' : ''}`;
+  const stuck = state.endsWith('stuck');
+  el.className = `conn${stuck ? ' is-stuck' : ''}`;
   el.replaceChildren(
-    h('span', { class: state === 'stuck' ? 'conn-mark' : 'conn-spin', 'aria-hidden': 'true' }),
+    h('span', { class: stuck ? 'conn-mark' : 'conn-spin', 'aria-hidden': 'true' }),
     h('span', { class: 'conn-text' }, h('strong', {}, title), h('span', { class: 'conn-sub' }, sub)));
   el.hidden = false;
 }
@@ -5412,6 +5420,8 @@ async function load() {
   S.cards = state.cards;
   S.brain = state.brain;
   renderSettings();
+  if (els.settings.open) openSettings();
+  loadKitLinks();
   renderFocus();
   renderRail();
   renderTree();
@@ -5422,20 +5432,20 @@ let draftsLoaded = false;
 
 function boot() {
   els.messages.replaceChildren(h('div', { class: 'empty' }, h('p', { class: 'empty-sub' }, 'Connecting to the app…')));
+  connLost();
   connect();
-  // If the app is not running, say so instead of waiting silently.
-  setTimeout(() => {
-    if (!S.brain) els.messages.replaceChildren(h('div', { class: 'empty' }, h('p', { class: 'empty-lead' }, 'The app is not running.'), h('p', { class: 'empty-sub' }, 'Start it with “npm start” in the app’s folder. This page connects by itself.')));
-  }, 4000);
 }
 
 // Video Kit and Code Kit run beside the app on this computer (server/videokit.js, server/codekit.js); the links are only
 // useful in this computer's own browser.
-if (['localhost', '127.0.0.1'].includes(location.hostname)) {
+function loadKitLinks() {
+  if (!['localhost', '127.0.0.1'].includes(location.hostname)) return;
   for (const kit of ['videokit', 'codekit']) {
     fetch(`/api/${kit}`).then((r) => (r.ok ? r.json() : null)).then((v) => {
       const a = document.getElementById(`${kit}-link`);
-      if (v?.url && a) { a.href = v.url; a.hidden = false; }
+      if (v?.url) a.href = v.url;
+      else a.removeAttribute('href');
+      a.hidden = !v?.url;
     }).catch(() => {});
   }
 }

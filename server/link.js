@@ -29,6 +29,7 @@ import { DATA_DIR, log } from './config.js';
 import * as datasync from './datasync.js';
 import { events } from './store.js';
 import * as gate from './gate.js';
+import { bridgePage } from './bridge-page.js';
 
 let config;
 let isBusy = () => false;
@@ -53,6 +54,7 @@ let leaseAt = 0;
 let hubActive = false;
 const durable = () => config?.hubHandover === true;
 export const hubStandby = () => durable() && !enabled() && !hubActive;
+export const handoverInProgress = () => durable() && choice !== active;
 export const maySyncPeriodically = () => !durable() || (enabled() ? choice === 'local' && active === 'local' : hubActive);
 export function assignHub(active) {
   if (!durable() || enabled()) throw Error('This device is not configured as the app-ai hub.');
@@ -61,6 +63,7 @@ export function assignHub(active) {
   fs.writeFileSync(file + '.tmp', JSON.stringify({ hubActive: active }), { flush: true });
   fs.renameSync(file + '.tmp', file);
   hubActive = active;
+  if (!active) events.emit('link-switched', {});
 }
 const streams = new Set(); // passed-on requests still open (the live updates)
 
@@ -74,12 +77,13 @@ function remember() {
   fs.writeFileSync(file + '.tmp', JSON.stringify({ choice, handedOverAt }) + '\n', { flush: true });
   fs.renameSync(file + '.tmp', file);
 }
-function recall() {
+function recall(strict = durable()) {
   try { return JSON.parse(fs.readFileSync(CHOICE_FILE(), 'utf8')); } catch (err) {
-    if (durable() && err.code !== 'ENOENT') throw err;
+    if (strict && err.code !== 'ENOENT') throw err;
     return {};
   }
 }
+export const startsAsBridge = (cfg) => Boolean(cfg.hubHandover && cfg.remote && recall(true).handedOverAt);
 function setChoice(next) {
   if (choice === next) return;
   const previous = choice;
@@ -307,15 +311,25 @@ export async function initLink(cfg, { busy }) {
   setInterval(() => { if (choice === 'remote' && active === 'local' && !switching) settle(); }, 2000).unref?.();
 }
 
-// Passes a request of the page on to the Pi, body and answer streamed as they are.
-export function passOn(req, res) {
-  const target = new URL(config.remote + req.originalUrl);
+function upstream(req) {
+  const target = new URL(config.remote + (req.originalUrl || req.url));
   const headers = { ...req.headers, host: target.host };
+  headers['x-app-ai-bridge'] = '1';
   delete headers.origin; // the Pi knows this page only as itself
   delete headers.referer;
-  delete headers.connection;
   const lib = target.protocol === 'https:' ? https : http;
+  return { target, headers, lib };
+}
+
+// Passes a request of the page on, body and answer streamed as they are.
+export function passOn(req, res) {
+  const { target, headers, lib } = upstream(req);
+  delete headers.connection;
+  const page = durable() && req.method === 'GET' && /(?:^|,|\s)text\/html\b/.test(headers.accept || '');
+  const liveFeed = target.pathname.endsWith('/api/events');
   const out = lib.request(target, { method: req.method, headers }, (back) => {
+    clearTimeout(deadline);
+    if (liveFeed) back.setTimeout(45_000, () => back.destroy());
     res.writeHead(back.statusCode || 502, back.headers);
     back.pipe(res);
     back.on('close', () => {
@@ -324,13 +338,44 @@ export function passOn(req, res) {
       if (!back.complete) res.destroy();
     });
   });
+  const deadline = page || liveFeed ? setTimeout(() => out.destroy(new Error('Hub did not send response headers')), 4000) : null;
+  deadline?.unref();
   streams.add(out);
+  out.on('close', () => clearTimeout(deadline));
   out.on('error', (err) => {
     streams.delete(out);
     if (res.headersSent) { res.destroy(); return; }
-    res.status(502).json({ error: `${config.remoteName} did not answer (${err.code || err.message}). Checking whether it is still there…` });
+    if (page) res.status(502).set('Cache-Control', 'no-store').type('html').send(bridgePage);
+    else res.status(502).json({ error: `${config.remoteName} did not answer (${err.code || err.message}). Checking whether it is still there…` });
     tick();
   });
   res.on('close', () => { if (!res.writableEnded) out.destroy(); streams.delete(out); });
   req.pipe(out);
+}
+
+// Talk uses the same browser address as the rest of the app, including in an SSH
+// tunnel. The caller has already checked the browser's Host and Origin.
+export function passUpgrade(req, socket, head) {
+  const { target, headers, lib } = upstream(req);
+  if (headers.upgrade?.toLowerCase() !== 'websocket') return socket.destroy();
+  if (req.url.split('?')[0] === '/walk/ws') headers.origin = target.origin;
+  const out = lib.request(target, { method: req.method, headers });
+  streams.add(socket);
+  socket.on('error', () => socket.destroy());
+  socket.once('close', () => { streams.delete(socket); out.destroy(); });
+  out.once('error', () => socket.destroy());
+  out.once('response', (back) => { back.resume(); socket.destroy(); });
+  out.once('upgrade', (res, peer, pending) => {
+    peer.on('error', () => socket.destroy());
+    peer.once('close', () => socket.destroy());
+    socket.once('close', () => peer.destroy());
+    if (socket.destroyed) return peer.destroy();
+    const lines = [`HTTP/1.1 ${res.statusCode} ${res.statusMessage}`];
+    for (let i = 0; i < res.rawHeaders.length; i += 2) lines.push(`${res.rawHeaders[i]}: ${res.rawHeaders[i + 1]}`);
+    socket.write(lines.join('\r\n') + '\r\n\r\n');
+    if (pending.length) socket.write(pending);
+    if (head.length) peer.write(head);
+    socket.pipe(peer).pipe(socket);
+  });
+  out.end();
 }

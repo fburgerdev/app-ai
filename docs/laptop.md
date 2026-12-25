@@ -1,5 +1,17 @@
 # Running app-ai on the hub
 
+## Autostart
+
+| Platform | Install | Uninstall |
+| --- | --- | --- |
+| Windows | Double-click `deploy\windows\install-autostart.cmd`. | Double-click `deploy\windows\uninstall-autostart.cmd`. The current session can finish normally. |
+| Linux with systemd | Run `./deploy/linux/install-autostart.sh` as your regular user after installing Node.js and Git. It starts the app now and enables the app and updater at login. | Run `./deploy/linux/uninstall-autostart.sh` as the same user. It stops the app and updater and removes their autostart units. |
+
+Both uninstallers leave the app checkout, configuration and data in place.
+On an always-on hub, enable the user manager at boot as described in [the Pi setup](pi.md#5-keep-it-running).
+
+## Hub setup
+
 The intended everyday host is the hub. Open the inbox from the laptop and leave the work
 on the hub. Take it back explicitly for an exception, then hand it back to the hub.
 Laptop sleep, wake and loss of connectivity should preserve the selected host.
@@ -23,6 +35,11 @@ Activate these laptop settings when ready to sync the live profile. The normal d
 timer can publish as soon as the laptop restarts. Confirm the app's provider sign-ins,
 start the hub service in standby and use the laptop's handover switch for the first move.
 Both hosts check that they received the saved revision before accepting work.
+
+After handover, keep using the laptop’s usual app address. The laptop provides the
+handover controls and forwards the interface, Settings, Google sign-in and Talk to the
+hub. Personal display choices such as the light or dark theme stay in the browser.
+Connect Google separately while each host is active if you use both hosts.
 
 ## Earlier Pi setup
 

@@ -90,7 +90,7 @@ async function hasCommits() {
   return gitOk(DATA_DIR, ['rev-parse', '--verify', 'HEAD']);
 }
 
-export async function initDataSync(cfg) {
+export async function initDataSync(cfg, { restore = true } = {}) {
   config = cfg;
   fs.writeFileSync(path.join(DATA_DIR, '.gitignore'), IGNORE);
   if (!config.dataRepo) return;
@@ -112,6 +112,7 @@ export async function initDataSync(cfg) {
     // A conversation changed on two computers keeps both sides' lines.
     fs.mkdirSync(path.join(DATA_DIR, '.git', 'info'), { recursive: true });
     fs.writeFileSync(path.join(DATA_DIR, '.git', 'info', 'attributes'), '*.jsonl merge=union\n');
+    if (!restore) return; // A bridge takes in the latest revision when work returns to it.
     // A fresh data folder takes over what is already saved on GitHub.
     const threadsDir = path.join(DATA_DIR, 'threads');
     const fresh = !(await hasCommits()) && (!fs.existsSync(threadsDir) || fs.readdirSync(threadsDir).length === 0);

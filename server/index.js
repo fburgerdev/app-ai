@@ -65,7 +65,7 @@ speech.initSpeech(config);
 queue.initQueue(config);
 cards.initCards(config);
 initWorkFiles({ log });
-await datasync.initDataSync(config);
+await datasync.initDataSync(config, { restore: !link.startsAsBridge(config) });
 // Threads are loaded after the data repo had its chance to restore them.
 store.loadThreads();
 // When the other computer's state comes in later, everything kept in memory is read again.
@@ -82,11 +82,17 @@ app.disable('x-powered-by');
 // send without asking permission first, and permission is never given).
 const localHosts = new Set([`localhost:${config.port}`, `127.0.0.1:${config.port}`]);
 const allowedHosts = new Set([...localHosts, ...(config.allowedHosts || []).map((h) => String(h).toLowerCase())]);
-const isLocal = (req) => localHosts.has(req.headers.host || '');
+const arrivesThroughBridge = (req) => req.headers['x-app-ai-bridge'] === '1';
+const isLoopbackHost = (req) => localHosts.has(String(req.headers.host || '').toLowerCase());
+const isLocal = (req) => isLoopbackHost(req) && !arrivesThroughBridge(req);
 
 // Twilio's "a call is coming in". It arrives from the internet, so it is checked on its
 // own terms (Twilio's signature and your phone number) instead of by address.
-app.post('/voice/twiml', express.urlencoded({ extended: false }), (req, res) => {
+app.post('/voice/twiml', (req, res, next) => {
+  if (link.hubStandby() || link.handoverInProgress()) return res.sendStatus(503);
+  if (link.isRemote()) return link.passOn(req, res);
+  next();
+}, express.urlencoded({ extended: false }), (req, res) => {
   const out = answerCall(config, { path: req.originalUrl, params: req.body || {}, signature: req.headers['x-twilio-signature'] });
   if (out.type) res.type(out.type);
   res.status(out.status).send(out.body);
@@ -101,6 +107,13 @@ app.use((req, res, next) => {
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
+app.use('/auth/google', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (link.hubStandby() || link.handoverInProgress()) {
+    return res.status(503).send('Try Google sign-in from Connections once the active instance is ready.');
+  }
   next();
 });
 // ---------- the laptop and the Pi ----------
@@ -179,8 +192,7 @@ app.get('/api/link', (req, res) => res.json(link.status()));
 app.post('/api/link', express.json(), async (req, res) => res.json(await link.choose(req.body?.choice)));
 if (config.hubHandover && config.remote) {
   app.use('/api', (req, res, next) => {
-    const { active, choice } = link.status();
-    if (choice !== active && !['GET', 'HEAD'].includes(req.method))
+    if (link.handoverInProgress() && !['GET', 'HEAD'].includes(req.method))
       return res.status(503).json({ error: 'Handover in progress. Try again once it finishes.' });
     next();
   });
@@ -201,6 +213,14 @@ let lastStatusSave = 0;
 const laptopHere = Boolean(config.remote) || ['win32', 'darwin'].includes(process.platform) || process.env.APP_AI_STATUS_BAR === '1';
 app.get('/api/status', async (req, res) => {
   const l = link.status();
+  if (config.hubHandover && l.active === 'remote') {
+    // The controller reports its link without inspecting or saving its dormant copy.
+    return res.json({
+      show: true, link: l, busy: { threads: [], extracting: false, cards: false },
+      saved: { enabled: false }, unpushed: [], locked: true,
+      stage: l.switching ? 'getting-ready' : 'safe', safe: !l.switching,
+    });
+  }
   const threads = store.listThreads().filter((t) => t.state === 'working' && !t.held).map((t) => ({ id: t.id, title: t.title }));
   const extracting = extraction.extractionStatus().running;
   const carding = cards.cardsStatus().running;
@@ -232,6 +252,9 @@ app.get('/api/status', async (req, res) => {
     safe: locked && !doing,
   });
 });
+// A durable controller serves the handover controls above. The hub serves the app,
+// including its HTML, assets, sign-ins and all the settings behind that interface.
+if (config.hubHandover) app.use((req, res, next) => link.isRemote() ? link.passOn(req, res) : next());
 app.post('/api/status/save', async (req, res) => res.json(await datasync.saveNow('state')));
 // Getting ready to suspend: nothing new starts and everything is saved; the status line
 // says when it is safe. Works whether or not the Pi is there.
@@ -245,10 +268,10 @@ app.post('/api/sync/push', async (req, res) => {
   res.json({ ok: true });
 });
 // Video Kit (server/videokit.js) runs on this computer and saves into the video repos here,
-// so these stay this computer's own even while the page talks to the Pi.
-app.get('/api/videokit', (req, res) => res.json({ url: videokit.videoKitUrl() }));
+// with the legacy Pi pairing they stay on the desktop.
+app.get('/api/videokit', (req, res) => res.json({ url: isLocal(req) ? videokit.videoKitUrl() : '' }));
 // Code Kit (server/codekit.js) runs beside it on this computer: the top bar only needs its address.
-app.get('/api/codekit', (req, res) => res.json({ url: codekit.codeKitUrl() }));
+app.get('/api/codekit', (req, res) => res.json({ url: isLocal(req) ? codekit.codeKitUrl() : '' }));
 app.post('/api/videokit/refresh', express.json(), async (req, res) => {
   try { res.json(await videokit.refresh(repos.repoName(req.body?.repo))); } catch (err) { res.status(400).json({ error: err.message }); }
 });
@@ -258,7 +281,7 @@ app.get('/api/videokit/held', (req, res) => {
 app.post('/api/videokit/save', express.json({ limit: '5mb' }), async (req, res) => {
   try { res.json(await videokit.save(repos.repoName(req.body?.repo), req.body?.files, String(req.body?.message || '').slice(0, 200), { from: req.body?.from ?? null, handover: req.body?.handover === true })); } catch (err) { res.status(err.stale ? 409 : 400).json({ error: err.message, ...(err.stale ? { stale: true, paths: err.paths } : {}) }); }
 });
-app.use('/api', (req, res, next) => (link.isRemote() ? link.passOn(req, res) : next()));
+app.use((req, res, next) => link.isRemote() ? link.passOn(req, res) : next());
 
 // Uploads carry a whole file and get a larger limit; everything else stays small.
 const smallJson = express.json({ limit: '5mb' });
@@ -294,7 +317,11 @@ function connections(req) {
   return {
     google: google.googleStatus(),
     voice: voiceStatus(config),
-    remote: { local: isLocal(req), allowedHosts: config.allowedHosts || [] },
+    remote: {
+      local: isLocal(req),
+      name: config.remote ? config.localName : config.hubHandover ? 'Hub' : '',
+      allowedHosts: config.allowedHosts || [],
+    },
     data: datasync.dataSyncStatus(),
     app: { ...version, update: updateStatus() },
   };
@@ -428,11 +455,18 @@ app.post('/api/projects/start', (req, res) => {
 app.get('/api/connections', (req, res) => res.json(connections(req)));
 
 // ---------- signing in to Google ----------
-const ownOrigin = (req) => `${isLocal(req) ? 'http' : 'https'}://${req.headers.host}`;
-
 app.get('/auth/google', (req, res) => {
   if (!google.googleStatus().configured) return res.status(400).send('Add your Google client id and secret to config.json first. See docs/google.md.');
-  res.redirect(google.authUrl(`${ownOrigin(req)}/auth/google/callback`));
+  // The token exchange belongs to this process, but the browser must return through
+  // its controller. Use the configured browser address, never a forwarded URL header.
+  const origin = arrivesThroughBridge(req)
+    ? config.google.bridgeOrigin
+    : `${isLoopbackHost(req) ? 'http' : 'https'}://${req.headers.host}`;
+  const browser = URL.canParse(origin) ? new URL(origin) : null;
+  if (!browser || !['http:', 'https:'].includes(browser.protocol) || browser.origin !== origin) {
+    return res.status(400).send('Set google.bridgeOrigin to the browser’s app address in config.json. See docs/google.md.');
+  }
+  res.redirect(google.authUrl(`${browser.origin}/auth/google/callback`));
 });
 
 app.get('/auth/google/callback', async (req, res) => {
@@ -1271,7 +1305,11 @@ const server = app.listen(config.port, '127.0.0.1', () => {
     .then(() => recountStats().catch(() => {}));
 });
 
-attachVoice(server, config, allowedHosts);
+attachVoice(server, config, allowedHosts, {
+  passUpgrade: link.passUpgrade,
+  isRemote: link.isRemote,
+  available: () => !link.hubStandby() && !link.handoverInProgress(),
+});
 datasync.startDataSync(link.maySyncPeriodically);
 startSelfUpdate(config, { busy: () => Boolean(isBusy()) });
 initRepair(config, { send: runner.sendMessage, mayRun: link.mayRunBackground });
@@ -1304,6 +1342,7 @@ setTimeout(() => { if (link.mayRunBackground() && brain.brainStatus().ready) run
 // Turns that will never finish go back to the inbox, but only by the computer that knows:
 // its own, at once; the other computer's only when that one is gone and this one works.
 const settle = () => {
+  if (config.hubHandover && !link.maySyncPeriodically()) return;
   const l = link.status();
   const otherGone = link.mayRunBackground() && (!l.enabled || !l.online);
   // A brain update works in its thread without a turn of the runner's: it is running too.
