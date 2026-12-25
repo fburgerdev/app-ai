@@ -591,6 +591,7 @@ test('the Pi\'s update script: no answer is not "idle", and an old "Update now" 
   const seed = path.join(dir, 'seed');
   const appDir = path.join(dir, 'app');
   const bin = path.join(dir, 'bin');
+  const data = path.join(dir, 'data');
   const state = path.join(dir, 'state', 'app-ai-update');
   git(dir, 'init', '--bare', '-b', 'main', hub);
   git(dir, 'clone', hub, seed);
@@ -599,24 +600,36 @@ test('the Pi\'s update script: no answer is not "idle", and an old "Update now" 
   git(seed, ...['pu' + 'sh', 'origin', 'main']);
   git(dir, 'clone', hub, appDir);
   fs.mkdirSync(path.join(appDir, 'deploy'));
-  fs.copyFileSync(new URL('../deploy/update.sh', import.meta.url), path.join(appDir, 'deploy', 'update.sh'));
+  fs.mkdirSync(path.join(appDir, 'server'));
+  for (const file of ['deploy/update.sh', 'server/config.js', 'package.json']) {
+    fs.copyFileSync(new URL(`../${file}`, import.meta.url), path.join(appDir, file));
+  }
+  fs.mkdirSync(data);
+  fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port: 4318 }));
   // GitHub has something new.
   fs.writeFileSync(path.join(seed, 'a.txt'), 'two\n');
   git(seed, 'commit', '-am', 'two'); git(seed, ...['pu' + 'sh', 'origin', 'main']);
   // The app, systemd and npm, played by small scripts.
   fs.mkdirSync(bin); fs.mkdirSync(state, { recursive: true });
   const stub = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-  stub('curl', `[ -s "${dir}/health" ] && cat "${dir}/health" || exit 7`);
+  stub('curl', `printf '%s\n' "$*" > "${dir}/probe"; [ -s "${dir}/health" ] && cat "${dir}/health" || exit 7`);
   stub('systemctl', `case "$*" in *is-active*) [ -f "${dir}/active" ];; *restart*) echo restarted >> "${dir}/restarts";; esac`);
   stub('npm', 'exit 0');
   stub('sleep', 'exit 0');
-  const run = () => spawnSync('sh', [path.join(appDir, 'deploy', 'update.sh')], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: path.join(dir, 'state') }, encoding: 'utf8' });
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, APP_AI_DATA: data, XDG_STATE_HOME: path.join(dir, 'state') };
+  delete env.APP_AI_PORT;
+  const run = () => {
+    const result = spawnSync('sh', [path.join(appDir, 'deploy', 'update.sh')], { env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result;
+  };
   const restarts = () => (fs.existsSync(path.join(dir, 'restarts')) ? fs.readFileSync(path.join(dir, 'restarts'), 'utf8').trim().split('\n').length : 0);
   const head = () => git(appDir, 'log', '-1', '--format=%s').trim();
 
   // The app runs but does not answer: it may be in the middle of Claude's work.
   fs.writeFileSync(path.join(dir, 'active'), '');
   assert.match(run().stdout, /is waiting: the app did not answer/);
+  assert.ok(fs.readFileSync(path.join(dir, 'probe'), 'utf8').trimEnd().endsWith('http://127.0.0.1:4318/api/health'));
   assert.equal(restarts(), 0);
   assert.equal(head(), 'one');
 
