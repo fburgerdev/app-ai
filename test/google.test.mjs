@@ -222,3 +222,56 @@ test('automated mail is told from the headers', () => {
   assert.equal(google.isAutomated(h({ From: 'Anja <anja@uk-koeln.de>' })), false);
   assert.equal(google.isAutomated(h({ From: 'noreply@x.org' }), ['SENT']), false);
 });
+
+test('a new shared sign-in encrypts only the durable grant and a late refresh cannot undo disconnect', { timeout: 5000 }, async (t) => {
+  const { Decrypter, generateX25519Identity } = await import('age-encryption');
+  const { initSecrets } = await import('../server/secrets.js');
+  const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-google-key-'));
+  t.after(() => fs.rmSync(keyDir, { recursive: true, force: true }));
+  const identity = await generateX25519Identity();
+  const keyFile = path.join(keyDir, 'test.agekey');
+  fs.writeFileSync(keyFile, identity);
+  const cfg = {
+    hubHandover: true, dataRepo: 'local-test-repo', secretsKey: keyFile,
+    google: { clientId: 'test-client', clientSecret: 'test-secret' },
+  };
+  initSecrets(cfg);
+  google.initGoogle(cfg);
+  await google.reloadSharedConnection();
+
+  let markStarted, completeRefresh;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  const refresh = new Promise((resolve) => { completeRefresh = resolve; });
+  google.setHttp(async (url, init) => {
+    if (url.endsWith('/profile')) {
+      assert.equal(init.headers.Authorization, 'Bearer initial-access');
+      return Response.json({ emailAddress: 'shared@example.org' });
+    }
+    assert.equal(url, 'https://oauth2.googleapis.com/token');
+    assert.equal(init.body.get('client_id'), 'test-client');
+    if (init.body.get('grant_type') === 'authorization_code') {
+      return Response.json({ access_token: 'initial-access', refresh_token: 'saved-refresh', expires_in: 30 });
+    }
+    assert.equal(init.body.get('refresh_token'), 'saved-refresh');
+    markStarted();
+    return refresh;
+  });
+  const auth = new URL(google.authUrl('http://localhost:4317/auth/google/callback'));
+  await google.finishAuth({ code: 'test-code', state: auth.searchParams.get('state') });
+  const file = path.join(data, 'google-connection.age');
+  const decoder = new Decrypter();
+  decoder.addIdentity(identity);
+  const saved = JSON.parse(Buffer.from(await decoder.decrypt(new Uint8Array(fs.readFileSync(file)))).toString());
+  assert.deepEqual(saved.connection, { clientId: 'test-client', email: 'shared@example.org', scope: '', refresh_token: 'saved-refresh' });
+  assert.equal(google.googleStatus().shared, true);
+  assert.ok(!fs.existsSync(path.join(data, 'google-token.json')));
+
+  const mail = google.gmailSearch({ query: 'anything' });
+  const refused = assert.rejects(mail, /connection changed/);
+  await started;
+  await google.disconnect();
+  completeRefresh(Response.json({ access_token: 'late-access' }));
+  await refused;
+  assert.equal(google.googleStatus().connected, false);
+  assert.ok(!fs.existsSync(path.join(data, 'google-token.json')));
+});
