@@ -63,10 +63,8 @@ Start the app once (`npm run serve`, stop with Ctrl+C) so it creates its data fo
 ### 5. Keep it running
 
 ```
-mkdir -p ~/.config/systemd/user
-cp ~/app-ai/deploy/app-ai.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now app-ai
+cd ~/app-ai
+./deploy/linux/install-autostart.sh
 sudo loginctl enable-linger $USER
 ```
 
@@ -74,14 +72,7 @@ The last line lets it run without you being logged in, and start after a reboot.
 
 ### 6. Let it update itself
 
-So that a change pushed to GitHub reaches the Pi without you:
-
-```
-chmod +x ~/app-ai/deploy/update.sh
-cp ~/app-ai/deploy/app-ai-update.service ~/app-ai/deploy/app-ai-update.timer ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now app-ai-update.timer
-```
+The installer enables the update timer. To remove the app and timer from autostart later, run `./deploy/linux/uninstall-autostart.sh`.
 
 Every five minutes the Pi asks GitHub whether there is something new. If there is, it waits until Claude is not working on anything, pulls, installs and restarts the app. It never cuts Claude off by itself (an app that runs but does not answer counts as working): while Claude works, the page shows a line that a new version is there, and **Lock for update** there queues everything new and has the app ask this script for the update as soon as nothing runs; **Update now** leaves `~/.local/state/app-ai-update/force`, which skips the waiting once (only within three minutes of the click). The line needs `selfUpdate` left out of the Pi's `config.json` (not `false`). If the new version does not start, it goes back to the one that ran before and leaves the new one alone until GitHub changes again.
 
