@@ -4329,6 +4329,27 @@ setInterval(checkPomodoro, 1000);
 // safe to suspend the laptop, and offers to hand everything over to the Pi (and back).
 
 let statusNow = null;
+let fetchingHubRepos = false;
+let fetchHubReposNote = '';
+
+async function fetchHubRepos() {
+  if (fetchingHubRepos) return;
+  fetchingHubRepos = true;
+  fetchHubReposNote = '';
+  renderStatus();
+  try {
+    const { cloned, fetched, failed } = await api('POST', '/api/link/fetch-repos', {});
+    const counts = [cloned.length ? `${cloned.length} cloned` : '', fetched.length ? `${fetched.length} fetched` : ''].filter(Boolean);
+    if (failed.length) counts.push(`Could not fetch ${failed.join(', ')}. Check the laptop’s GitHub access and try again.`);
+    fetchHubReposNote = counts.join(' · ') || 'The hub has no repos to fetch yet.';
+  } catch (err) {
+    fetchHubReposNote = err.message;
+  } finally {
+    fetchingHubRepos = false;
+    renderStatus();
+  }
+}
+
 // The server, for the Pi. (Not the Raspberry Pi logo: that mark is the Foundation's.)
 const BOARD = '<svg class="board" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="6" rx="1.5"/><rect x="3.5" y="14" width="17" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01M10 7h4M10 17h4"/></svg>';
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -4437,7 +4458,17 @@ function renderStatus() {
   item.title = `${onPi ? pi : lap}: ${text}`;
   const short = onPi ? 'handed over' : mark === 'safe' ? 'safe to suspend' : mark === 'ready' ? 'getting ready' : '';
   item.replaceChildren(h('span', { class: `status-dot is-${mark}`, 'aria-hidden': 'true' }), h('span', { class: 'top-label' }, onPi ? pi : lap), ...(short ? [h('span', { class: 'top-sub' }, short)] : []));
-  if (!pop.hidden) pop.replaceChildren(h('div', { class: 'pop-head' }, side()), ...parts());
+  if (!pop.hidden) {
+    const fetchButton = st.canFetchHubRepos && h('button', {
+      class: 'btn btn-quiet status-btn', type: 'button',
+      disabled: fetchingHubRepos || l.switching || !l.online,
+      title: 'Get the hub’s published branches from GitHub onto this laptop.',
+      onclick: fetchHubRepos,
+    }, fetchingHubRepos ? 'Fetching hub repos…' : 'Fetch Hub repos');
+    pop.replaceChildren(h('div', { class: 'pop-head' }, side()), ...parts(),
+      ...[fetchButton, st.canFetchHubRepos && fetchHubReposNote &&
+        h('span', { class: 'status-text', role: 'status' }, fetchHubReposNote)].filter(Boolean));
+  }
 }
 
 // The panel under the laptop item: opened and closed by clicking it, closed by a click

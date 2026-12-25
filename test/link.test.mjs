@@ -202,9 +202,20 @@ test('the background work runs on one side only; the status says when the laptop
 
 test('hub ownership survives restarts and returns only on request', async () => {
   await Promise.all([stop('pi'), stop('laptop')]);
-  const laptopConfig = { hubHandover: true, remote: pi, remoteName: 'Hub', remoteCheckSeconds: 1 };
-  const hubConfig = { hubHandover: true, google: { clientId: 'hub-id', clientSecret: 'test-secret', bridgeOrigin: lap } };
-  const controllerConfig = { ...laptopConfig, google: { clientId: 'laptop-id', clientSecret: 'test-secret' } };
+  const repoBase = path.join(dir, 'github');
+  const full = 'fburgerdev/tool-hub-review';
+  const published = path.join(repoBase, full + '.git');
+  fs.mkdirSync(path.dirname(published), { recursive: true });
+  git(dir, 'clone', '--bare', vault, published);
+  const hubClone = path.join(dir, 'hub', 'repos', full);
+  fs.mkdirSync(path.dirname(hubClone), { recursive: true });
+  git(dir, 'clone', published, hubClone);
+  const laptopConfig = { hubHandover: true, remote: pi, remoteName: 'Hub', remoteCheckSeconds: 1, repoBase };
+  const hubConfig = { hubHandover: true, repoBase, google: { clientId: 'hub-id', clientSecret: 'test-secret', bridgeOrigin: lap } };
+  const controllerConfig = {
+    ...laptopConfig, videoKit: { port: 4444 }, codeKit: { port: 4646 },
+    google: { clientId: 'laptop-id', clientSecret: 'test-secret' },
+  };
   const googleStub = path.join(dir, 'google-stub.mjs');
   fs.writeFileSync(googleStub, `
     const fetchNetwork = globalThis.fetch;
@@ -232,6 +243,26 @@ test('hub ownership survives restarts and returns only on request', async () => 
   await call(lap, 'POST', '/api/link', { choice: 'remote' });
   await linkIs('remote');
   assert.equal((await fetch(lap + '/')).status, 200);
+  assert.equal((await call(lap, 'GET', '/api/status')).data.canFetchHubRepos, true);
+  assert.equal((await call(lap, 'GET', '/api/videokit')).data.url, 'http://localhost:4444');
+  assert.equal((await call(lap, 'GET', '/api/codekit')).data.url, 'http://localhost:4646');
+  assert.equal((await call(pi, 'GET', '/api/codekit')).data.url, '');
+
+  const laptopClone = path.join(dir, 'controller', 'repos', full);
+  assert.ok(!fs.existsSync(laptopClone), 'handover does not clone repos automatically');
+  const fetchRepos = () => call(lap, 'POST', '/api/link/fetch-repos', {});
+  assert.deepEqual(await fetchRepos(), { status: 200, data: { cloned: [full], fetched: [], failed: [] } });
+  fs.writeFileSync(path.join(laptopClone, 'CLAUDE.md'), 'Laptop edits');
+  git(hubClone, 'checkout', '-b', 'review');
+  git(hubClone, 'commit', '--allow-empty', '-m', 'Review version');
+  git(hubClone, 'push', 'origin', 'review');
+  git(hubClone, 'commit', '--allow-empty', '-m', 'Still on the hub');
+  assert.deepEqual(await fetchRepos(), { status: 200, data: { cloned: [], fetched: [full], failed: [] } });
+  assert.equal(git(laptopClone, 'rev-parse', 'origin/review'), git(hubClone, 'rev-parse', 'HEAD~1'));
+  assert.equal(git(laptopClone, 'branch', '--show-current').trim(), 'main');
+  assert.equal(fs.readFileSync(path.join(laptopClone, 'CLAUDE.md'), 'utf8'), 'Laptop edits');
+  assert.equal((await call(lap, 'GET', '/api/link')).data.active, 'remote');
+
   const startLogin = await signIn(lap);
   assert.equal(startLogin.status, 302);
   const google = new URL(startLogin.headers.get('location'));

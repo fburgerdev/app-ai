@@ -41,6 +41,12 @@ handover controls and forwards the interface, Settings, Google sign-in and Talk 
 hub. Personal display choices such as the light or dark theme stay in the browser.
 With the same Google OAuth client and age key on both hosts, one [Google sign-in](google.md#one-sign-in-across-the-laptop-and-hub) follows the handover.
 
+Video Kit and Code Kit run on the laptop. While the hub owns the inbox, open the
+handover menu and choose **Fetch Hub repos** to clone the hub's repos or fetch their
+published branches from GitHub into the laptop's repo folder. Existing checkouts stay
+on their current branches, and the hub keeps working. Fetch again once the hub has
+pushed any work you want to review.
+
 ## Earlier Pi setup
 
 The instructions below describe the older heartbeat-based pairing. Its background lease

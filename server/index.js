@@ -169,7 +169,9 @@ const pruner = createPruner({
 // update waited an hour on 23-11-2026 for a turn the laptop ran.)
 const isBusy = () => store.listThreads().some((t) => t.state === 'working' && !t.held && store.mine(t)) || extraction.extractionStatus().running || cards.cardsStatus().running || Boolean(days.reportsRunning()) || pruner.status().partRunning || anyShipping() || google.changingGoogleConnection();
 await link.initLink(config, { busy: () => Boolean(isBusy()) });
-if (config.hubHandover && !config.remote) {
+const dedicatedHub = config.hubHandover && !config.remote;
+const hubController = config.hubHandover && Boolean(config.remote);
+if (dedicatedHub) {
   app.get('/api/sync/hub', (req, res) => res.json({ protocol: 1, active: !link.hubStandby(), shareGoogle: google.canShareConnection() }));
   app.post('/api/sync/hub/activate', async (req, res) => {
     if (!datasync.dataSyncStatus().enabled) return res.status(503).json({ error: 'Hub data sync is unavailable.' });
@@ -190,6 +192,7 @@ if (config.hubHandover && !config.remote) {
   });
   app.use('/api', (req, res, next) => link.hubStandby() && req.path !== '/health'
     ? res.status(503).json({ error: 'The laptop owns app-ai.' }) : next());
+  app.get('/api/sync/hub/repos', (req, res) => res.json({ repos: repos.clonedRepos() }));
 }
 app.get('/api/link', (req, res) => res.json(link.status()));
 app.post('/api/link', express.json(), async (req, res) => res.json(await link.choose(req.body?.choice)));
@@ -222,6 +225,7 @@ app.get('/api/status', async (req, res) => {
       show: true, link: l, busy: { threads: [], extracting: false, cards: false },
       saved: { enabled: false }, unpushed: [], locked: true,
       stage: l.switching ? 'getting-ready' : 'safe', safe: !l.switching,
+      canFetchHubRepos: isLocal(req),
     });
   }
   const threads = store.listThreads().filter((t) => t.state === 'working' && !t.held).map((t) => ({ id: t.id, title: t.title }));
@@ -255,8 +259,48 @@ app.get('/api/status', async (req, res) => {
     safe: locked && !doing,
   });
 });
-// A durable controller serves the handover controls above. The hub serves the app,
-// including its HTML, assets, sign-ins and all the settings behind that interface.
+if (hubController) {
+  let fetchingRepos;
+  app.post('/api/link/fetch-repos', async (req, res) => {
+    if (!isLocal(req)) return res.status(403).json({ error: 'Open app-ai on the laptop to fetch hub repos.' });
+    if (!link.isRemote()) return res.status(409).json({ error: 'The hub needs to own the inbox to fetch its repos.' });
+    fetchingRepos ??= (async () => {
+      const names = await link.remoteRepos();
+      const result = { cloned: [], fetched: [], failed: [] };
+      for (const full of new Set(names)) {
+        if (typeof full !== 'string' || !full.includes('/') || repos.repoName(full) !== full) continue;
+        try {
+          result[await repos.fetchForReview(full)].push(full);
+        } catch {
+          result.failed.push(full);
+        }
+      }
+      return result;
+    })().finally(() => { fetchingRepos = null; });
+    try { res.json(await fetchingRepos); } catch (err) { res.status(502).json({ error: err.message }); }
+  });
+}
+
+// The Kits and Video Kit's Git operations stay with the laptop's working copies.
+if (dedicatedHub || hubController) {
+  app.use(['/api/videokit', '/api/codekit'], (req, res, next) => {
+    if (!dedicatedHub && isLocal(req)) return next();
+    if (req.method === 'GET' && req.path === '/') return res.json({ url: '' });
+    res.status(403).json({ error: 'Open the Kit on the laptop.' });
+  });
+}
+app.get('/api/videokit', (req, res) => res.json({ url: isLocal(req) && config.videoKit?.enabled !== false ? videokit.videoKitUrl() : '' }));
+app.get('/api/codekit', (req, res) => res.json({ url: isLocal(req) && config.codeKit?.enabled !== false ? codekit.codeKitUrl() : '' }));
+app.post('/api/videokit/refresh', express.json(), async (req, res) => {
+  try { res.json(await videokit.refresh(repos.repoName(req.body?.repo))); } catch (err) { res.status(400).json({ error: err.message }); }
+});
+app.get('/api/videokit/held', (req, res) => {
+  try { res.json(videokit.held(repos.repoName(req.query.repo))); } catch (err) { res.status(400).json({ error: err.message }); }
+});
+app.post('/api/videokit/save', express.json({ limit: '5mb' }), async (req, res) => {
+  try { res.json(await videokit.save(repos.repoName(req.body?.repo), req.body?.files, String(req.body?.message || '').slice(0, 200), { from: req.body?.from ?? null, handover: req.body?.handover === true })); } catch (err) { res.status(err.stale ? 409 : 400).json({ error: err.message, ...(err.stale ? { stale: true, paths: err.paths } : {}) }); }
+});
+// The hub serves the rest of the app, including its interface, sign-ins and settings.
 if (config.hubHandover) app.use((req, res, next) => link.isRemote() ? link.passOn(req, res) : next());
 app.post('/api/status/save', async (req, res) => res.json(await datasync.saveNow('state')));
 // Getting ready to suspend: nothing new starts and everything is saved; the status line
@@ -269,20 +313,6 @@ app.post('/api/sync/push', async (req, res) => {
   const unsaved = await datasync.notOnGithub();
   if (unsaved) return res.status(502).json({ error: unsaved });
   res.json({ ok: true });
-});
-// Video Kit (server/videokit.js) runs on this computer and saves into the video repos here,
-// with the legacy Pi pairing they stay on the desktop.
-app.get('/api/videokit', (req, res) => res.json({ url: isLocal(req) ? videokit.videoKitUrl() : '' }));
-// Code Kit (server/codekit.js) runs beside it on this computer: the top bar only needs its address.
-app.get('/api/codekit', (req, res) => res.json({ url: isLocal(req) ? codekit.codeKitUrl() : '' }));
-app.post('/api/videokit/refresh', express.json(), async (req, res) => {
-  try { res.json(await videokit.refresh(repos.repoName(req.body?.repo))); } catch (err) { res.status(400).json({ error: err.message }); }
-});
-app.get('/api/videokit/held', (req, res) => {
-  try { res.json(videokit.held(repos.repoName(req.query.repo))); } catch (err) { res.status(400).json({ error: err.message }); }
-});
-app.post('/api/videokit/save', express.json({ limit: '5mb' }), async (req, res) => {
-  try { res.json(await videokit.save(repos.repoName(req.body?.repo), req.body?.files, String(req.body?.message || '').slice(0, 200), { from: req.body?.from ?? null, handover: req.body?.handover === true })); } catch (err) { res.status(err.stale ? 409 : 400).json({ error: err.message, ...(err.stale ? { stale: true, paths: err.paths } : {}) }); }
 });
 app.use((req, res, next) => link.isRemote() ? link.passOn(req, res) : next());
 
@@ -1325,8 +1355,10 @@ initShip(config);
 onMerged(noteMerged);
 // The lock came on or went off (an update, a handover): the line at the top changes.
 gate.onChange(() => store.events.emit('update', updateView()));
-videokit.initVideoKit(config);
-codekit.initCodeKit(config);
+if (!dedicatedHub) {
+  videokit.initVideoKit(config);
+  codekit.initCodeKit(config);
+}
 initPi(config);
 initLabels(config);
 brain.onBrainRetried(() => store.events.emit('brain', extraction.extractionStatus()));
