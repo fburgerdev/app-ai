@@ -3513,15 +3513,27 @@ async function fillConnections(body, token) {
   const note = connNote;
 
   const g = c.google;
-  if (g.connected) {
+  const ageSetup = g.needsAgeKey ? note('Set the same age identity in secretsKey on both instances to share the sign-in.') : null;
+  if (g.sharingError) {
+    body.append(block('Gmail and Calendar', { bad: true, text: 'shared sign-in unavailable' }, note(g.sharingError)));
+  } else if (g.connected) {
     body.append(block('Gmail and Calendar', { on: true, text: 'connected' },
       note(`Signed in${g.email ? ` as ${g.email}` : ''}. Threads can search and read your mail, read your calendar and add entries. Only the buttons on a mail put it into Gmail or send it, and only when you press them.`),
+      g.shared ? note('This sign-in is shared between the laptop and hub.') : g.canShare ? note('This sign-in can move with the next handover.') : null,
+      ageSetup,
       g.canArchive ? null : h('p', { class: 'panel-note is-error' }, 'Connect again to let Send archive a reply’s conversation in Gmail: press “Connect Google again” and allow all permissions.'),
       g.canArchive ? null : h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google again'),
-      h('button', { class: 'btn', type: 'button', onclick: async () => { await api('POST', '/api/google/disconnect', {}); toast('Disconnected.'); openSettings('connections'); } }, 'Disconnect')));
+      h('button', { class: 'btn', type: 'button', onclick: async () => {
+        try {
+          await api('POST', '/api/google/disconnect', {});
+          toast('Disconnected.');
+          openSettings('connections');
+        } catch (err) { toast(err.message); }
+      } }, 'Disconnect')));
   } else if (g.configured) {
     body.append(block('Gmail and Calendar', { text: 'not connected' },
       note('Sign in with Google once. Threads can then read your mail and calendar, "Update Gmail" takes in new mail, and the buttons on a mail work.'),
+      ageSetup,
       h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google')));
   } else {
     body.append(block('Gmail and Calendar', { text: 'not set up' },

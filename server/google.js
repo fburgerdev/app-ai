@@ -10,8 +10,10 @@
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { GOOGLE_TOKEN_FILE, log } from './config.js';
+import path from 'node:path';
+import { DATA_DIR, GOOGLE_TOKEN_FILE, log } from './config.js';
 import { defineServer, defineTool } from './mcptools.js';
+import { decryptBytes, encryptToOwnKey, secretsEnabled } from './secrets.js';
 
 const SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -22,10 +24,16 @@ const SCOPES = [
 const MODIFY = 'https://www.googleapis.com/auth/gmail.modify';
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const CALENDAR = 'https://www.googleapis.com/calendar/v3';
+const SHARED_FILE = path.join(DATA_DIR, 'google-connection.age');
 
 let config;
 let http = (...args) => fetch(...args);
 const pendingStates = new Map(); // state -> { redirectUri, expires }
+let sharedToken; // undefined: no shared record; null: disconnected or unavailable
+let sharedBytes;
+let sharingError = '';
+let changingConnection = false;
+let storage = Promise.resolve();
 
 export function initGoogle(cfg) {
   config = cfg;
@@ -36,7 +44,24 @@ export function setHttp(fn) {
   http = fn;
 }
 
-function readToken() {
+const configured = () => Boolean(config.google.clientId && config.google.clientSecret);
+const usesSharedData = () => Boolean(config?.hubHandover && config.dataRepo);
+export const canShareConnection = () => usesSharedData() && configured() && secretsEnabled();
+export const changingGoogleConnection = () => changingConnection;
+
+function withStorage(fn) {
+  const next = storage.then(fn);
+  storage = next.catch(() => {});
+  return next;
+}
+
+async function changeConnection(fn) {
+  if (changingConnection) throw new Error('Another Google connection change is in progress. Try again in a moment.');
+  changingConnection = true;
+  try { return await fn(); } finally { changingConnection = false; }
+}
+
+function readLocalToken() {
   try {
     return JSON.parse(fs.readFileSync(GOOGLE_TOKEN_FILE, 'utf8'));
   } catch {
@@ -44,18 +69,94 @@ function readToken() {
   }
 }
 
-function writeToken(token) {
+const readToken = () => sharedToken === undefined ? readLocalToken() : sharedToken;
+
+function writeLocalToken(token) {
   fs.writeFileSync(GOOGLE_TOKEN_FILE, JSON.stringify(token, null, 2), { mode: 0o600 });
 }
 
+function removeLocalToken() {
+  try { fs.rmSync(GOOGLE_TOKEN_FILE, { force: true }); } catch (err) {
+    log(`google: could not remove the old local token file (${err.code || 'file error'})`);
+  }
+}
+
+export function reloadSharedConnection() {
+  if (!usesSharedData()) return;
+  return withStorage(async () => {
+    let bytes;
+    try { bytes = fs.readFileSync(SHARED_FILE); } catch (err) {
+      sharedBytes = undefined;
+      sharedToken = err.code === 'ENOENT' ? undefined : null;
+      sharingError = err.code === 'ENOENT' ? '' : 'The shared Google connection file could not be read.';
+      return;
+    }
+    if (sharedBytes?.equals(bytes)) return;
+    sharedBytes = bytes;
+    sharedToken = null;
+    sharingError = '';
+    try {
+      if (!secretsEnabled()) throw new Error('No age key');
+      const { version, connection } = JSON.parse(Buffer.from(await decryptBytes(bytes)).toString('utf8'));
+      if (version !== 1 || (connection !== null && (
+        typeof connection?.clientId !== 'string' || typeof connection.refresh_token !== 'string' || !connection.refresh_token
+      ))) {
+        sharingError = 'This shared Google connection has an unsupported format.';
+        return;
+      }
+      if (connection && connection.clientId !== config.google.clientId) {
+        sharingError = 'The shared sign-in uses a different Google OAuth client. Set the same client ID and secret on both instances.';
+        return;
+      }
+      sharedToken = connection ? {
+        refresh_token: connection.refresh_token, scope: connection.scope || '', email: connection.email || '',
+      } : null;
+      // An existing shared record, including a disconnect, supersedes any legacy login.
+      removeLocalToken();
+    } catch {
+      sharingError = 'This instance could not open the shared Google connection. Check that both instances use the same age key.';
+    }
+  });
+}
+
+async function writeSharedConnection(token) {
+  const connection = token ? {
+    clientId: config.google.clientId,
+    refresh_token: token.refresh_token,
+    scope: token.scope || '',
+    email: token.email || '',
+  } : null;
+  const bytes = await encryptToOwnKey(JSON.stringify({ version: 1, connection }));
+  const tmp = SHARED_FILE + '.tmp';
+  fs.writeFileSync(tmp, bytes, { mode: 0o600 });
+  fs.renameSync(tmp, SHARED_FILE);
+  sharedBytes = bytes;
+  sharedToken = token;
+  sharingError = '';
+  removeLocalToken();
+}
+
+// Only the active instance seeds the shared connection, just before it hands off.
+export function shareExistingConnection() {
+  if (!canShareConnection() || sharedToken !== undefined) return;
+  return changeConnection(() => withStorage(async () => {
+    if (sharedToken !== undefined || fs.existsSync(SHARED_FILE)) return;
+    const token = readLocalToken();
+    if (token?.refresh_token) await writeSharedConnection(token);
+  }));
+}
+
 export function googleStatus() {
-  const configured = Boolean(config.google.clientId && config.google.clientSecret);
   const token = readToken();
-  const connected = Boolean(configured && token?.refresh_token);
+  const connected = Boolean(configured() && token?.refresh_token);
   // A sign-in from before archiving existed holds no record of its permissions; it has
   // to be made again before Send can archive.
   const canArchive = connected && String(token.scope || '').split(' ').includes(MODIFY);
-  return { configured, connected, canArchive, email: token?.email || '' };
+  return {
+    configured: configured(), connected, canArchive, email: token?.email || '',
+    shared: sharedToken !== undefined && !sharingError, canShare: canShareConnection(), sharingError,
+    needsAgeKey: usesSharedData() && !secretsEnabled(),
+  };
 }
 
 export const googleConnected = () => googleStatus().connected;
@@ -92,27 +193,42 @@ export async function finishAuth({ code, state }) {
   const pending = pendingStates.get(state);
   pendingStates.delete(state);
   if (!pending || pending.expires < Date.now()) throw new Error('This sign-in link has expired. Start again from Connections.');
-  const data = await tokenRequest({ code, redirect_uri: pending.redirectUri, grant_type: 'authorization_code' });
-  if (!data.refresh_token) throw new Error('Google sent no long-lived token. Remove the app under myaccount.google.com/permissions and connect again.');
-  const token = {
-    refresh_token: data.refresh_token,
-    access_token: data.access_token,
-    expires: Date.now() + (data.expires_in || 3600) * 1000,
-    scope: data.scope || '', // what he actually allowed; he can untick a permission
-    email: '',
-  };
-  writeToken(token);
-  try {
-    token.email = (await api(`${GMAIL}/profile`)).emailAddress || '';
-    writeToken(token);
-  } catch (err) {
-    log(`google: connected, but the address could not be read: ${err.message}`);
-  }
-  return token.email;
+  return changeConnection(async () => {
+    if (sharingError) throw new Error(sharingError);
+    const data = await tokenRequest({ code, redirect_uri: pending.redirectUri, grant_type: 'authorization_code' });
+    if (!data.refresh_token) throw new Error('Google sent no long-lived token. Remove the app under myaccount.google.com/permissions and connect again.');
+    const token = {
+      refresh_token: data.refresh_token,
+      access_token: data.access_token,
+      expires: Date.now() + (data.expires_in || 3600) * 1000,
+      scope: data.scope || '',
+      email: '',
+    };
+    try {
+      token.email = (await api(`${GMAIL}/profile`, { access: token.access_token })).emailAddress || '';
+    } catch (err) {
+      log(`google: connected, but the address could not be read: ${err.message}`);
+    }
+    await withStorage(async () => {
+      if (sharingError) throw new Error(sharingError);
+      if (canShareConnection()) await writeSharedConnection(token);
+      else writeLocalToken(token);
+    });
+    return token.email;
+  });
 }
 
 export function disconnect() {
-  try { fs.unlinkSync(GOOGLE_TOKEN_FILE); } catch { /* already gone */ }
+  return changeConnection(() => withStorage(async () => {
+    if (sharingError) throw new Error(sharingError);
+    pendingStates.clear();
+    if (sharedToken !== undefined || canShareConnection()) {
+      // Keep an explicit disconnected record so a peer's legacy file cannot revive it.
+      await writeSharedConnection(null);
+    } else {
+      fs.rmSync(GOOGLE_TOKEN_FILE, { force: true });
+    }
+  }));
 }
 
 async function accessToken() {
@@ -125,16 +241,18 @@ async function accessToken() {
   } catch (err) {
     throw new Error(`${err.message}. Florian has to connect Google again in the app under Connections.`);
   }
-  token.access_token = data.access_token;
-  token.expires = Date.now() + (data.expires_in || 3600) * 1000;
-  writeToken(token);
-  return token.access_token;
+  const current = readToken();
+  if (current?.refresh_token !== token.refresh_token) throw new Error('The Google connection changed. Try again.');
+  current.access_token = data.access_token;
+  current.expires = Date.now() + (data.expires_in || 3600) * 1000;
+  if (sharedToken === undefined) writeLocalToken(current);
+  return current.access_token;
 }
 
-async function api(url, { method = 'GET', body } = {}) {
+async function api(url, { method = 'GET', body, access } = {}) {
   const res = await http(url, {
     method,
-    headers: { Authorization: `Bearer ${await accessToken()}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { Authorization: `Bearer ${access ?? await accessToken()}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));

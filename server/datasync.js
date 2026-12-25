@@ -5,7 +5,7 @@
 // threads and their files, water levels, pads, the mood line and what the queue has
 // learned.
 //
-// Never committed: config.json and google-token.json (they hold secrets), the brain
+// Never committed: config.json and the local google-token.json (they hold secrets), the brain
 // clone (it has its own repo), logs, and the working files of brain updates.
 //
 // Two computers (the laptop and the Pi) share this repo. Whoever pushes second first
@@ -111,7 +111,7 @@ export async function initDataSync(cfg, { restore = true } = {}) {
     if (await hasCommits()) await whenUnlocked(() => git(DATA_DIR, ['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--', 'worktrees', 'shared']));
     // A conversation changed on two computers keeps both sides' lines.
     fs.mkdirSync(path.join(DATA_DIR, '.git', 'info'), { recursive: true });
-    fs.writeFileSync(path.join(DATA_DIR, '.git', 'info', 'attributes'), '*.jsonl merge=union\n');
+    fs.writeFileSync(path.join(DATA_DIR, '.git', 'info', 'attributes'), '*.jsonl merge=union\n/google-connection.age binary\n');
     if (!restore) return; // A bridge takes in the latest revision when work returns to it.
     // A fresh data folder takes over what is already saved on GitHub.
     const threadsDir = path.join(DATA_DIR, 'threads');
@@ -308,8 +308,8 @@ export function pickThread(ours, theirs, host) {
   return { side, text: `${JSON.stringify(win, null, 2)}\n` };
 }
 
-function reload() {
-  for (const fn of reloaders) { try { fn(); } catch (err) { log(`app data: reload failed: ${err.message}`); } }
+async function reload() {
+  for (const fn of reloaders) { try { await fn(); } catch (err) { log(`app data: reload failed: ${err.message}`); } }
   events.emit('reloaded', {});
 }
 
@@ -320,7 +320,7 @@ export function pullNow() {
     await commitLocal('state');
     if (!(await fetchOrigin())) throw new Error('GitHub is not reachable.');
     const changed = await mergeRemote();
-    if (changed) reload();
+    if (changed) await reload();
     return changed;
   });
 }
@@ -353,7 +353,7 @@ export function saveNow(reason = 'state') {
             () => git(DATA_DIR, ['push', '--quiet', 'origin', `HEAD:${branch}`]),
             async () => {
               if (!(await fetchOrigin())) return false;
-              if (await mergeRemote()) reload();
+              if (await mergeRemote()) await reload();
               return true;
             },
           );
@@ -398,7 +398,7 @@ export function purgeHistory(paths) {
     const branch = config.dataBranch;
     await commitLocal('state');
     if (!(await fetchOrigin())) return { done: false, reason: 'GitHub is not reachable.' };
-    if (await mergeRemote()) reload();
+    if (await mergeRemote()) await reload();
     const ahead = Number((await git(DATA_DIR, ['rev-list', '--count', `origin/${branch}..HEAD`])).trim());
     if (ahead) await git(DATA_DIR, ['push', '--quiet', 'origin', `HEAD:${branch}`], { timeout: 600_000 });
     await fetchOrigin();
@@ -428,6 +428,7 @@ export async function notOnGithub() {
   if (!status.enabled) return '';
   if (status.error) return status.error;
   const left = await unsaved();
+  if (config.hubHandover && left.files) return 'Some app changes have yet to be saved. Trying the handover again.';
   return left.ahead ? 'GitHub could not be reached, so the latest changes are only on this computer' : '';
 }
 

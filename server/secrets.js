@@ -77,7 +77,7 @@ async function decrypter() {
 }
 
 // An age file as bytes, binary or armored.
-async function decryptBytes(data) {
+export async function decryptBytes(data) {
   let bytes = new Uint8Array(data);
   const head = Buffer.from(bytes.subarray(0, 40)).toString('latin1');
   if (head.startsWith('-----BEGIN AGE ENCRYPTED FILE-----')) {
@@ -171,7 +171,7 @@ export function withSecretLine(text, name, value) {
   return { text: `${lines.join('\n')}\n`, replaced: at >= 0 };
 }
 
-async function encryptToOwnKey(text) {
+export async function encryptToOwnKey(text) {
   const { Encrypter, identityToRecipient } = await import('age-encryption');
   const e = new Encrypter();
   for (const r of new Set(await Promise.all(identities.map((id) => identityToRecipient(id))))) e.addRecipient(r);

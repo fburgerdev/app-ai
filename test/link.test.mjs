@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocket } from 'ws';
+import { Decrypter, generateX25519Identity } from 'age-encryption';
 import { cleanup, freePort, patience } from './helpers.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -282,4 +283,64 @@ test('hub ownership survives restarts and returns only on request', async () => 
   start('hub', piPort, { hubHandover: true });
   await up(pi);
   assert.equal((await call(pi, 'GET', '/api/state')).status, 503);
+});
+
+test('one encrypted Google connection moves in both directions and disconnect supersedes old logins', async () => {
+  await Promise.all([stop('hub'), stop('controller')]);
+  const identity = await generateX25519Identity();
+  const keyFile = path.join(dir, 'shared.agekey');
+  fs.writeFileSync(keyFile, identity);
+  const hubConfig = {
+    hubHandover: true, secretsKey: keyFile,
+    google: { clientId: 'shared-test-client', clientSecret: 'shared-test-secret' },
+  };
+  const controllerConfig = { ...hubConfig, remote: pi, remoteName: 'Hub', remoteCheckSeconds: 1 };
+  const googleStatus = async (base) => (await call(base, 'GET', '/api/connections')).data.google;
+  const legacy = { refresh_token: 'sample-legacy-refresh-token', access_token: 'sample-local-access-token', email: 'laptop@example.com' };
+  const controllerToken = path.join(dir, 'shared-laptop', 'google-token.json');
+  const hubToken = path.join(dir, 'shared-hub', 'google-token.json');
+  const savedConnection = async () => {
+    const bytes = execFileSync('git', ['--git-dir', dataRepo, 'show', 'main:google-connection.age']);
+    const reader = new Decrypter();
+    reader.addIdentity(identity);
+    return JSON.parse(Buffer.from(await reader.decrypt(new Uint8Array(bytes))).toString());
+  };
+  fs.mkdirSync(path.dirname(controllerToken), { recursive: true });
+  fs.writeFileSync(controllerToken, JSON.stringify(legacy));
+  start('shared-hub', piPort, hubConfig);
+  start('shared-laptop', lapPort, controllerConfig);
+  await Promise.all([up(pi), up(lap)]);
+  assert.equal((await googleStatus(lap)).shared, false);
+  assert.equal((await googleStatus(lap)).email, legacy.email);
+  await call(lap, 'POST', '/api/link', { choice: 'remote' });
+  await linkIs('remote');
+  assert.equal((await googleStatus(pi)).shared, true);
+  assert.equal((await googleStatus(lap)).email, legacy.email);
+  assert.ok(!fs.existsSync(controllerToken) && !fs.existsSync(hubToken));
+  assert.equal(git(dataRepo, 'log', '--all', '--format=%h', '--', 'google-token.json'), '');
+  assert.deepEqual(await savedConnection(), {
+    version: 1, connection: { clientId: 'shared-test-client', refresh_token: legacy.refresh_token, email: legacy.email, scope: '' },
+  });
+
+  await stop('shared-hub');
+  start('shared-hub', piPort, { ...hubConfig, google: { ...hubConfig.google, clientId: 'wrong-test-client' } });
+  await up(pi);
+  const wrongClient = await googleStatus(pi);
+  assert.equal(wrongClient.connected, false);
+  assert.match(wrongClient.sharingError, /different Google OAuth client/);
+  await stop('shared-hub');
+  start('shared-hub', piPort, hubConfig);
+  await up(pi);
+  assert.equal((await googleStatus(lap)).email, legacy.email, 'the hub restores the shared connection on restart');
+
+  await call(lap, 'POST', '/api/link', { choice: 'local' });
+  await linkIs('local');
+  assert.equal((await googleStatus(lap)).shared, true);
+  assert.equal((await call(lap, 'POST', '/api/google/disconnect', {})).status, 200);
+  fs.writeFileSync(hubToken, JSON.stringify(legacy)); // a still-dormant copy from an older app
+  await call(lap, 'POST', '/api/link', { choice: 'remote' });
+  await linkIs('remote');
+  assert.equal((await googleStatus(lap)).connected, false);
+  assert.ok(!fs.existsSync(hubToken), 'the hub removes the superseded local sign-in');
+  assert.deepEqual(await savedConnection(), { version: 1, connection: null });
 });
