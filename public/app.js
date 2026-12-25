@@ -711,76 +711,52 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !documen
 setInterval(() => { if (S.settings.focus?.on && !focusOn()) { S.settings = { ...S.settings, focus: { on: false, until: 0, scope: 'deep', project: '', members: [] } }; renderFocus(); renderRail(); } }, 60_000);
 
 // Next Actions, asleep: lines of Next Actions.md, and threads deferred until the next
-// brain update writes their line. They sit in Brain (the right bar, or the drawer's Brain
-// tab), just before Someday, since he looks at them only when asking what needs doing
-// (Florian, 23-11-2026). Waking one asks once more, in place: a next action started by
-// accident is a real nuisance.
+// brain update writes their line. Filed actions sit below their project or area in Brain.
+// Waking an action asks once more, in place.
 let armedWake = '';
-function nextNodes(withHead = false) {
-  const asleep = S.next?.actions || [];
+const actionKey = (a) => JSON.stringify([a.project, a.text]);
+
+async function wakeAction(action, button) {
+  const key = actionKey(action);
+  if (armedWake !== key) {
+    armedWake = key;
+    const focused = document.activeElement === button;
+    renderTree();
+    if (focused) (treeShown() ? els.tree : els.paneFolders).querySelector('.out.is-armed > .out-plus')?.focus({ preventScroll: true });
+    setTimeout(() => { if (armedWake === key) { armedWake = ''; renderTree(); } }, 4000);
+    return;
+  }
+  armedWake = '';
+  button.disabled = true;
+  try {
+    const out = await api('POST', '/api/next-actions/wake', { project: action.project, text: action.text });
+    S.threads.set(out.thread.id, out.thread);
+    if (S.next) S.next.actions = S.next.actions.filter((a) => actionKey(a) !== key);
+    openThread(out.thread.id);
+    renderTree();
+  } catch (err) {
+    toast(err.message);
+    renderTree();
+  }
+}
+
+function nextActionRow(a, nested = false) {
+  const armed = armedWake === actionKey(a);
+  const sub = armed ? 'Click + again to start it' : nested ? '' : a.project;
+  return h('div', { class: `out${armed ? ' is-armed' : ''}` },
+    h('button', { class: 'out-row', type: 'button', title: `${a.show}\n${a.project || 'No project'}\nAsleep in Next Actions. Click to read it; + wakes it into a thread that opens with a brief.`, onclick: () => openPanel({ kind: 'note', link: 'Next Actions' }) },
+      h('span', { class: 'out-main' }, h('span', { class: 'out-name' }, a.label), sub ? h('span', { class: 'out-sub' }, sub) : null)),
+    h('button', { class: 'out-plus', type: 'button', title: armed ? 'Click again to start it' : 'Wake it: a thread in the inbox, opening with a brief', 'aria-label': armed ? `Start ${a.label}` : `Wake ${a.label}`, onclick: (e) => wakeAction(a, e.currentTarget) }, armed ? '→' : '+'));
+}
+
+function nextNodes(asleep, withHead = false) {
   const deferred = (S.next?.deferred || []).filter((d) => S.threads.get(d.id)?.deferred);
   for (const t of all()) if (t.deferred && !t.archived && !deferred.some((d) => d.id === t.id)) deferred.push({ id: t.id, title: t.title, project: t.project || '' });
   const n = asleep.length + deferred.length;
-  if (!n) return withHead ? [] : [h('p', { class: 'tree-note' }, 'Nothing in Next Actions.')];
-  const wake = async (a, button) => {
-    // Once more, in place: the first click only arms it.
-    if (armedWake !== a.text) {
-      armedWake = a.text;
-      renderTree();
-      setTimeout(() => { if (armedWake === a.text) { armedWake = ''; renderTree(); } }, 4000);
-      return;
-    }
-    armedWake = '';
-    button.disabled = true;
-    try {
-      const out = await api('POST', '/api/next-actions/wake', { project: a.project, text: a.text });
-      S.threads.set(out.thread.id, out.thread);
-      S.next = { ...S.next, actions: S.next.actions.filter((x) => x !== a) };
-      openThread(out.thread.id);
-      renderTree();
-    } catch (err) { toast(err.message); button.disabled = false; }
-  };
-  // Laid out like Someday: one row per line, a click reads Next Actions, + wakes it (asking
-  // once more). Grouped under their area, in the order of 30,000 ft with its number, like
-  // the Projects slide; lines whose project has no area come last (Florian, 01-12-2026).
-  const groups = S.projects?.groups || [];
-  const areaOf = (project) => {
-    for (const g of groups) {
-      if (g.isArea && g.name === project) return g;
-      if (g.projects.some((p) => p.name === project)) return g.isArea ? g : null;
-    }
-    return null;
-  };
-  const line = (a) => {
-    const armed = armedWake === a.text;
-    const area = areaOf(a.project);
-    const sub = armed ? 'Click + again to start it' : a.project && a.project !== area?.name ? a.project : !a.project ? 'no project' : '';
-    return h('div', { class: `out${armed ? ' is-armed' : ''}`, dataset: { id: `na-${a.text.slice(0, 40)}` } },
-      h('button', { class: 'out-row', type: 'button', title: `${a.show}\n${a.project || 'No project'}\nAsleep in Next Actions. Click to read it; + wakes it into a thread that opens with a brief.`, onclick: () => openPanel({ kind: 'note', link: 'Next Actions' }) },
-        h('span', { class: 'out-main' }, h('span', { class: 'out-name is-long' }, a.show), sub ? h('span', { class: 'out-sub' }, sub) : null)),
-      h('button', { class: 'out-plus', type: 'button', title: armed ? 'Click again to start it' : 'Wake it: a thread in the inbox, opening with a brief', 'aria-label': 'Wake this next action', onclick: (e) => wake(a, e.currentTarget) }, armed ? '→' : '+'));
-  };
-  const buckets = new Map();
-  for (const a of asleep) {
-    const g = areaOf(a.project);
-    const key = g ? g.name : '';
-    if (!buckets.has(key)) buckets.set(key, { area: g, lines: [] });
-    buckets.get(key).lines.push(a);
-  }
-  const ordered = [...buckets.values()].sort((x, y) => {
-    if (!x.area || !y.area) return x.area ? -1 : y.area ? 1 : 0;
-    const rx = x.area.rank || Infinity, ry = y.area.rank || Infinity;
-    return rx === ry ? x.area.name.localeCompare(y.area.name) : rx - ry;
-  });
-  const hereName = S.current ? S.threads.get(S.current)?.project || null : null;
-  const block = ({ area, lines }) => h('div', { class: 'area-group', dataset: { part: 'tree-next' } },
-    area
-      ? h('div', { class: 'out-list is-flat is-area' }, outlineRow({ name: area.name, project: area.name, isArea: true, rank: area.rank || 0, about: area.rank ? `${area.rank}. ${area.goal || 'no goal line yet'}` : 'Not in the ranking of 30,000 ft Goals.', hereName }))
-      : h('div', { class: 'area-none' }, 'No area'),
-    h('div', { class: 'out-list' }, ...lines.map(line)));
+  if (!n) return withHead ? [] : [h('p', { class: 'tree-note' }, 'No unassigned actions or deferred threads.')];
   return [
     withHead ? h('div', { class: 'tree-head', dataset: { part: 'tree-next' } }, h('span', { class: 'tree-label' }, 'Next actions'), h('span', { class: 'tree-n' }, String(n))) : null,
-    ...ordered.map(block),
+    asleep.length ? h('div', { class: 'out-list', dataset: { part: 'tree-next' } }, ...asleep.map((a) => nextActionRow(a))) : null,
     deferred.length ? h('div', { class: 'tree-head', dataset: { part: 'tree-next' }, title: 'Deferred threads. The next brain update writes them into Next Actions and deletes the thread. Reply in one to wake it again.' }, h('span', { class: 'tree-label' }, 'Deferred'), h('span', { class: 'tree-n' }, String(deferred.length))) : null,
     deferred.length ? h('div', { class: 'out-list', dataset: { part: 'tree-next' } }, ...deferred.map((d) => h('div', { class: `out is-grey${d.id === S.current ? ' is-here' : ''}`, dataset: { id: d.id } },
       h('button', { class: 'out-row', type: 'button', title: `${d.title}\nDeferred: written into Next Actions at the next brain update. Click to open it.`, onclick: () => openThread(d.id) },
@@ -949,6 +925,17 @@ function treeNodes() {
     touched: Math.max(dealt(g.name, g.touched), ...g.projects.map((p) => dealt(p.name, p.touched))),
   }));
   const row = (x, grey) => outlineRow({ ...x, grey, hereName });
+  const actionsByFolder = new Map([...active, ...areas, ...(partHidden('tree-paused') && !arranging ? [] : paused)].map((x) => [x.name, []]));
+  const unassignedActions = [];
+  for (const action of S.next?.actions || []) {
+    (actionsByFolder.get(action.project) || unassignedActions).push(action);
+  }
+  const actionsUnder = (name) => {
+    const actions = actionsByFolder.get(name);
+    return actions?.length ? h('div', { class: 'out-list is-nested-actions', dataset: { part: 'tree-next' } },
+      ...actions.map((a) => nextActionRow(a, true))) : null;
+  };
+  const projectRow = (p, grey = false) => [row(p, grey), actionsUnder(p.name)];
   const each = 'One thread each, for those without an open thread';
   // Areas: the ranked ones in the order of 30,000 ft (Core/Horizons), each with its
   // number; then a quiet divider; then the ones left out of the ranking, alphabetically
@@ -970,7 +957,8 @@ function treeNodes() {
     const mine = active.filter((p) => areaOf.get(p.name) === a.name);
     return h('div', { class: `area-group${mine.length ? '' : ' is-bare'}` },
       h('div', { class: 'out-list is-flat is-area' }, areaRow(a, !mine.length)),
-      mine.length ? h('div', { class: 'out-list' }, ...mine.map((p) => row(p, false))) : null);
+      actionsUnder(a.name),
+      mine.length ? h('div', { class: 'out-list' }, ...mine.map((p) => projectRow(p))) : null);
   };
   const loose = active.filter((p) => !areaOf.get(p.name));
   const first = [
@@ -979,12 +967,12 @@ function treeNodes() {
     ...unrankedAreas.map(group),
     loose.length ? h('div', { class: 'area-group' },
       h('div', { class: 'area-none' }, 'No area'),
-      h('div', { class: 'out-list' }, ...loose.map((p) => row(p, false)))) : null,
+      h('div', { class: 'out-list' }, ...loose.map((p) => projectRow(p)))) : null,
     !projects.length && !areas.length ? h('p', { class: 'tree-note' }, 'No projects in the vault.') : null,
     // Paused means he is waiting on something, so they are folded away and unfold on hover.
     paused.length ? hoverFold(h('div', { class: 'out-folded', dataset: { part: 'tree-paused' } },
       h('div', { class: 'out-folded-head' }, `${paused.length} paused`),
-      h('div', { class: 'out-list out-folded-list' }, ...paused.map((p) => row({ ...p, sub: areaOf.get(p.name) || '' }, true)))), 'paused') : null,
+      h('div', { class: 'out-list out-folded-list' }, ...paused.map((p) => projectRow({ ...p, sub: areaOf.get(p.name) || '' }, true)))), 'paused') : null,
     // Starting many threads at once, and where the order of the areas comes from: at the
     // foot, out of the way of the list itself.
     h('div', { class: 'tree-foot' },
@@ -998,7 +986,7 @@ function treeNodes() {
   ].filter(Boolean);
   const second = peopleNodes(t.people || [], row, dealt);
   const third = somedayNodes(t.someday || []);
-  return { first, second, third };
+  return { first, second, third, unassignedActions };
 }
 
 // People, on a slide of their own, in four groups. The group comes from the `Status:`
@@ -1064,7 +1052,7 @@ function slideNodes() {
   if (Array.isArray(nodes)) return nodes;
   const slides = shownSlides();
   if (!slides.some((s) => s.key === tree.slide)) tree.slide = 'projects';
-  const content = { projects: nodes.first, people: nodes.second, next: nextNodes(), someday: nodes.third };
+  const content = { projects: nodes.first, people: nodes.second, next: nextNodes(nodes.unassignedActions), someday: nodes.third };
   // A click slides straight there; the slides passed on the way do not light their tab.
   let heading = null;
   const go = (i) => {
@@ -1122,7 +1110,7 @@ function drawerTree() {
   return [...(link ? [h('div', { class: 'brain-top is-drawer' }, link)] : []),
     ...n.first,
     ...(partHidden('tree-people') ? [] : n.second),
-    ...(partHidden('tree-next') ? [] : nextNodes(true)),
+    ...(partHidden('tree-next') ? [] : nextNodes(n.unassignedActions, true)),
     ...(partHidden('tree-someday') ? [] : somedayNodes(S.projects?.someday || [], true))];
 }
 function renderFolders() {
@@ -5349,7 +5337,7 @@ function connect(started = false) {
   on('live', onLive);
   on('artifacts', onArtifacts);
   on('brain', setBrain);
-  on('projects', () => loadProjects()); // e.g. the Someday labels are ready
+  on('projects', () => loadProjects()); // e.g. the labels for Brain are ready
   on('state', (s) => {
     const arranged = JSON.stringify([S.settings.order, S.settings.keys, S.settings.replies]);
     S.settings = { ...S.settings, ...s };

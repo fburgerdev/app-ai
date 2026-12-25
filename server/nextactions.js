@@ -19,6 +19,7 @@ import * as store from './store.js';
 import * as runner from './runner.js';
 import { isKnownProject } from './projects.js';
 import { readPrompt } from './util.js';
+import { nextActionLabels, shortAction } from './labels.js';
 
 const actionsFile = () => brain.corePath('Next Actions.md');
 const unlink = (s) => s.replace(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g, '$1');
@@ -36,13 +37,15 @@ export function parse(text) {
 }
 
 const awake = () => store.listThreads().filter((t) => t.nextAction && !t.nextAction.removed);
+const keyOf = ({ project, text }) => JSON.stringify([project || '', text]);
 
 export function list() {
   const file = brain.readVaultFile(actionsFile());
-  const lines = file ? parse(fs.readFileSync(file.full, 'utf8')) : [];
-  const woken = new Set(awake().map((t) => t.nextAction.text));
+  const woken = new Set(awake().map((t) => keyOf(t.nextAction)));
+  const lines = file ? parse(fs.readFileSync(file.full, 'utf8')).filter((l) => !woken.has(keyOf(l))) : [];
+  nextActionLabels.missing(lines.map((l) => l.show));
   return {
-    actions: lines.filter((l) => !woken.has(l.text)),
+    actions: lines.map((l) => ({ ...l, label: nextActionLabels.read(l.show) || shortAction(l.show) })),
     // Put to sleep, waiting for the brain update to write their line.
     deferred: store.listThreads().filter((t) => t.deferred && !t.archived).map((t) => ({ id: t.id, title: t.title, project: t.project || '' })),
   };
@@ -50,9 +53,10 @@ export function list() {
 
 export function wake({ project, text }) {
   const file = brain.readVaultFile(actionsFile());
-  const line = file && parse(fs.readFileSync(file.full, 'utf8')).find((l) => l.text === text && (!project || l.project === project));
+  const key = keyOf({ project, text });
+  const line = file && parse(fs.readFileSync(file.full, 'utf8')).find((l) => keyOf(l) === key);
   if (!line) throw new Error('That line is not in Next Actions any more.');
-  if (awake().some((t) => t.nextAction.text === line.text)) throw new Error('That one is already awake.');
+  if (awake().some((t) => keyOf(t.nextAction) === key)) throw new Error('That one is already awake.');
   const thread = store.createThread({ title: line.show.slice(0, 100), kind: 'next-action', project: isKnownProject(line.project) ? line.project : '' });
   store.updateThread(thread.id, { nextAction: { text: line.text, project: line.project, wokenAt: Date.now(), removed: false }, projectGuessed: true });
   runner.sendMessage(thread.id, readPrompt('next-action.md', { text: line.show, project: line.project || 'no project' }), { auto: true });
