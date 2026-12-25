@@ -30,6 +30,7 @@ import * as datasync from './datasync.js';
 import { events } from './store.js';
 import * as gate from './gate.js';
 import { bridgePage } from './bridge-page.js';
+import { canShareConnection, shareExistingConnection } from './google.js';
 
 let config;
 let isBusy = () => false;
@@ -167,6 +168,7 @@ async function toRemote() {
       cutOver('remote');
       return;
     }
+    if (peer.shareGoogle) await shareExistingConnection();
   }
   // The laptop's threads go to GitHub and the Pi takes them in, before anything moves.
   step = 'Saving to GitHub';
@@ -188,7 +190,7 @@ async function toLocal() {
   if (durable()) {
     if (!datasync.dataSyncStatus().enabled) throw Error('Configure the shared app-ai data repository first.');
     step = 'Waiting for the hub to save';
-    const saved = await remoteCall('POST', '/api/sync/hub/pause', { timeout: 120_000 });
+    const saved = await remoteCall('POST', '/api/sync/hub/pause' + (canShareConnection() ? '?shareGoogle=1' : ''), { timeout: 120_000 });
     await datasync.receiveHandover(saved.revision);
     handedOverAt = 0;
     remember();

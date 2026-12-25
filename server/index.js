@@ -66,10 +66,12 @@ queue.initQueue(config);
 cards.initCards(config);
 initWorkFiles({ log });
 await datasync.initDataSync(config, { restore: !link.startsAsBridge(config) });
+await google.reloadSharedConnection();
 // Threads are loaded after the data repo had its chance to restore them.
 store.loadThreads();
 // When the other computer's state comes in later, everything kept in memory is read again.
 datasync.onReload(() => { store.reloadThreads(); reloadState(); queue.reloadQueue(); reloadLabels(); });
+datasync.onReload(google.reloadSharedConnection);
 
 const app = express();
 app.disable('x-powered-by');
@@ -165,10 +167,10 @@ const pruner = createPruner({
 // A merge being tested counts too: a restart in the middle would leave it half done.
 // Only this computer's own turns: the other computer's are its to wait for. (The Pi's
 // update waited an hour on 23-11-2026 for a turn the laptop ran.)
-const isBusy = () => store.listThreads().some((t) => t.state === 'working' && !t.held && store.mine(t)) || extraction.extractionStatus().running || cards.cardsStatus().running || Boolean(days.reportsRunning()) || pruner.status().partRunning || anyShipping();
+const isBusy = () => store.listThreads().some((t) => t.state === 'working' && !t.held && store.mine(t)) || extraction.extractionStatus().running || cards.cardsStatus().running || Boolean(days.reportsRunning()) || pruner.status().partRunning || anyShipping() || google.changingGoogleConnection();
 await link.initLink(config, { busy: () => Boolean(isBusy()) });
 if (config.hubHandover && !config.remote) {
-  app.get('/api/sync/hub', (req, res) => res.json({ protocol: 1, active: !link.hubStandby() }));
+  app.get('/api/sync/hub', (req, res) => res.json({ protocol: 1, active: !link.hubStandby(), shareGoogle: google.canShareConnection() }));
   app.post('/api/sync/hub/activate', async (req, res) => {
     if (!datasync.dataSyncStatus().enabled) return res.status(503).json({ error: 'Hub data sync is unavailable.' });
     if (link.hubStandby()) {
@@ -179,6 +181,7 @@ if (config.hubHandover && !config.remote) {
   });
   app.post('/api/sync/hub/pause', async (req, res) => {
     if (!datasync.dataSyncStatus().enabled) return res.status(503).json({ error: 'Hub data sync is unavailable.' });
+    if (!link.hubStandby() && req.query.shareGoogle === '1') await google.shareExistingConnection();
     link.assignHub(false);
     await datasync.saveNow('handover');
     const error = await datasync.notOnGithub();
@@ -456,7 +459,9 @@ app.get('/api/connections', (req, res) => res.json(connections(req)));
 
 // ---------- signing in to Google ----------
 app.get('/auth/google', (req, res) => {
-  if (!google.googleStatus().configured) return res.status(400).send('Add your Google client id and secret to config.json first. See docs/google.md.');
+  const status = google.googleStatus();
+  if (status.sharingError) return res.status(409).type('text').send(status.sharingError);
+  if (!status.configured) return res.status(400).send('Add your Google client id and secret to config.json first. See docs/google.md.');
   // The token exchange belongs to this process, but the browser must return through
   // its controller. Use the configured browser address, never a forwarded URL header.
   const origin = arrivesThroughBridge(req)
@@ -475,6 +480,7 @@ app.get('/auth/google/callback', async (req, res) => {
   try {
     const email = await google.finishAuth({ code: String(req.query.code || ''), state: String(req.query.state || '') });
     store.events.emit('connections', connections(req));
+    if (google.googleStatus().shared) datasync.saveNow('Google connection').catch(() => {});
     log(`google: connected${email ? ` as ${email}` : ''}`);
     res.redirect('/?google=connected');
   } catch (err) {
@@ -482,8 +488,10 @@ app.get('/auth/google/callback', async (req, res) => {
   }
 });
 
-app.post('/api/google/disconnect', (req, res) => {
-  google.disconnect();
+app.post('/api/google/disconnect', async (req, res) => {
+  await google.disconnect();
+  if (google.googleStatus().shared) datasync.saveNow('Google connection').catch(() => {});
+  store.events.emit('connections', connections(req));
   res.json(connections(req));
 });
 
