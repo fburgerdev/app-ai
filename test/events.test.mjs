@@ -43,7 +43,7 @@ fs.writeFileSync(path.join(seed, 'Core', 'People', 'Kristine (Veganuary).md'), '
 fs.writeFileSync(path.join(seed, 'Core', 'People', 'Jürgen (Kitchen).md'), 'Last contacted: 08-10-2026\nStatus: keep warm\n\nOpen threads: keep him warm\n');
 fs.mkdirSync(path.join(seed, 'Core', 'Horizons'), { recursive: true });
 fs.writeFileSync(path.join(seed, 'Core', 'Horizons', '30,000 ft Goals.md'), '# 30,000 ft\n\n1. [[Campaign]] — every Mensa plant-based\n');
-fs.writeFileSync(path.join(seed, 'Core', 'Next Actions.md'), '# Next Actions\n\nRules.\n\n## [[Mensa Tracker]]\n\n- [ ] Call the [[Campaign]] office, 0221 1234\n\n## [[Campaign]]\n\n- [ ] Decide on the stall date\n');
+fs.writeFileSync(path.join(seed, 'Core', 'Next Actions.md'), '# Next Actions\n\nRules.\n\n- [ ] Call the [[Campaign]] office, 0221 1234\n\n## [[Mensa Tracker]]\n\n- [ ] Call the [[Campaign]] office, 0221 1234\n\n## [[Campaign]]\n\n- [ ] Decide on the stall date\n');
 fs.writeFileSync(path.join(seed, 'Core', 'Someday.md'), '# Someday\n\nIntro.\n\n- Try to get the Kitas in Köln to go plant-based. Noted after the meeting.\n- Look into investing.\n\n## Parked 21-09-2026\n\n- Reschedule the outreach stall.\n');
 fs.writeFileSync(path.join(seed, 'Core', 'Projects', 'Projects Index.md'), '# Projects Index\n\n## [[Campaign]]\n\n- [[Mensa Tracker]] — the website\n');
 git(seed, 'checkout', '-B', 'main'); git(seed, 'add', '-A'); git(seed, 'commit', '-m', 'seed'); git(seed, 'push', 'origin', 'main');
@@ -146,16 +146,24 @@ test('on the Pi, background work waits while the laptop holds the lease', async 
 
 test('next actions sleep, wake into the inbox, and threads can be deferred back', async () => {
   const sleeping = (await call('GET', '/api/next-actions')).data;
-  assert.deepEqual(sleeping.actions.map((a) => [a.project, a.show]), [['Mensa Tracker', 'Call the Campaign office, 0221 1234'], ['Campaign', 'Decide on the stall date']]);
+  assert.deepEqual(sleeping.actions.map((a) => [a.project, a.label, a.show]), [
+    ['', 'Call the Campaign office', 'Call the Campaign office, 0221 1234'],
+    ['Mensa Tracker', 'Call the Campaign office', 'Call the Campaign office, 0221 1234'],
+    ['Campaign', 'Decide on stall date', 'Decide on the stall date'],
+  ]);
+  assert.ok(fs.existsSync(path.join(data, 'next-action-labels.json')));
   // Wake one: a thread in the inbox, opening with a brief; the line leaves the list.
-  const woke = (await call('POST', '/api/next-actions/wake', { project: 'Mensa Tracker', text: sleeping.actions[0].text })).data.thread;
+  const action = sleeping.actions[1];
+  const woke = (await call('POST', '/api/next-actions/wake', { project: action.project, text: action.text })).data.thread;
   assert.equal(woke.kind, 'next-action');
   assert.equal(woke.project, 'Mensa Tracker');
   const t = await ready(woke.id);
   assert.match(t.messages[0].text, /^Florian woke this line from his Next Actions, under Mensa Tracker/);
   assert.ok((await state()).queue.order.includes(woke.id), 'in the inbox like any thread');
-  assert.deepEqual((await call('GET', '/api/next-actions')).data.actions.map((a) => a.show), ['Decide on the stall date']);
-  assert.equal((await call('POST', '/api/next-actions/wake', { project: 'Mensa Tracker', text: sleeping.actions[0].text })).status, 409, 'not twice');
+  assert.deepEqual((await call('GET', '/api/next-actions')).data.actions.map((a) => [a.project, a.show]), [
+    ['', 'Call the Campaign office, 0221 1234'], ['Campaign', 'Decide on the stall date'],
+  ]);
+  assert.equal((await call('POST', '/api/next-actions/wake', { project: action.project, text: action.text })).status, 409, 'not twice');
   // Defer it again, with a note on where he left off.
   const d = (await call('POST', `/api/threads/${woke.id}/defer`, { text: 'They are only in on Tuesdays' })).data.thread;
   assert.equal(d.state, 'done');

@@ -1912,6 +1912,9 @@ body.is-booting .shell { visibility: hidden; }
 .out-list.is-area .out-rank { width: 14px; margin-left: -20px; font-size: 10.5px; letter-spacing: 0; color: var(--faint); opacity: 1; }
 .out-list.is-area .out.is-here > .out-row { color: var(--you); background: none; }
 .area-group > .out-list:not(.is-area) { margin-left: 21px; }
+.tree .out-list.is-nested-actions { margin: 0 0 4px 12px; }
+.tree .area-group > .out-list.is-nested-actions { margin-left: 21px; }
+.is-nested-actions .out-row { font-size: 12.5px; color: var(--muted); }
 .area-group.is-bare { margin-top: 4px; }
 .area-group.is-bare + .area-group:not(.is-bare) { margin-top: 12px; }
 .area-group.is-bare .out-list.is-area .out-row { color: var(--faint); font-weight: 600; opacity: 0.8; }
