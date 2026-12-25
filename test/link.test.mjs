@@ -240,9 +240,15 @@ test('hub ownership survives restarts and returns only on request', async () => 
   assert.equal((await call(pi, 'GET', '/api/state')).status, 503);
   assert.equal((await signIn(pi)).status, 503);
   assert.equal(new URL((await signIn(lap)).headers.get('location')).searchParams.get('client_id'), 'laptop-id');
+  await call(lap, 'POST', '/api/update/fake', { version: 'bridge1' });
   await call(lap, 'POST', '/api/link', { choice: 'remote' });
   await linkIs('remote');
   assert.equal((await fetch(lap + '/')).status, 200);
+  await call(pi, 'POST', '/api/update/fake', { version: 'hub1111' });
+  assert.equal((await call(lap, 'POST', '/api/update/refresh', {})).status, 202);
+  await until(() => ['controller', 'hub'].every((name) =>
+    fs.readFileSync(path.join(dir, `${name}.log`), 'utf8').includes(`(stand-in) taking ${name === 'controller' ? 'bridge1' : 'hub1111'}`)),
+  'reloading via the bridge asks both hosts to update');
   assert.equal((await call(lap, 'GET', '/api/status')).data.canFetchHubRepos, true);
   assert.equal((await call(lap, 'GET', '/api/videokit')).data.url, 'http://localhost:4444');
   assert.equal((await call(lap, 'GET', '/api/codekit')).data.url, 'http://localhost:4646');

@@ -137,6 +137,11 @@ export async function remoteRepos() {
   return result.repos;
 }
 
+export async function refreshRemoteUpdate() {
+  try { await remoteCall('POST', '/api/update/refresh'); }
+  catch { /* The hub checks on its own and will get the next request once reachable. */ }
+}
+
 async function ping() {
   const probe = async () => {
     try { return Boolean((await remoteCall('GET', '/api/health', { timeout: 4000 })).ok); }

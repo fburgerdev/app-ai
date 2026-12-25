@@ -599,6 +599,8 @@ test('the Pi\'s update script: no answer is not "idle", and an old "Update now" 
   git(seed, 'checkout', '-B', 'main'); git(seed, 'add', '-A'); git(seed, 'commit', '-m', 'one');
   git(seed, ...['pu' + 'sh', 'origin', 'main']);
   git(dir, 'clone', hub, appDir);
+  git(appDir, 'checkout', '--detach');
+  const firstVersion = git(appDir, 'rev-parse', '--short', 'HEAD').trim();
   fs.mkdirSync(path.join(appDir, 'deploy'));
   fs.mkdirSync(path.join(appDir, 'server'));
   for (const file of ['deploy/update.sh', 'server/config.js', 'package.json']) {
@@ -613,14 +615,21 @@ test('the Pi\'s update script: no answer is not "idle", and an old "Update now" 
   fs.mkdirSync(bin); fs.mkdirSync(state, { recursive: true });
   const stub = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   stub('curl', `printf '%s\n' "$*" > "${dir}/probe"; [ -s "${dir}/health" ] && cat "${dir}/health" || exit 7`);
-  stub('systemctl', `case "$*" in *is-active*) [ -f "${dir}/active" ];; *restart*) echo restarted >> "${dir}/restarts";; esac`);
+  stub('systemctl', `case "$*" in
+    *is-active*) [ -f "${dir}/active" ];;
+    *restart*) echo restarted >> "${dir}/restarts"
+      if [ -f "${dir}/respond-after-restart" ]; then
+        sha=$(git rev-parse --short HEAD)
+        printf '{"ok":true,"busy":false,"version":"%s"}' "$sha" > "${dir}/health"
+      fi;;
+  esac`);
   stub('npm', 'exit 0');
   stub('sleep', 'exit 0');
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, APP_AI_DATA: data, XDG_STATE_HOME: path.join(dir, 'state') };
   delete env.APP_AI_PORT;
-  const run = () => {
+  const run = (status = 0) => {
     const result = spawnSync('sh', [path.join(appDir, 'deploy', 'update.sh')], { env, encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.status, status, result.stderr || result.stdout);
     return result;
   };
   const restarts = () => (fs.existsSync(path.join(dir, 'restarts')) ? fs.readFileSync(path.join(dir, 'restarts'), 'utf8').trim().split('\n').length : 0);
@@ -634,7 +643,8 @@ test('the Pi\'s update script: no answer is not "idle", and an old "Update now" 
   assert.equal(head(), 'one');
 
   // Claude is working, and an "Update now" from long ago is still lying there: it does not count.
-  fs.writeFileSync(path.join(dir, 'health'), '{"ok":true,"busy":true,"pruning":false}');
+  const stale = JSON.stringify({ ok: true, busy: false, version: firstVersion });
+  fs.writeFileSync(path.join(dir, 'health'), JSON.stringify({ ok: true, busy: true, version: firstVersion }));
   fs.writeFileSync(path.join(state, 'force'), '1\n');
   const old = new Date(Date.now() - 20 * 60_000);
   fs.utimesSync(path.join(state, 'force'), old, old);
@@ -642,10 +652,28 @@ test('the Pi\'s update script: no answer is not "idle", and an old "Update now" 
   assert.equal(restarts(), 0);
   assert.ok(!fs.existsSync(path.join(state, 'force')), 'and it is used up');
 
-  // "Update now", just clicked: at once, whatever runs.
+  // An old process can still answer health even when restarting the service did not replace it.
+  fs.writeFileSync(path.join(dir, 'health'), stale);
+  assert.match(run(1).stdout, /did not start; going back/);
+  assert.equal(restarts(), 2);
+  assert.equal(head(), 'one');
+
+  // "Update now", just clicked, can retry a version after its previous failure.
+  fs.writeFileSync(path.join(dir, 'respond-after-restart'), '');
+  fs.writeFileSync(path.join(dir, 'health'), JSON.stringify({ ok: true, busy: true, version: firstVersion }));
   fs.writeFileSync(path.join(state, 'force'), '1\n');
   assert.match(run().stdout, /running/);
-  assert.equal(restarts(), 1);
+  assert.equal(restarts(), 3);
+  assert.equal(head(), 'two');
+
+  // The checked-out revision may already be current when the running process is stale.
+  fs.writeFileSync(path.join(dir, 'health'), stale);
+  fs.rmSync(path.join(dir, 'active'));
+  assert.match(run(1).stdout, /app-ai.service is inactive/);
+  assert.equal(restarts(), 3);
+  fs.writeFileSync(path.join(dir, 'active'), '');
+  assert.match(run().stdout, /running/);
+  assert.equal(restarts(), 4);
   assert.equal(head(), 'two');
   fs.rmSync(dir, { recursive: true, force: true });
 });

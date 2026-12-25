@@ -82,43 +82,46 @@ function restartSoon() {
   setTimeout(() => process.exit(RESTART_CODE), 300);
 }
 
+async function prepareRestart(from, to) {
+  const lockOf = (commit) => git(ROOT, ['rev-parse', `${commit}:package-lock.json`]).catch(() => '');
+  if (await lockOf(from) !== await lockOf(to)) await npmInstall();
+  fs.writeFileSync(PREV, from);
+  restartSoon();
+}
+
 // Returns what happened: 'current', 'updating', 'waiting' (Claude is working; the page
 // shows the line), 'offline', 'skipped' (a version that did not start before), 'busy' (a
 // check is already running), 'not-restarted' (the Pi's script did not restart the app),
 // 'error' or 'off'. `force` updates even while Claude is working: that turn is cut off.
 async function check({ force = false } = {}) {
   if (mode === 'off') return 'off';
-  if (running) return 'busy';
+  if (running || status.applying) return 'busy';
   running = true;
   try {
     if (mode === 'fake') return fakeCheck({ force });
-    const branch = (await git(ROOT, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
+    const branch = (await git(ROOT, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => '')).trim() || 'main';
     const head = (await git(ROOT, ['rev-parse', 'HEAD'])).trim();
     if (mode === 'service') return await checkService({ branch, head, force });
-    if (!(await gitOk(ROOT, ['fetch', '--quiet', 'origin', branch]))) return offline();
-    status.checkedAt = Date.now();
-    status.error = '';
     // Someone pulled by hand while the app ran: the code on disk is newer than what runs.
     startedAt ||= head;
     if (head !== startedAt) {
       setAvailable(head, await subjectOf(head));
       if (isBusy() && !force) return 'waiting';
       log(`update: the code on disk is ${head.slice(0, 7)}, this runs ${startedAt.slice(0, 7)}; restarting`);
-      restartSoon();
+      await prepareRestart(startedAt, head);
       return 'updating';
     }
+    if (!(await gitOk(ROOT, ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]))) return offline();
+    status.checkedAt = Date.now();
+    status.error = '';
     const next = (await git(ROOT, ['rev-parse', `origin/${branch}`])).trim();
     if (head === next || !(await gitOk(ROOT, ['merge-base', '--is-ancestor', 'HEAD', `origin/${branch}`]))) { setAvailable(''); return 'current'; }
     if (readFirstLine(BAD) === next && !force) { setAvailable(''); return 'skipped'; }
     setAvailable(next, await subjectOf(next));
     if (isBusy() && !force) return 'waiting';
-    const lockBefore = await git(ROOT, ['rev-parse', 'HEAD:package-lock.json']).catch(() => '');
     await git(ROOT, ['merge', '--ff-only', '--quiet', `origin/${branch}`]);
-    const lockAfter = await git(ROOT, ['rev-parse', 'HEAD:package-lock.json']).catch(() => '');
-    if (lockBefore !== lockAfter) await npmInstall();
-    fs.writeFileSync(PREV, head);
     log(`update: ${head.slice(0, 7)} → ${next.slice(0, 7)}${force ? ' (by hand)' : ''}; restarting`);
-    restartSoon();
+    await prepareRestart(head, next);
     return 'updating';
   } catch (err) {
     status.error = err.message;
@@ -144,7 +147,7 @@ async function checkService({ branch, head, force }) {
   try { next = (await git(ROOT, ['ls-remote', 'origin', `refs/heads/${branch}`])).trim().split(/\s+/)[0] || ''; } catch { return offline(); }
   status.checkedAt = Date.now();
   status.error = '';
-  if (!next || next === head) { setAvailable(''); return 'current'; }
+  if (!next || (next === head && head === startedAt)) { setAvailable(''); return 'current'; }
   if (readFirstLine(path.join(PI_STATE, 'bad')) === next && !force) { setAvailable(''); return 'skipped'; }
   // The subject is only known once fetched; update.sh fetches anyway.
   setAvailable(next, status.available === next.slice(0, 7) ? status.subject : '');
@@ -235,7 +238,7 @@ export function noteMerged(repo) {
   soonTimer.unref?.();
 }
 
-export function startSelfUpdate(cfg, { busy }) {
+export function startSelfUpdate(cfg, { busy, commit }) {
   config = cfg;
   isBusy = busy;
   // It started: whatever the version before was, this one works.
@@ -248,7 +251,7 @@ export function startSelfUpdate(cfg, { busy }) {
   status.mode = mode;
   status.enabled = mode !== 'off';
   if (mode === 'off' || mode === 'fake') return;
-  git(ROOT, ['rev-parse', 'HEAD']).then((h) => { startedAt = h.trim(); }).catch(() => {});
+  startedAt = commit;
   const every = Math.max(1, Number(config.selfUpdateMinutes) || 10) * 60_000;
   setTimeout(check, 30_000).unref?.();
   setInterval(check, every).unref?.();

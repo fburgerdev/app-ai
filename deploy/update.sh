@@ -33,17 +33,31 @@ if [ -f "$STATE/force" ]; then
   rm -f "$STATE/force"
 fi
 
-BRANCH="$(git rev-parse --abbrev-ref HEAD)"
-git fetch -q origin "$BRANCH" || { say "could not reach GitHub"; exit 0; }
-OLD="$(git rev-parse HEAD)"
-NEW="$(git rev-parse "origin/$BRANCH")"
-if [ "$OLD" = "$NEW" ]; then rm -f "$STATE/waiting-since" "$STATE/waiting-said"; exit 0; fi
-if [ -f "$STATE/bad" ] && [ "$(cat "$STATE/bad")" = "$NEW" ]; then exit 0; fi
+BRANCH="$(git symbolic-ref --quiet --short HEAD || echo main)"
+REF="refs/remotes/origin/$BRANCH"
+git fetch -q origin "+refs/heads/$BRANCH:$REF" || { say "could not reach GitHub"; exit 0; }
+OLD="$(git rev-parse HEAD)" || exit 1
+NEW="$(git rev-parse "$REF")" || exit 1
+OLD_SHORT="$(git log -1 --format=%h "$OLD")" || exit 1
+NEW_SHORT="$(git log -1 --format=%h "$NEW")" || exit 1
+if [ "$FORCE" = 0 ] && [ -f "$STATE/bad" ] && [ "$(cat "$STATE/bad")" = "$NEW" ]; then exit 0; fi
 
 # Asked once. An app that runs but does not answer (the Pi is busy) may be in the middle of
 # Claude's work: no answer is not "idle", so this waits for the next run. Only an app that
 # is not running at all is updated without asking it.
 HEALTH="$(health)"
+is_version() {
+  printf '%s\n' "$1" | grep -q '"ok":true' &&
+    printf '%s\n' "$1" | grep -Fq "\"version\":\"$2\""
+}
+if [ -n "$HEALTH" ] && ! systemctl --user is-active --quiet app-ai; then
+  say "port $PORT answers, but app-ai.service is inactive. Stop the manually started app and start app-ai.service."
+  exit 1
+fi
+if [ "$OLD" = "$NEW" ] && is_version "$HEALTH" "$NEW_SHORT"; then
+  rm -f "$STATE/waiting-since" "$STATE/waiting-said"
+  exit 0
+fi
 if [ "$FORCE" = 0 ] && [ -z "$HEALTH" ] && systemctl --user is-active --quiet app-ai; then
   say "new version ${NEW%"${NEW#???????}"} is waiting: the app did not answer"
   exit 0
@@ -66,30 +80,37 @@ came_back() {
   i=0
   while [ "$i" -lt 12 ]; do
     sleep 5
-    health | grep -q '"ok":true' && return 0
+    systemctl --user is-active --quiet app-ai && is_version "$(health)" "$1" && return 0
     i=$((i + 1))
   done
   return 1
 }
 
-say "updating ${OLD%"${OLD#???????}"} -> ${NEW%"${NEW#???????}"}"
-if ! git merge -q --ff-only "origin/$BRANCH"; then
-  say "could not fast-forward (local changes on the Pi?). Nothing changed."
-  echo "$NEW" > "$STATE/bad"
-  exit 1
+if [ "$OLD" != "$NEW" ]; then
+  say "updating $OLD_SHORT -> $NEW_SHORT"
+  if ! git merge -q --ff-only "$REF"; then
+    say "could not fast-forward (local changes on the Pi?). Nothing changed."
+    echo "$NEW" > "$STATE/bad"
+    exit 1
+  fi
+else
+  say "starting app-ai.service on $NEW_SHORT"
 fi
-install
-restart
-if came_back; then
-  say "running ${NEW%"${NEW#???????}"}"
+if install && restart && came_back "$NEW_SHORT"; then
+  say "running $NEW_SHORT"
   rm -f "$STATE/bad"
   exit 0
 fi
 
-say "the new version did not start; going back to ${OLD%"${OLD#???????}"}"
 echo "$NEW" > "$STATE/bad"
-git reset -q --hard "$OLD"
-install
-restart
-came_back && say "back on ${OLD%"${OLD#???????}"}" || say "the old version did not start either; see journalctl --user -u app-ai"
+if [ "$OLD" = "$NEW" ]; then
+  say "$NEW_SHORT did not start under app-ai.service; see journalctl --user -u app-ai"
+  exit 1
+fi
+say "the new version did not start; going back to $OLD_SHORT"
+if git reset -q --hard "$OLD" && install && restart && came_back "$OLD_SHORT"; then
+  say "back on $OLD_SHORT"
+else
+  say "the old version did not start either; see journalctl --user -u app-ai"
+fi
 exit 1
