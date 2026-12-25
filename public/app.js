@@ -3588,8 +3588,10 @@ async function fillSystem(body, token) {
 
   if (c.app?.commit) {
     const when = (ts) => new Date(ts).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-    body.append(block('Version and updates', { text: `${c.app.commit}${c.app.date ? ` · ${when(Date.parse(c.app.date))}` : ''}` },
-      note(`${c.app.subject}.${c.app.startedAt ? ` Running since ${when(c.app.startedAt)}.` : ''}${c.app.update?.enabled ? ` Updates itself from GitHub every ten minutes${c.app.update.waiting ? `; a new version is waiting until the assistant has finished` : ''}.` : ''}`),
+    const bridge = statusNow?.bridgeVersion;
+    body.append(block('Version and updates', { text: `${bridge ? `${statusNow.link.remoteName} ` : ''}${c.app.commit}${c.app.date ? ` · ${when(Date.parse(c.app.date))}` : ''}` },
+      note(`${c.app.subject}.${c.app.startedAt ? ` Running since ${when(c.app.startedAt)}.` : ''}${c.app.update?.waiting ? ' A new version is waiting until the assistant has finished.' : ''}`),
+      bridge ? note(`${statusNow.link.localName} bridge · ${bridge}`) : null,
       c.app.update?.enabled ? updateButton() : null));
   }
 
@@ -5464,6 +5466,7 @@ let draftsLoaded = false;
 function boot() {
   els.messages.replaceChildren(h('div', { class: 'empty' }, h('p', { class: 'empty-sub' }, 'Connecting to the app…')));
   connLost();
+  api('POST', '/api/update/refresh', {}).catch(() => {});
   connect();
 }
 

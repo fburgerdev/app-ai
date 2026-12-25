@@ -47,6 +47,11 @@ published branches from GitHub into the laptop's repo folder. Existing checkouts
 on their current branches, and the hub keeps working. Fetch again once the hub has
 pushed any work you want to review.
 
+Reload the inbox on the laptop to check for app updates on both hosts. Each host
+restarts when idle. **Settings → System** shows the hub and bridge versions when
+handed over. On Linux, run the app under `app-ai.service` so its updater can replace
+the running process and verify the new revision.
+
 ## Earlier Pi setup
 
 The instructions below describe the older heartbeat-based pairing. Its background lease

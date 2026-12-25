@@ -53,6 +53,17 @@ import { MAX_OWN_PINS, isOwnPin } from './pings.js';
 const config = loadConfig();
 const wantsOpen = process.argv.includes('--open');
 const url = `http://localhost:${config.port}`;
+// Record the running revision before startup waits for any data sync.
+const version = (() => {
+  try {
+    const [revision, commit, date, ...subject] = execFileSync(
+      'git', ['log', '-1', '--format=%H|%h|%cI|%s'], { cwd: ROOT, encoding: 'utf8', windowsHide: true },
+    ).trim().split('|');
+    return { revision, commit, date, subject: subject.join('|'), startedAt: Date.now() };
+  } catch {
+    return { revision: '', commit: '', date: '', subject: '' };
+  }
+})();
 
 brain.initBrain(config);
 secrets.initSecrets(config);
@@ -171,6 +182,20 @@ const isBusy = () => store.listThreads().some((t) => t.state === 'working' && !t
 await link.initLink(config, { busy: () => Boolean(isBusy()) });
 const dedicatedHub = config.hubHandover && !config.remote;
 const hubController = config.hubHandover && Boolean(config.remote);
+// A reload checks both sides of a durable pairing, including a hub in standby.
+// A busy host keeps working and its normal updater will try again.
+let lastReloadCheck = 0;
+const refreshLocalAndHub = () => {
+  if (Date.now() - lastReloadCheck < 10_000) return;
+  lastReloadCheck = Date.now();
+  if (hubController) void link.refreshRemoteUpdate();
+  if (!link.handoverInProgress()) void checkNow();
+};
+app.post('/api/update/refresh', (req, res) => {
+  if (hubController && !isLocal(req)) return res.sendStatus(403);
+  res.sendStatus(202);
+  refreshLocalAndHub();
+});
 if (dedicatedHub) {
   app.get('/api/sync/hub', (req, res) => res.json({ protocol: 1, active: !link.hubStandby(), shareGoogle: google.canShareConnection() }));
   app.post('/api/sync/hub/activate', async (req, res) => {
@@ -226,6 +251,7 @@ app.get('/api/status', async (req, res) => {
       saved: { enabled: false }, unpushed: [], locked: true,
       stage: l.switching ? 'getting-ready' : 'safe', safe: !l.switching,
       canFetchHubRepos: isLocal(req),
+      bridgeVersion: version.commit,
     });
   }
   const threads = store.listThreads().filter((t) => t.state === 'working' && !t.held).map((t) => ({ id: t.id, title: t.title }));
@@ -301,6 +327,13 @@ app.post('/api/videokit/save', express.json({ limit: '5mb' }), async (req, res) 
   try { res.json(await videokit.save(repos.repoName(req.body?.repo), req.body?.files, String(req.body?.message || '').slice(0, 200), { from: req.body?.from ?? null, handover: req.body?.handover === true })); } catch (err) { res.status(err.stale ? 409 : 400).json({ error: err.message, ...(err.stale ? { stale: true, paths: err.paths } : {}) }); }
 });
 // The hub serves the rest of the app, including its interface, sign-ins and settings.
+if (hubController) app.post('/api/update/check', (req, res, next) => {
+  if (isLocal(req)) {
+    if (link.isRemote()) void checkNow();
+    else void link.refreshRemoteUpdate();
+  }
+  next();
+});
 if (config.hubHandover) app.use((req, res, next) => link.isRemote() ? link.passOn(req, res) : next());
 app.post('/api/status/save', async (req, res) => res.json(await datasync.saveNow('state')));
 // Getting ready to suspend: nothing new starts and everything is saved; the status line
@@ -362,15 +395,7 @@ function connections(req) {
 
 // Which version runs and whether Claude is in the middle of something. The Pi's update
 // script asks this before it restarts the app.
-const version = (() => {
-  try {
-    const out = execFileSync('git', ['log', '-1', '--format=%h|%cI|%s'], { cwd: ROOT, encoding: 'utf8', windowsHide: true }).trim().split('|');
-    return { commit: out[0], date: out[1], subject: out.slice(2).join('|'), startedAt: Date.now() };
-  } catch {
-    return { commit: '', date: '', subject: '' };
-  }
-})();
-app.get('/api/health', (req, res) => res.json({ ok: true, busy: Boolean(isBusy()), pruning: pruner.status().partRunning, version: version.commit }));
+app.get('/api/health', (req, res) => res.json({ ok: true, busy: Boolean(isBusy() || link.handoverInProgress()), pruning: pruner.status().partRunning, version: version.commit }));
 
 app.get('/api/state', (req, res) => {
   cards.maybeMakeCards();
@@ -1349,7 +1374,7 @@ attachVoice(server, config, allowedHosts, {
   available: () => !link.hubStandby() && !link.handoverInProgress(),
 });
 datasync.startDataSync(link.maySyncPeriodically);
-startSelfUpdate(config, { busy: () => Boolean(isBusy()) });
+startSelfUpdate(config, { busy: () => Boolean(isBusy() || link.handoverInProgress()), commit: version.revision });
 initRepair(config, { send: runner.sendMessage, mayRun: link.mayRunBackground });
 initShip(config);
 onMerged(noteMerged);
