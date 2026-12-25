@@ -8,7 +8,8 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { WebSocket } from 'ws';
 import { cleanup, freePort, patience } from './helpers.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -32,12 +33,12 @@ const lapPort = await freePort();
 const pi = `http://127.0.0.1:${piPort}`;
 const lap = `http://127.0.0.1:${lapPort}`;
 const procs = {};
-function start(name, port, extra = {}) {
+function start(name, port, extra = {}, args = []) {
   const data = path.join(dir, name);
   fs.mkdirSync(data, { recursive: true });
   fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRepo: vault, dataRepo, cards: { auto: false }, statusSaveSeconds: 5, ...extra }));
   const out = fs.openSync(path.join(dir, `${name}.log`), 'a');
-  procs[name] = spawn(process.execPath, [path.join(root, 'server', 'index.js')], { env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data }, stdio: ['ignore', out, out] });
+  procs[name] = spawn(process.execPath, [...args, path.join(root, 'server', 'index.js')], { env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data }, stdio: ['ignore', out, out] });
 }
 const stop = (name) => new Promise((r) => { procs[name].once('exit', r); procs[name].kill(); });
 test.after(() => { if (process.env.KEEP) for (const n of ['pi', 'laptop']) console.log(fs.readFileSync(path.join(dir, `${n}.log`), 'utf8')); return cleanup(dir, Object.values(procs)); });
@@ -201,24 +202,73 @@ test('the background work runs on one side only; the status says when the laptop
 test('hub ownership survives restarts and returns only on request', async () => {
   await Promise.all([stop('pi'), stop('laptop')]);
   const laptopConfig = { hubHandover: true, remote: pi, remoteName: 'Hub', remoteCheckSeconds: 1 };
-  start('hub', piPort, { hubHandover: true });
-  start('controller', lapPort, laptopConfig);
+  const hubConfig = { hubHandover: true, google: { clientId: 'hub-id', clientSecret: 'test-secret', bridgeOrigin: lap } };
+  const controllerConfig = { ...laptopConfig, google: { clientId: 'laptop-id', clientSecret: 'test-secret' } };
+  const googleStub = path.join(dir, 'google-stub.mjs');
+  fs.writeFileSync(googleStub, `
+    const fetchNetwork = globalThis.fetch;
+    globalThis.fetch = (url, init) => {
+      if (url === 'https://oauth2.googleapis.com/token') {
+        const fields = init.body;
+        if (fields.get('client_id') !== 'hub-id' || fields.get('code') !== 'test-code' ||
+            fields.get('redirect_uri') !== '${lap}/auth/google/callback') {
+          return Response.json({ error: 'Unexpected token exchange' }, { status: 400 });
+        }
+        return Response.json({ refresh_token: 'test-refresh', access_token: 'test-access' });
+      }
+      if (String(url).endsWith('/users/me/profile')) return Response.json({ emailAddress: 'hub@example.com' });
+      return fetchNetwork(url, init);
+    };
+  `);
+  const signIn = async (base) => fetch(base + '/auth/google', { redirect: 'manual' });
+  const hubArgs = ['--import', pathToFileURL(googleStub).href];
+  start('hub', piPort, hubConfig, hubArgs);
+  start('controller', lapPort, controllerConfig);
   await Promise.all([up(pi), up(lap)]);
   assert.equal((await call(pi, 'GET', '/api/state')).status, 503);
+  assert.equal((await signIn(pi)).status, 503);
+  assert.equal(new URL((await signIn(lap)).headers.get('location')).searchParams.get('client_id'), 'laptop-id');
   await call(lap, 'POST', '/api/link', { choice: 'remote' });
   await linkIs('remote');
+  assert.equal((await fetch(lap + '/')).status, 200);
+  const startLogin = await signIn(lap);
+  assert.equal(startLogin.status, 302);
+  const google = new URL(startLogin.headers.get('location'));
+  assert.equal(google.searchParams.get('client_id'), 'hub-id');
+  assert.equal(google.searchParams.get('redirect_uri'), lap + '/auth/google/callback');
+  const callback = new URL(google.searchParams.get('redirect_uri'));
+  callback.searchParams.set('state', google.searchParams.get('state'));
+  callback.searchParams.set('code', 'test-code');
+  const signedIn = await fetch(callback, { redirect: 'manual' });
+  assert.equal(signedIn.status, 302, signedIn.status === 302 ? '' : await signedIn.text());
+  assert.equal(signedIn.headers.get('location'), '/?google=connected');
+  const connections = (await call(lap, 'GET', '/api/connections')).data;
+  assert.equal(connections.remote.name, 'Hub');
+  assert.equal(connections.remote.local, false);
+  assert.equal(connections.google.email, 'hub@example.com');
+  assert.ok(fs.existsSync(path.join(dir, 'hub', 'google-token.json')));
+  assert.ok(!fs.existsSync(path.join(dir, 'controller', 'google-token.json')));
+  await new Promise((resolve, reject) => {
+    const talk = new WebSocket(lap.replace('http:', 'ws:') + '/walk/ws', { origin: lap, handshakeTimeout: 5000 });
+    talk.once('error', reject);
+    talk.once('open', () => talk.close());
+    talk.once('close', resolve);
+  });
   const work = (await call(lap, 'POST', '/api/threads', { text: 'Work from the hub' })).data.thread;
   await answered(pi, work.id, 1);
-  await stop('controller');
   await stop('hub');
-  start('hub', piPort, { hubHandover: true });
+  assert.equal((await fetch(lap + '/')).status, 502, 'the bridge never serves its own interface when the hub is down');
+  assert.equal((await call(lap, 'GET', '/api/status')).data.link.active, 'remote');
+  await stop('controller');
+  start('hub', piPort, hubConfig);
   await up(pi);
   assert.equal((await thread(pi, work.id)).thread.id, work.id);
-  start('controller', lapPort, laptopConfig);
+  start('controller', lapPort, controllerConfig);
   await up(lap);
   await linkIs('remote');
   await call(lap, 'POST', '/api/link', { choice: 'local' });
   await linkIs('local');
+  assert.equal((await call(lap, 'GET', '/api/connections')).data.google.connected, false);
   assert.equal((await thread(lap, work.id)).thread.id, work.id);
   await stop('hub');
   start('hub', piPort, { hubHandover: true });

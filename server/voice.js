@@ -176,11 +176,13 @@ function redeem(token) {
 const WALK_KEEP_MS = 30 * 60_000;
 let walk = null; // { session, outbox: [{seq, token}], seq, send, lostAt }
 
-export function attachVoice(server, cfg, allowedHosts) {
+export function attachVoice(server, cfg, allowedHosts, { available, isRemote, passUpgrade }) {
   config = cfg;
   const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
   server.on('upgrade', (req, socket, head) => {
     const pathname = (req.url || '').split('?')[0];
+    if (!available()) return socket.destroy();
+    if (pathname === '/voice/ws' && isRemote()) return passUpgrade(req, socket, head);
     if (pathname === '/voice/ws' && voiceStatus(config).ready) {
       wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, false));
       return;
@@ -188,6 +190,7 @@ export function attachVoice(server, cfg, allowedHosts) {
     const host = String(req.headers.host || '').toLowerCase();
     const origin = String(req.headers.origin || '').replace(/^https?:\/\//, '').toLowerCase();
     if (pathname === '/walk/ws' && allowedHosts.has(host) && origin === host) {
+      if (isRemote()) return passUpgrade(req, socket, head);
       wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, true));
       return;
     }
@@ -196,6 +199,7 @@ export function attachVoice(server, cfg, allowedHosts) {
 
   // A thread that becomes ready is told to whoever is talking to the host.
   const sessions = new Set();
+  store.events.on('link-switched', () => { for (const ws of wss.clients) ws.close(1012, 'The app moved'); });
   store.events.on('thread', (thread) => { if (thread.state === 'ready') for (const s of sessions) s.threadReady(thread); });
 
   wss.on('connection', (ws, trusted) => {

@@ -3228,6 +3228,8 @@ let settingsToken = 0;
 
 function openSettings(tab = S.settingsTab) {
   S.settingsTab = tab;
+  const instance = S.connections?.remote?.name;
+  els.settings.querySelector('.window-title').textContent = instance ? `Settings · ${instance}` : 'Settings';
   if (phone.matches) setRail(false);
   for (const b of els.settings.querySelectorAll('.window-tab')) b.classList.toggle('is-on', b.dataset.tab === tab);
   if (!els.settings.open) els.settings.showModal();
@@ -3598,7 +3600,7 @@ async function fillSystem(body, token) {
       : 'The state stays on this computer only. Set dataRepo in config.json to save it to GitHub.'))));
 
   const r = c.remote;
-  body.append(block('Where the app runs', { on: true, text: r.local ? 'this computer' : 'another computer' },
+  body.append(block('Where the app runs', { on: true, text: r.name || (r.local ? 'this computer' : 'another computer') },
     note(r.local
       ? (r.allowedHosts.length ? `Also reachable as ${r.allowedHosts.join(', ')}.` : 'Only this computer can reach it. To reach it from your phone or run it on a Raspberry Pi, see docs/pi.md.')
       : `You are reaching it at ${location.host}.`)));
@@ -4335,7 +4337,7 @@ const quoted = (list, n = 2) => list.slice(0, n).map((t) => `“${clip(t.title, 
 function renderStatus() {
   const bar = document.getElementById('statusbar');
   const st = statusNow;
-  if (!st?.show) { bar.hidden = true; document.getElementById('laptop-status').hidden = true; document.getElementById('status-pop').hidden = true; document.getElementById('talk-link').href = '/walk'; return; }
+  if (!st?.show) { bar.hidden = true; document.getElementById('laptop-status').hidden = true; document.getElementById('status-pop').hidden = true; return; }
   const l = st.link;
   const pi = l.remoteName && l.remoteName !== 'Pi' ? l.remoteName : 'Server';
   const lap = l.localName || 'Laptop';
@@ -4436,8 +4438,6 @@ function renderStatus() {
   const short = onPi ? 'handed over' : mark === 'safe' ? 'safe to suspend' : mark === 'ready' ? 'getting ready' : '';
   item.replaceChildren(h('span', { class: `status-dot is-${mark}`, 'aria-hidden': 'true' }), h('span', { class: 'top-label' }, onPi ? pi : lap), ...(short ? [h('span', { class: 'top-sub' }, short)] : []));
   if (!pop.hidden) pop.replaceChildren(h('div', { class: 'pop-head' }, side()), ...parts());
-  // Talking goes to wherever the threads are.
-  document.getElementById('talk-link').href = onPi ? `${l.remote}/walk` : '/walk';
 }
 
 // The panel under the laptop item: opened and closed by clicking it, closed by a click
@@ -5412,6 +5412,8 @@ async function load() {
   S.cards = state.cards;
   S.brain = state.brain;
   renderSettings();
+  if (els.settings.open) openSettings();
+  loadKitLinks();
   renderFocus();
   renderRail();
   renderTree();
@@ -5431,11 +5433,14 @@ function boot() {
 
 // Video Kit and Code Kit run beside the app on this computer (server/videokit.js, server/codekit.js); the links are only
 // useful in this computer's own browser.
-if (['localhost', '127.0.0.1'].includes(location.hostname)) {
+function loadKitLinks() {
+  if (!['localhost', '127.0.0.1'].includes(location.hostname)) return;
   for (const kit of ['videokit', 'codekit']) {
     fetch(`/api/${kit}`).then((r) => (r.ok ? r.json() : null)).then((v) => {
       const a = document.getElementById(`${kit}-link`);
-      if (v?.url && a) { a.href = v.url; a.hidden = false; }
+      if (v?.url) a.href = v.url;
+      else a.removeAttribute('href');
+      a.hidden = !v?.url;
     }).catch(() => {});
   }
 }
