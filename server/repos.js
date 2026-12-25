@@ -74,6 +74,29 @@ function serial(full, fn) {
 
 const remoteUrl = (full) => `${config.repoBase.replace(/\/$/, '')}/${full}.git`;
 
+// Only report actual clones, rather than all GitHub repos the account can see.
+export function clonedRepos() {
+  const dirs = (dir) => fs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  return dirs(config.reposDir).flatMap(({ name: org }) =>
+    dirs(path.join(config.reposDir, org)).map(({ name }) => `${org}/${name}`)
+      .filter((full) => repoName(full) === full && fs.existsSync(path.join(dirOf(full), '.git'))));
+}
+
+// Fetch the published work for local review. Existing working trees and branches
+// stay put, and cloning an empty repo here must never initialize it on GitHub.
+export function fetchForReview(full) {
+  return serial(full, async () => {
+    const dir = dirOf(full);
+    if (fs.existsSync(path.join(dir, '.git'))) {
+      await git(dir, ['fetch', '--quiet', 'origin', '+refs/heads/*:refs/remotes/origin/*']);
+      return 'fetched';
+    }
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    await git(path.dirname(dir), ['clone', '--quiet', remoteUrl(full), dir], { timeout: 600_000 });
+    return 'cloned';
+  });
+}
+
 async function defaultBranch(dir) {
   try {
     return (await git(dir, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])).trim().replace(/^origin\//, '');

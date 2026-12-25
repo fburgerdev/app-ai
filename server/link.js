@@ -131,6 +131,12 @@ async function remoteCall(method, route, { timeout = 5000 } = {}) {
   return data;
 }
 
+export async function remoteRepos() {
+  const result = await remoteCall('GET', '/api/sync/hub/repos').catch(() => null);
+  if (!Array.isArray(result?.repos)) throw new Error('Could not get the repo list from the hub. Check that it is reachable and up to date.');
+  return result.repos;
+}
+
 async function ping() {
   const probe = async () => {
     try { return Boolean((await remoteCall('GET', '/api/health', { timeout: 4000 })).ok); }
