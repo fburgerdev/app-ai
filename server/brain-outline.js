@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as brain from './brain.js';
+import * as legacyParsers from './outline-parsers.js';
 
 export const OUTLINE_PLUGIN = 'brain-outline';
 
@@ -34,8 +35,25 @@ export function outlinePath(field) {
   return rel ? brain.corePath(rel) : '';
 }
 
+// Hooks are synchronous and take the source text. They return the project groups,
+// project status/repo, person fields, ranks, or action rows consumed by the host.
+// Someday rows also return a zero-based lineIndex for Git blame. An action's text
+// keeps its original markup for filing, and show is used for display and labels.
+export function parseOutline(hook, text) {
+  const parse = outline()?.parsers?.[hook];
+  return (typeof parse === 'function' ? parse : legacyParsers[hook])(text);
+}
+
+const parserVersions = new WeakMap();
+let nextParserVersion = 0;
+
 export function schemaKey() {
-  return JSON.stringify([brain.brainDir(), brain.brainStatus().head, outline()]);
+  const profile = outline();
+  // JSON omits functions. A new plugin revision can keep all the same paths while
+  // changing how they are interpreted, so include the loaded parser bundle's identity.
+  const parsers = profile?.parsers;
+  if (parsers && typeof parsers === 'object' && !parserVersions.has(parsers)) parserVersions.set(parsers, ++nextParserVersion);
+  return JSON.stringify([brain.brainDir(), brain.brainStatus().head, profile, parserVersions.get(parsers)]);
 }
 
 export function directory(field) {
