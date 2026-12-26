@@ -37,7 +37,7 @@ start the hub service in standby and use the laptop's handover switch for the fi
 Both hosts check that they received the saved revision before accepting work.
 
 After handover, keep using the laptop’s usual app address. The laptop provides the
-handover controls and forwards the interface, Settings, Google sign-in and Talk to the
+handover controls and forwards the interface, Settings and Google sign-in to the
 hub. Personal display choices such as the light or dark theme stay in the browser.
 With the same Google OAuth client and age key on both hosts, one [Google sign-in](google.md#one-sign-in-across-the-laptop-and-hub) follows the handover.
 
@@ -79,7 +79,7 @@ laptop exception through disconnection needs durable ownership.
    laptop simply works alone and shows no switch. The Pi's own `config.json` needs nothing.
 4. **Each computer has its own sign-ins.** They are never synced: Claude (the laptop needs
    Claude Code signed in, like the Pi), Google (Settings → Connections, once per computer),
-   and the keys in `config.json` (Groq and the like).
+   and the keys in `config.json`.
 
 ## The status line
 

@@ -21,7 +21,6 @@ import * as checkins from './checkins.js';
 import * as repos from './repos.js';
 import * as videokit from './videokit.js';
 import { COMPANION_PLUGIN, companionEntries, createCompanionRuntime } from './companion-apps.js';
-import * as speech from './speech.js';
 import * as datasync from './datasync.js';
 import * as link from './link.js';
 import * as events from './events.js';
@@ -46,7 +45,6 @@ import * as drafts from './drafts.js';
 import * as secrets from './secrets.js';
 import { addSecret, SecretError } from './addsecret.js';
 import { dateDMY, dateTimeDMY, readPrompt, todayLine } from './util.js';
-import { answerCall, attachVoice, voiceStatus, words as voiceWords } from './voice.js';
 import { ROOT } from './util.js';
 import { MAX_OWN_PINS, isOwnPin } from './pings.js';
 import { mountPlugins } from './plugins.js';
@@ -109,7 +107,6 @@ function legacyOpportunityEligible(shared) {
   return !shared || shared.enabled === true && shared.data?.legacyBrain === true;
 }
 initReads(config);
-speech.initSpeech(config);
 queue.initQueue(config);
 cards.initCards(config);
 initWorkFiles({ log });
@@ -135,18 +132,6 @@ const allowedHosts = new Set([...localHosts, ...(config.allowedHosts || []).map(
 const arrivesThroughBridge = (req) => req.headers['x-app-ai-bridge'] === '1';
 const isLoopbackHost = (req) => localHosts.has(String(req.headers.host || '').toLowerCase());
 const isLocal = (req) => isLoopbackHost(req) && !arrivesThroughBridge(req);
-
-// Twilio's "a call is coming in". It arrives from the internet, so it is checked on its
-// own terms (Twilio's signature and your phone number) instead of by address.
-app.post('/voice/twiml', (req, res, next) => {
-  if (link.hubStandby() || link.handoverInProgress()) return res.sendStatus(503);
-  if (link.isRemote()) return link.passOn(req, res);
-  next();
-}, express.urlencoded({ extended: false }), (req, res) => {
-  const out = answerCall(config, { path: req.originalUrl, params: req.body || {}, signature: req.headers['x-twilio-signature'] });
-  if (out.type) res.type(out.type);
-  res.status(out.status).send(out.body);
-});
 
 app.use((req, res, next) => {
   if (!allowedHosts.has(String(req.headers.host || '').toLowerCase())) return res.status(403).send('Forbidden');
@@ -434,9 +419,8 @@ app.get('/api/companion-apps/configuration', (req, res) => res.json({ entries: c
 
 // Uploads carry a whole file and get a larger limit; everything else stays small.
 const smallJson = express.json({ limit: '5mb' });
-const BIG = new Set(['/api/uploads', '/api/speech/hear']);
 const uploadJson = express.json({ limit: '36mb' });
-app.use((req, res, next) => (BIG.has(req.path) ? uploadJson : smallJson)(req, res, next));
+app.use((req, res, next) => (req.path === '/api/uploads' ? uploadJson : smallJson)(req, res, next));
 let vaultRetry;
 async function syncVault({ warm = true } = {}) {
   clearTimeout(vaultRetry);
@@ -572,7 +556,6 @@ function publicConfig(req) {
 function connections(req) {
   return {
     google: google.googleStatus(),
-    voice: voiceStatus(config),
     remote: {
       local: isLocal(req),
       name: config.remote ? config.localName : config.hubHandover ? 'Hub' : '',
@@ -672,26 +655,6 @@ app.put('/api/pads/:name', (req, res) => {
   if (!writePad(req.params.name, String(req.body.text ?? ''))) return res.status(404).json({ error: 'No such pad' });
   if (req.params.name === 'notes') store.events.emit('brain', extraction.extractionStatus());
   res.json({ ok: true });
-});
-
-// ---------- listening and speaking for the Talk page ----------
-app.get('/api/speech', (req, res) => res.json(speech.speechStatus()));
-
-app.post('/api/speech/hear', async (req, res) => {
-  try {
-    const audio = Buffer.from(String(req.body.audio || ''), 'base64');
-    if (audio.length < 200) return res.json({ text: '' });
-    res.json(await speech.hear({ audio, mime: String(req.body.mime || ''), lang: req.body.lang, words: voiceWords() }));
-  } catch (err) { res.status(502).json({ error: err.message }); }
-});
-
-app.post('/api/speech/say', async (req, res) => {
-  try {
-    const out = await speech.say({ text: req.body.text, lang: req.body.lang, engine: req.body.engine });
-    res.setHeader('Content-Type', out.type);
-    res.setHeader('Cache-Control', 'no-store');
-    res.end(out.audio);
-  } catch (err) { res.status(502).json({ error: err.message }); }
 });
 
 app.get('/api/projects', (req, res) => res.json(projects.projectTree()));
@@ -1587,11 +1550,6 @@ const server = app.listen(config.port, '127.0.0.1', () => {
   void refreshVault();
 });
 
-attachVoice(server, config, allowedHosts, {
-  passUpgrade: link.passUpgrade,
-  isRemote: link.isRemote,
-  available: () => !link.hubStandby() && !link.handoverInProgress(),
-});
 datasync.startDataSync(link.maySyncPeriodically);
 startSelfUpdate(config, { busy: () => Boolean(isBusy() || link.handoverInProgress()), commit: version.revision });
 initRepair(config, { send: runner.sendMessage, mayRun: link.mayRunBackground });

@@ -59,7 +59,6 @@ const PARTS = [
   { group: 'Top bar', key: 'reports', label: 'Daily reports', sel: '#open-reports' },
   { group: 'Top bar', key: 'computer', label: 'Which computer works (Laptop / Pi)', sel: '.laptop-wrap' },
   { group: 'Top bar', key: 'usage', label: 'Plan usage', sel: '#usage' },
-  { group: 'Top bar', key: 'talk', label: 'Talk', sel: '#talk-link' },
   { group: 'Inbox drawer', key: 'new-thread', label: 'New thread button (Alt N still works)', sel: '#new-thread' },
   { group: 'Inbox drawer', key: 'coming', label: 'Events coming later', sel: '[data-part="coming"]' },
   { group: 'Inbox drawer', key: 'opportunities', label: 'Look for opportunities', sel: '.group-foot' },
@@ -132,7 +131,7 @@ applyParts();
 const ROWS = {
   topbar: { label: 'Top bar', box: '.topbar', items: [
     ['inbox', 'Inbox', '#open-inbox'], ['gap', '↔ gap', '.top-space'], ['focus', 'Focus', '.focus-wrap'], ['reports', 'Reports', '#open-reports'],
-    ['computer', 'Laptop / Pi', '.laptop-wrap'], ['usage', 'Usage', '#usage'], ['talk', 'Talk', '#talk-link'],
+    ['computer', 'Laptop / Pi', '.laptop-wrap'], ['usage', 'Usage', '#usage'],
     ['search', 'Search', '#open-search'], ['settings', 'Settings', '#open-settings']] },
   composer: { label: 'Reply box', box: '.composer-foot', items: [
     ['attach', 'Attach', '#attach'], ['effort', 'Effort', '#tier'], ['chat-provider', 'AI', '#chat-provider'], ['gap', '↔ gap', '.foot-space'], ['replies', 'Your own buttons', '#replies'],
@@ -3682,12 +3681,6 @@ async function fillConnections(body, token) {
   }
 
   body.append(secretsBlock());
-
-  const v = c.voice;
-  body.append(block('Calling by phone', v.ready ? { on: true, text: 'ready' } : { text: v.enabled ? 'incomplete' : 'off' },
-    note(v.ready ? 'Call your Twilio number from one of your allowed phones.'
-      : v.enabled ? `Switched on, but config.json still lacks: ${v.missing.join(', ')}. See docs/calling.md.`
-        : 'Off. The Talk page does the same from your phone’s browser, for free. A real phone number needs Twilio: docs/calling.md.')));
 }
 
 // Secrets (Florian, 01-12-2026): an API key or a code goes in here, never into a thread.
@@ -4161,7 +4154,6 @@ function paletteCommands() {
     { title: 'Layout: pick on the page what to hide', run: () => startArranging() },
     settingsTab('general', 'General (look, quick select default, sleep time)'), settingsTab('layout', 'Layout (what shows, button order, your own buttons)'), settingsTab('keys', 'Shortcuts'),
     settingsTab('queue', 'Queue'), settingsTab('plugins', 'Plugins'), settingsTab('connections', 'Connections'), settingsTab('stats', 'Stats'), settingsTab('system', 'System'),
-    { title: 'Talk to the host', run: () => { location.href = '/walk'; } },
   ].filter(Boolean);
 }
 
@@ -5531,7 +5523,7 @@ function setPluginCatalog(catalog) {
     for (const { key, label, element } of links) {
       if (ROWS.topbar.items.some(([id]) => id === key)) continue;
       const selector = `#${element.id}`;
-      const before = ROWS.topbar.items.findIndex(([id]) => id === 'talk');
+      const before = ROWS.topbar.items.findIndex(([id]) => id === 'search');
       ROWS.topbar.items.splice(before, 0, [key, label, selector]);
       PARTS.push({ group: 'Top bar', key, label, sel: selector });
     }
