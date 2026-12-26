@@ -31,6 +31,7 @@ import * as repair from './repair.js';
 import * as ship from './ship.js';
 import { piShell } from './pi.js';
 import { moveEvent } from './events.js';
+import { calendarProfile } from './calendar-policy.js';
 import { limitLabel, resumeAt, clock } from './limits.js';
 import * as retry from './retry.js';
 import { supervise } from './supervise.js';
@@ -698,7 +699,7 @@ function threadInstructions(thread, usingVault) {
     today: todayLine(),
     artifactsDir: store.artifactsDir(thread.id),
     workDir: store.workDir(thread.id),
-    mail: [google.googleConnected() ? 'Use the connected Google tools for calendar events.' : '',
+    mail: [google.calendarConnected() ? 'Use the connected Google tools for calendar events.' : '',
       google.gmailConnected() ? 'You can read Gmail and prepare drafts for the user to review and send.' : ''].filter(Boolean).join(' '),
   });
   const preloadText = preload.length
@@ -1049,7 +1050,7 @@ async function runTurn(threadId, prompt) {
       artifactsShell: config.artifactsShell !== false,
       repoShared,
       piShell: (config.pi?.enabled ?? (usingVault && brain.vaultWritable())) ? piShell : undefined,
-      moveEvent: (args) => moveEvent({ ref: args.event, start: args.start, end: args.end, where: args.where, fromThreadId: threadId }),
+      moveEvent: calendarProfile()?.event ? (args) => moveEvent({ ref: args.event, start: args.start, end: args.end, where: args.where, fromThreadId: threadId }) : undefined,
       signal: abort.signal,
       title: thread.title,
       fake: config.fake,
@@ -1066,7 +1067,7 @@ async function runTurn(threadId, prompt) {
       // His secrets reach a script on the workbench as APP_SECRET_<NAME>, and his
       // encrypted documents through use_document. Only when this computer has the key.
       ...(usingVault && secrets.secretsEnabled() ? { secretsKey: threadId, useDocument } : {}),
-      mcpServers: !config.fake && google.googleConnected() ? { google: await google.buildGoogleServer({
+      mcpServers: !config.fake && (google.gmailConnected() || google.calendarConnected()) ? { google: await google.buildGoogleServer({
         // An invitation went out to other people: the thread says so, for him and for the brain update.
         onInvite: ({ title, start, invited }) => store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[The assistant added "${title}" (${String(start).slice(0, 16).replace('T', ' ')}) to the calendar on ${dateTimeDMY(Date.now())}, and Google sent an invitation to: ${invited.join(', ')}.]` }),
         // A mail attachment goes onto this thread's workbench, never into the vault.

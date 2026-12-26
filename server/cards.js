@@ -24,6 +24,7 @@ import { isKnownProject } from './projects.js';
 import { getState, inFocus, readPad } from './state.js';
 import { parseMail, serializeMail } from './mail.js';
 import { opportunityProfile } from './opportunity-policy.js';
+import { calendarPreparation, calendarProfile, legacyCalendar } from './calendar-policy.js';
 import { recordDecision } from './queue.js';
 import { readPrompt, renderPrompt, todayLine } from './util.js';
 
@@ -34,6 +35,8 @@ export const CARD_FILE = 'Message.md';
 
 let config;
 let running = false;
+let calendarOnly = false;
+let checkingCalendar = false;
 let lastRun = 0;
 let lastLook = 0; // when the calendar was last looked at
 let lastMade = -1;
@@ -115,7 +118,12 @@ export function inboxMessageToAnswer(messages) {
 }
 
 export function cardsStatus() {
-  return { running, lastRun, lastMade, lastError, ready: openCards().length };
+  const policy = opportunityProfile();
+  return {
+    running, calendarOnly, lastRun, lastMade, lastError, ready: openCards().length,
+    opportunities: Boolean(policy?.opportunities),
+    chases: Boolean(policy?.opportunityRules?.chases && readyVault() && brain.vaultWritable()),
+  };
 }
 
 // The text of a card as it stands, and as Claude first wrote it.
@@ -159,9 +167,13 @@ function valid(card) {
     && typeof card.key === 'string' && card.key.trim();
 }
 
-const calendarOn = () => config.fake || google.googleConnected();
-const calendarReady = () => brain.vaultWritable() && brain.brainStatus().ready && calendarOn();
 const readyVault = () => brain.brainStatus().ready ? brain.brainDir() || '' : '';
+function availableCalendar() {
+  const profile = calendarProfile();
+  if (!profile || !(config.fake || google.calendarConnected())) return null;
+  if (profile === legacyCalendar && !(brain.vaultWritable() && readyVault())) return null;
+  return profile;
+}
 // Chases do not fill the stock: a few unanswered chases used to stop every run, and with
 // them the opportunities (seen 20-11 to 03-12-2026: 26 chases, 10 opportunities).
 export const stockCount = (threads) => threads.filter((t) => t.card?.type !== 'chase').length;
@@ -182,24 +194,24 @@ let mayRun = () => true; // false on the computer that is not doing the work rig
 export const setMayRun = (fn) => { mayRun = fn; };
 
 export function maybeMakeCards() {
-  if (!config.cards.auto || running || !mayRun() || automaticJobLimited('thread')) return false;
-  const policy = opportunityProfile();
-  const chasing = Boolean(policy?.opportunityRules?.chases && readyVault());
+  if (!config.cards.auto || running || checkingCalendar || !mayRun() || automaticJobLimited('thread')) return false;
+  const { opportunities, chases } = cardsStatus();
   // After a run that found no opportunity, wait much longer before looking again.
   const seeking = getState().seekOpportunities;
   const pause = (!seeking || lastOpp === 0 ? 6 * 60 : Number(config.cards.pauseMinutes) || 45) * 60_000;
   // While he focuses no new cards are made; the calendar is still looked at (events).
-  const wantCards = !inFocus() && (seeking ? Boolean(policy) && !enoughCards() : chasing) && Date.now() - lastRun >= pause;
-  const wantCalendar = calendarReady() && Date.now() - lastLook >= (Number(config.cards.calendarHours) || 3) * 3600_000;
+  const wantCards = !inFocus() && (seeking ? opportunities && !enoughCards() : chases) && Date.now() - lastRun >= pause;
+  const wantCalendar = availableCalendar() && Date.now() - lastLook >= (Number(config.cards.calendarHours) || 3) * 3600_000;
   if (!wantCards && !wantCalendar) return false;
   if (wantCards || config.fake) { makeCards({ cards: wantCards }).catch(() => {}); return true; }
   // Only the calendar is due: a run is started only when it holds an entry no run has seen.
-  lastLook = Date.now();
+  checkingCalendar = true;
   upcomingEntries().then((now) => {
-    if (unseenEntries(now, seenEntries).length) return makeCards({ cards: false });
+    if (unseenEntries(now, seenEntries).length) return makeCards({ cards: false, calendarEntries: now });
+    lastLook = Date.now();
     saveRunState();
     return null;
-  }, () => makeCards({ cards: false })).catch(() => {}); // the calendar did not answer: the run looks itself
+  }, () => makeCards({ cards: false, calendarEntries: null })).catch(() => {}).finally(() => { checkingCalendar = false; });
   return true;
 }
 
@@ -225,21 +237,22 @@ function cardThreadContext(includeRecentMessages) {
   }).join('\n') || '(none)';
 }
 
-export async function makeCards({ cards: wantCards = true } = {}) {
+export async function makeCards({ cards: wantCards = true, calendarEntries } = {}) {
   if (running) return cardsStatus();
   if (automaticJobLimited('thread')) return cardsStatus();
   const policy = wantCards ? opportunityProfile() : null;
   const shared = policy?.opportunities;
   const vaultDir = readyVault();
-  const personal = vaultDir ? policy?.opportunityRules : null;
+  const personal = vaultDir && brain.vaultWritable() ? policy?.opportunityRules : null;
   const state = getState();
   const count = shared && state.seekOpportunities ? Math.max(1, Number(config.cards.perRun) || shared.perRun || 3) : 0;
   const maxChases = personal?.chases ? (personal.maxChases ?? 5) : 0;
   const maxProposals = shared?.proposals ? (shared.maxProposals ?? 2) : 0;
-  const prepare = calendarReady();
+  const prepare = availableCalendar();
   const makingCards = Boolean(count || maxChases);
   if (!makingCards && !prepare) return cardsStatus();
   running = true;
+  calendarOnly = !makingCards;
   if (makingCards) lastRun = Date.now();
   if (prepare) lastLook = Date.now();
   lastError = '';
@@ -250,6 +263,7 @@ export async function makeCards({ cards: wantCards = true } = {}) {
   try {
     const cwd = vaultDir && (personal || !makingCards) ? vaultDir : outDir;
     if (cwd === vaultDir) await brain.refresh();
+    if (prepare && !config.fake && calendarEntries === undefined) calendarEntries = await upcomingEntries().catch(() => null);
     const made = [...readCardLog().filter((e) => !oldPrep(e)).map((e) => `- ${e.key} (${e.outcome}${e.reason ? `; he wrote: ${e.reason}` : ''}): ${e.title}`), ...openCards().map((t) => `- ${t.card.key} (waiting for him now): ${t.title}`)];
     const gmail = !config.fake && google.gmailConnected();
     const draftingReplies = Boolean(count && gmail && shared.reply);
@@ -277,7 +291,7 @@ export async function makeCards({ cards: wantCards = true } = {}) {
         proposals: count && maxProposals
           ? [`Make at most ${maxProposals} proposals within the shared limit.`, shared.proposals, personal?.proposals].filter(Boolean).join('\n\n')
           : 'Skip proposals this run.',
-        calendar: prepare ? readPrompt('cards-calendar.md').trim() : 'The calendar is not available for preparation this run.',
+        calendar: prepare ? calendarPreparation({ gmailConnected: gmail, vaultConnected: cwd === vaultDir }) : 'The calendar is not available for preparation this run.',
         threads: cardThreadContext(Boolean(count && maxProposals && !personal)),
         outDir,
         made: made.length ? made.slice(-300).join('\n') : '(none yet)',
@@ -308,7 +322,7 @@ export async function makeCards({ cards: wantCards = true } = {}) {
       if (card.type === 'prep') {
         // Something coming up in the calendar: an event thread, outside the inbox, that
         // opens when it is time.
-        if (!prepare || preps >= 4) continue;
+        if (!prepare || availableCalendar() !== prepare || preps >= 4) continue;
         const thread = createEvent(card);
         if (!thread) { log(`cards: an event without a usable start time was left out: ${card.title} (${card.start})`); continue; }
         preps += 1;
@@ -333,7 +347,7 @@ export async function makeCards({ cards: wantCards = true } = {}) {
       if (latest?.messageId === card.replyMessageId && !openMail.has(card.replyTo)) replies.set(card.replyTo, card);
     }
     const current = makingCards ? opportunityProfile() : null;
-    const currentPersonal = readyVault() ? current?.opportunityRules : null;
+    const currentPersonal = readyVault() && brain.vaultWritable() ? current?.opportunityRules : null;
     const limit = current && getState().seekOpportunities ? count : 0;
     for (const id of replies.keys()) if (openMail.has(id) || !limit || !current?.opportunities.reply || !google.gmailConnected()) replies.delete(id);
     const picked = pickCards(messages.filter((c) => {
@@ -348,17 +362,20 @@ export async function makeCards({ cards: wantCards = true } = {}) {
       if (limit) lastOpp = picked.filter((c) => c.type === 'opportunity' || c.type === 'reply').length;
     }
     // What the run has looked at in the calendar is not looked at again.
-    if (!config.fake && prepare) seenEntries = await upcomingEntries().catch(() => seenEntries);
+    if (calendarEntries && prepare && availableCalendar() === prepare) seenEntries = calendarEntries;
     log(`cards: made ${picked.length}${preps ? `, ${preps} event${preps === 1 ? '' : 's'} to prepare` : ''}`);
   } catch (err) {
     // The network being away or the usage limit is nothing to tell him about: the next round runs.
     lastError = isNetworkError(err.message) || isNotCode(err.message) ? '' : err.message;
-    report('looking for opportunities', err.message);
-    lastMade = -1;
-    lastOpp = -1;
+    report(calendarOnly ? 'checking the calendar' : 'looking for opportunities', err.message);
+    if (makingCards) {
+      lastMade = -1;
+      lastOpp = -1;
+    }
     log(`cards: run failed: ${err.message}`);
   } finally {
     running = false;
+    calendarOnly = false;
     saveRunState();
     fs.rmSync(outDir, { recursive: true, force: true });
     store.events.emit('cards', cardsStatus());
