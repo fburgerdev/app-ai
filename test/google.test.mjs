@@ -278,7 +278,7 @@ test('a new shared sign-in encrypts only the durable grant and a late refresh ca
   const decoder = new Decrypter();
   decoder.addIdentity(identity);
   const saved = JSON.parse(Buffer.from(await decoder.decrypt(new Uint8Array(fs.readFileSync(file)))).toString());
-  assert.deepEqual(saved.connection, { clientId: 'test-client', email: 'shared@example.org', scope: '', refresh_token: 'saved-refresh' });
+  assert.deepEqual(saved.connection, { clientId: 'test-client', email: 'shared@example.org', scope: auth.searchParams.get('scope'), refresh_token: 'saved-refresh' });
   assert.equal(google.googleStatus().shared, true);
   assert.ok(!fs.existsSync(path.join(data, 'google-token.json')));
 

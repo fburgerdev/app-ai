@@ -526,18 +526,20 @@ export function isAutomated(headers, labels = []) {
 // skipping it costs one small request each). Returns the threads and what was skipped.
 export async function gmailSince(sinceMs, untilMs = Date.now()) {
   const q = requireGmail().query(sinceMs, untilMs);
-  const ids = [];
+  const ids = new Set();
+  const pages = new Set();
   let pageToken = '';
   do {
     const list = await api(`${GMAIL}/messages?${new URLSearchParams({ q, maxResults: '500', ...(pageToken ? { pageToken } : {}) })}`);
-    for (const m of list.messages || []) ids.push(m.id);
+    for (const m of list.messages || []) ids.add(m.id);
     pageToken = list.nextPageToken || '';
-    if (pageToken && ids.length >= 5000) throw new Error('Too much new Gmail to file in one update. No mail progress was saved.');
+    if (pageToken && pages.has(pageToken)) throw new Error('Gmail repeated a page. No mail progress was saved.');
+    if (pageToken) pages.add(pageToken);
   } while (pageToken);
   const threads = new Map();
   let skipped = 0;
   const kept = [];
-  for (const id of ids.reverse()) {
+  for (const id of [...ids].reverse()) {
     const meta = await api(`${GMAIL}/messages/${id}?${new URLSearchParams([['format', 'metadata'], ...['From', 'Auto-Submitted', 'Precedence', 'List-Unsubscribe', 'List-Id', 'Feedback-ID'].map((h) => ['metadataHeaders', h])])}`);
     if (Number(meta.internalDate) <= sinceMs || Number(meta.internalDate) > untilMs) continue;
     if (isAutomated(meta.payload?.headers || [], meta.labelIds || [])) { skipped += 1; continue; }

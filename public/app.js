@@ -1518,9 +1518,14 @@ function renderBrain() {
     if (b.mail) {
       const box = h('input', { type: 'checkbox', checked: b.includeGmail, onchange: async () => {
         box.disabled = true;
-        try { await api('PUT', '/api/settings', { includeGmail: box.checked }); }
+        const run = els.brain.querySelector('.brain-go');
+        if (run) run.disabled = true;
+        try {
+          const settings = await api('PUT', '/api/settings', { includeGmail: box.checked });
+          if (S.brain === b) setBrain({ ...b, includeGmail: settings.includeGmail });
+        }
         catch (err) { toast(err.message); box.checked = b.includeGmail; }
-        finally { box.disabled = false; }
+        finally { if (box.isConnected) renderBrain(); }
       } });
       rows.push(h('label', { class: 'brain-sub is-mail' }, box, ' Include Gmail in Brain updates'));
       rows.push(h('p', { class: 'brain-sub is-mail' }, b.mailLevel ? `Mail is taken in up to ${stamp(b.mailLevel)}` : 'No mail taken in yet; the first time looks back one day'));
