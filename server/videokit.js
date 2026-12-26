@@ -14,126 +14,15 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { DATA_DIR, log } from './config.js';
+import { log } from './config.js';
 import { git } from './git.js';
 import * as repos from './repos.js';
-import { isAway } from './repair.js';
 
-const KIT = 'app-ytvideo-kit';
 export const isVideoRepo = (full) => /^[\w.-]+\/ytvideo-[\w.-]+$/i.test(String(full || ''));
-
-let config;
-let child = null;
-let stopped = false;
-let restarts = 0;
-let restartNow = false;   // a new version is there: start again at once, not after a pause
-
-// Video Kit runs from a copy of its own, not from the repo copy threads work in: that one is on
-// whichever thread's branch worked last. This copy is always GitHub's main, and is brought up to
-// date every few minutes; when main has moved on, Video Kit is started again on the new code.
-// Florian, 18-11-2026: "make sure the auto update of app-ai also update the video-kit".
-const RUN_DIR = () => config.videoKit?.dir || path.join(DATA_DIR, 'videokit');
-const CHECK_MS = 3 * 60_000;
-
-const owner = () => config.github?.owner || 'fburgerdev';
-const kitPort = () => Number(config.videoKit?.port) || 4400;
-export const videoKitUrl = () => `http://localhost:${kitPort()}`;
-
-export function initVideoKit(cfg) {
-  config = cfg;
+let port;
+export function setVideoKitPort(value) { port = value; }
+export function initVideoKit() {
   repos.onBeforeOpen((full, title) => handover(full, title));
-  if (config.fake || config.videoKit?.enabled === false) return;
-  // A little after the start, so cloning does not slow the app's own start down.
-  setTimeout(() => { start().catch((err) => log(`video kit: could not start: ${err.message}`)); }, 3000).unref?.();
-  setInterval(() => { syncVideoRepos().catch((err) => log(`video kit: syncing the video repos failed: ${err.message}`)); }, 10 * 60_000).unref?.();
-  // Away from the network there is nothing to look for, and nothing to say about it.
-  setInterval(() => { updateKit().catch((err) => { if (!isAway(err)) log(`video kit: could not look for a new version: ${err.message}`); }); }, CHECK_MS).unref?.();
-  process.on('exit', () => { stopped = true; child?.kill(); });
-}
-
-// For the tests: the settings, without starting anything.
-export function _configure(cfg) { config = cfg; }
-
-async function alreadyRunning() {
-  try {
-    const r = await fetch(`http://127.0.0.1:${kitPort()}/api/projects`, { signal: AbortSignal.timeout(3000) });
-    return r.ok;
-  } catch { return false; }
-}
-
-// The copy Video Kit runs from, cloned if missing and set to GitHub's main. True when it changed.
-let updating = null;
-export function updateKit() {
-  updating ||= (async () => {
-    const dir = RUN_DIR();
-    const url = `${config.repoBase.replace(/\/$/, '')}/${owner()}/${KIT}.git`;
-    if (!fs.existsSync(path.join(dir, '.git'))) {
-      fs.rmSync(dir, { recursive: true, force: true });
-      fs.mkdirSync(path.dirname(dir), { recursive: true });
-      await git(path.dirname(dir), ['clone', '--quiet', url, dir], { timeout: 300_000 });
-      log(`video kit: cloned into ${dir}`);
-      return true;
-    }
-    await git(dir, ['fetch', '--quiet', '--prune', 'origin'], { timeout: 120_000 });
-    await git(dir, ['remote', 'set-head', 'origin', '--auto']).catch(() => {});
-    const base = (await git(dir, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']).catch(() => 'origin/main')).trim();
-    const want = (await git(dir, ['rev-parse', base])).trim();
-    const have = (await git(dir, ['rev-parse', 'HEAD']).catch(() => '')).trim();
-    if (want === have) return false;
-    // Nobody works in this copy: it is set to main outright.
-    await git(dir, ['checkout', '--quiet', '--force', '-B', base.replace(/^origin\//, ''), base]);
-    await git(dir, ['clean', '-fdq']).catch(() => {});
-    log(`video kit: updated to ${want.slice(0, 7)}`);
-    if (child) { restartNow = true; child.kill(); }
-    return true;
-  })().finally(() => { updating = null; });
-  return updating;
-}
-
-async function start() {
-  if (stopped || child) return;
-  await updateKit().catch((err) => log(`video kit: could not update its copy: ${err.message}`));
-  const dir = RUN_DIR();
-  const full = `${owner()}/${KIT}`;
-  await syncVideoRepos().catch((err) => log(`video kit: syncing the video repos failed: ${err.message}`));
-  if (await alreadyRunning()) {
-    // Started by hand (start.cmd): left alone, and looked at again later in case it is closed.
-    setTimeout(() => start().catch(() => {}), 5 * 60_000).unref?.();
-    return;
-  }
-  if (!fs.existsSync(path.join(dir, 'server.mjs'))) throw new Error(`${full} has no server.mjs`);
-  child = spawn(process.execPath, ['server.mjs', '--no-open'], {
-    cwd: dir,
-    windowsHide: true,
-    stdio: ['ignore', 'ignore', 'pipe'],
-    env: {
-      ...process.env,
-      PORT: String(kitPort()),
-      YTKIT_ROOTS: path.join(config.reposDir, owner()),
-      YTKIT_ONLY: 'ytvideo-',
-      YTKIT_APPAI: `http://127.0.0.1:${config.port}`,
-    },
-  });
-  let err = '';
-  child.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
-  const at = Date.now();
-  log(`video kit: running at ${videoKitUrl()}`);
-  child.on('exit', (code) => {
-    child = null;
-    if (stopped) return;
-    if (restartNow) {
-      restartNow = false;
-      log('video kit: starting again on the new version');
-      setTimeout(() => start().catch((e) => log(`video kit: could not start: ${e.message}`)), 500).unref?.();
-      return;
-    }
-    if (Date.now() - at > 10 * 60_000) restarts = 0;
-    restarts += 1;
-    const wait = Math.min(10 * 60_000, 5000 * 2 ** Math.min(restarts, 7));
-    log(`video kit: stopped (${code})${err ? `: ${err.trim().split('\n').at(-1)}` : ''}; starting again in ${Math.round(wait / 1000)} s`);
-    setTimeout(() => start().catch((e) => log(`video kit: could not start: ${e.message}`)), wait).unref?.();
-  });
 }
 
 // Every ytvideo repo of Florian's is cloned, and the copies no thread holds are brought to main.
@@ -185,11 +74,11 @@ export function held(full) {
 
 // Before a thread starts in a video repo. Never throws: without Video Kit, nothing is kept there.
 export async function handover(full, by) {
-  if (!isVideoRepo(full) || !config || config.videoKit?.enabled === false) return null;
-  if (config.fake && !config.videoKit?.port) return null;   // the tests' app: no Video Kit of this computer's
+  if (!isVideoRepo(full) || !port) return null;
+  const activePort = port;
   handingOver.add(lower(full));
   try {
-    const r = await fetch(`http://127.0.0.1:${kitPort()}/api/handover`, {
+    const r = await fetch(`http://127.0.0.1:${activePort}/api/handover`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ repo: full, by }),
       signal: AbortSignal.timeout(120_000),
     });

@@ -39,7 +39,7 @@ const REPO_FORBIDDEN = [
 // command line has server\index.js, except app-ai\server", and the app (started as the
 // relative "node server\index.js") went down three times. So a thread stops only what it
 // started: by the PID it got, or by the port it listens on, never the app's own ports.
-const OWN_PORTS = [4317, 4400, 4600]; // the app, Video Kit, Code Kit (config.js, videokit.js, codekit.js)
+const OWN_PORTS = [4317, 4400, 4600]; // the app and the default companion ports for Video Kit and Code Kit
 const KILL_VERB = /\b(Stop-Process|spps|taskkill|pkill|killall|kill)\b|\.Kill\s*\(|\bTerminate\s*\(|\bcall\s+terminate\b/i;
 const BROAD_SELECT = /\b(Win32_Process|Get-WmiObject|gwmi|Get-CimInstance|gcim|Get-Process|gps|ps|tasklist|wmic|pgrep|pidof)\b|\/IM\b|-(Process)?Name\b|\bpkill\b|\bkillall\b/i;
 const STOP_RIGHT = 'Stop only the process you started: by the PID you got when you started it (PowerShell: $p = Start-Process node -ArgumentList ... -PassThru, later Stop-Process -Id $p.Id; Bash: cmd & echo $! , later kill <pid>), or by the port it listens on (Get-NetTCPConnection -LocalPort <port> -State Listen). Never by name or by searching all processes: Florian\'s app is a node.exe too, and stopping it ends every running turn.';

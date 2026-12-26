@@ -1,6 +1,6 @@
 // Installed plugin code loads on demand. State and asset URLs use its ID, so a
 // library can be removed or moved without changing the saved preferences.
-export function createPluginHost({ context, request, reportError }) {
+export function createPluginHost({ context, request, reportError, settingsChanged = () => {} }) {
   const active = new Map();
   let states = {};
   let activation = 0;
@@ -10,7 +10,12 @@ export function createPluginHost({ context, request, reportError }) {
     active.delete(id);
     try { plugin.instance?.dispose(); }
     catch (error) { reportError(error); }
-    finally { plugin.button?.remove(); plugin.style?.remove(); }
+    finally {
+      plugin.button?.remove();
+      plugin.style?.remove();
+      context.setToolbarLinks(id, []);
+      settingsChanged(id);
+    }
   }
 
   async function start(info, plugin) {
@@ -37,8 +42,12 @@ export function createPluginHost({ context, request, reportError }) {
         button: plugin.button,
         read: () => entry(id).data,
         dispatch: (action, value) => request(id, { action, value }),
+        setToolbarLinks: (links) => {
+          if (active.get(id) === plugin) context.setToolbarLinks(id, links);
+        },
       });
       context.arrangeToolbar();
+      settingsChanged(id);
     } catch (error) {
       if (active.get(id) !== plugin) return;
       remove(id, plugin);
@@ -49,6 +58,9 @@ export function createPluginHost({ context, request, reportError }) {
   }
 
   return {
+    fillSettings(id, body) {
+      active.get(id)?.instance?.settings?.(body);
+    },
     refresh(entries, nextStates) {
       states = nextStates || {};
       const wanted = new Set(entries.filter(({ id }) => entry(id).enabled === true).map(({ id }) => id));

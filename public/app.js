@@ -59,8 +59,6 @@ const PARTS = [
   { group: 'Top bar', key: 'reports', label: 'Daily reports', sel: '#open-reports' },
   { group: 'Top bar', key: 'computer', label: 'Which computer works (Laptop / Pi)', sel: '.laptop-wrap' },
   { group: 'Top bar', key: 'usage', label: 'Plan usage', sel: '#usage' },
-  { group: 'Top bar', key: 'videokit', label: 'Video Kit', sel: '#videokit-link' },
-  { group: 'Top bar', key: 'codekit', label: 'Code Kit', sel: '#codekit-link' },
   { group: 'Top bar', key: 'talk', label: 'Talk', sel: '#talk-link' },
   { group: 'Inbox drawer', key: 'new-thread', label: 'New thread button (Alt N still works)', sel: '#new-thread' },
   { group: 'Inbox drawer', key: 'coming', label: 'Events coming later', sel: '[data-part="coming"]' },
@@ -128,7 +126,7 @@ applyParts();
 const ROWS = {
   topbar: { label: 'Top bar', box: '.topbar', items: [
     ['inbox', 'Inbox', '#open-inbox'], ['gap', '↔ gap', '.top-space'], ['focus', 'Focus', '.focus-wrap'], ['reports', 'Reports', '#open-reports'],
-    ['computer', 'Laptop / Pi', '.laptop-wrap'], ['usage', 'Usage', '#usage'], ['videokit', 'Video Kit', '#videokit-link'], ['codekit', 'Code Kit', '#codekit-link'], ['talk', 'Talk', '#talk-link'],
+    ['computer', 'Laptop / Pi', '.laptop-wrap'], ['usage', 'Usage', '#usage'], ['talk', 'Talk', '#talk-link'],
     ['search', 'Search', '#open-search'], ['settings', 'Settings', '#open-settings']] },
   composer: { label: 'Reply box', box: '.composer-foot', items: [
     ['attach', 'Attach', '#attach'], ['effort', 'Effort', '#tier'], ['chat-provider', 'AI', '#chat-provider'], ['gap', '↔ gap', '.foot-space'], ['replies', 'Your own buttons', '#replies'],
@@ -5319,7 +5317,6 @@ async function load() {
   S.brain = state.brain;
   renderSettings();
   if (els.settings.open) openSettings();
-  loadKitLinks();
   renderFocus();
   renderRail();
   renderTree();
@@ -5335,22 +5332,9 @@ function boot() {
   connect();
 }
 
-// Video Kit and Code Kit run beside the app on this computer (server/videokit.js, server/codekit.js); the links are only
-// useful in this computer's own browser.
-function loadKitLinks() {
-  if (!['localhost', '127.0.0.1'].includes(location.hostname)) return;
-  for (const kit of ['videokit', 'codekit']) {
-    fetch(`/api/${kit}`).then((r) => (r.ok ? r.json() : null)).then((v) => {
-      const a = document.getElementById(`${kit}-link`);
-      if (v?.url) a.href = v.url;
-      else a.removeAttribute('href');
-      a.hidden = !v?.url;
-    }).catch(() => {});
-  }
-}
-
 const coreTopbar = [...ROWS.topbar.items];
 const coreParts = [...PARTS];
+const pluginToolbarLinks = new Map();
 let pluginCatalog = { entries: [], errors: [], libraries: [] };
 function usePluginCatalog(catalog) {
   setPluginCatalog(catalog);
@@ -5372,6 +5356,26 @@ function setPluginCatalog(catalog) {
     ROWS.topbar.items.splice(after < 0 ? ROWS.topbar.items.length : after + 1, 0, [id, toolbar.label, selector]);
     PARTS.push({ group: 'Top bar', key: id, label: toolbar.label, sel: selector });
   }
+  for (const links of pluginToolbarLinks.values()) {
+    for (const { key, label, element } of links) {
+      if (ROWS.topbar.items.some(([id]) => id === key)) continue;
+      const selector = `#${element.id}`;
+      const before = ROWS.topbar.items.findIndex(([id]) => id === 'talk');
+      ROWS.topbar.items.splice(before, 0, [key, label, selector]);
+      PARTS.push({ group: 'Top bar', key, label, sel: selector });
+    }
+  }
+}
+
+function setPluginToolbarLinks(id, links) {
+  for (const { element } of pluginToolbarLinks.get(id) || []) element.remove();
+  if (links.length) {
+    pluginToolbarLinks.set(id, links);
+    document.querySelector('.topbar').append(...links.map(({ element }) => element));
+  } else pluginToolbarLinks.delete(id);
+  setPluginCatalog(pluginCatalog);
+  applyParts();
+  applyOrder();
 }
 
 const savedPlugin = (id) => Object.hasOwn(S.settings.plugins || {}, id) ? S.settings.plugins[id] : undefined;
@@ -5386,9 +5390,18 @@ async function changePlugin(id, patch) {
 }
 
 const pluginHost = createPluginHost({
-  context: { h, svg, clock, toast, closePickers, canCover: () => sleepScreen.hidden, arrangeToolbar: applyOrder },
+  context: { h, svg, clock, toast, closePickers, canCover: () => sleepScreen.hidden,
+    arrangeToolbar: applyOrder, setToolbarLinks: setPluginToolbarLinks,
+    readLocal: (route) => api('GET', route) },
   request: changePlugin,
   reportError: (error) => toast(error.message),
+  settingsChanged: (id) => {
+    const body = els.settingsBody.querySelector(`[data-plugin-settings="${id}"]`);
+    if (body && S.settingsTab === 'plugins' && els.settings.open) {
+      body.replaceChildren();
+      pluginHost.fillSettings(id, body);
+    }
+  },
 });
 
 function refreshPlugins() {
@@ -5440,6 +5453,9 @@ function fillPlugins(body) {
     });
     body.append(h('h3', { class: 'window-head' }, h('label', { class: 'check' }, toggle, name)));
     if (description) body.append(h('p', { class: 'panel-note' }, description));
+    const settings = h('div', { 'data-plugin-settings': id });
+    body.append(settings);
+    pluginHost.fillSettings(id, settings);
   }
 }
 

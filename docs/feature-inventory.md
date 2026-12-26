@@ -93,7 +93,7 @@ Present in `server/cards.js`, `server/mail.js`, `server/google.js`, `server/even
 | Companion-app integration | Optional | Allow selected tools to expose an app link, open or refresh a repo version and coordinate access when they edit the same repo. Extract only the capabilities the companion apps actually share. |
 | Current Video Kit and Code Kit wiring | Personal | Keep the specific repos, local ports, repo discovery, video save/lock handover and the Code Kit launch and review conventions in their respective integrations. The companion apps could be reused separately. |
 
-Present in `server/repos.js`, `server/ship.js`, `server/stack.js`, `server/repair.js`, `server/videokit.js`, `server/codekit.js` and `docs/repos.md`.
+Present in `server/repos.js`, `server/ship.js`, `server/stack.js`, `server/repair.js`, `server/companion-apps.js`, `server/videokit.js` and `docs/repos.md`.
 
 ## 6. Talk and phone
 

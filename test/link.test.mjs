@@ -216,6 +216,11 @@ test('hub ownership survives restarts and returns only on request', async () => 
   fs.mkdirSync(samplePlugin, { recursive: true });
   fs.writeFileSync(path.join(samplePlugin, 'plugin.json'), JSON.stringify({ id: 'handover-example', name: 'Handover Example', apiVersion: 1 }));
   fs.writeFileSync(path.join(samplePlugin, 'browser.js'), 'export function mount() {}');
+  const companion = path.join(librarySeed, 'companion-apps');
+  fs.mkdirSync(companion, { recursive: true });
+  fs.writeFileSync(path.join(companion, 'plugin.json'), JSON.stringify({ id: 'companion-apps', name: 'Companion apps', apiVersion: 1 }));
+  fs.writeFileSync(path.join(companion, 'browser.js'), 'export function mount() {}');
+  fs.writeFileSync(path.join(companion, 'server.mjs'), 'export const update = (data, action, apps) => ({ apps });');
   git(librarySeed, 'init', '-b', 'main');
   git(librarySeed, 'add', '.');
   git(librarySeed, 'commit', '-m', 'library');
@@ -239,7 +244,7 @@ test('hub ownership survives restarts and returns only on request', async () => 
   const laptopConfig = { hubHandover: true, remote: pi, remoteName: 'Hub', remoteCheckSeconds: 1, repoBase };
   const hubConfig = { hubHandover: true, repoBase, google: { clientId: 'hub-id', clientSecret: 'test-secret', bridgeOrigin: lap } };
   const controllerConfig = {
-    ...laptopConfig, videoKit: { port: 4444 }, codeKit: { port: 4646 },
+    ...laptopConfig,
     google: { clientId: 'laptop-id', clientSecret: 'test-secret' },
   };
   const googleStub = path.join(dir, 'google-stub.mjs');
@@ -270,6 +275,12 @@ test('hub ownership survives restarts and returns only on request', async () => 
   assert.equal(added.status, 200);
   assert.deepEqual(added.data.libraries, [{ repo: libraryRepo, revision: libraryRevision }]);
   assert.equal((await call(lap, 'PUT', '/api/plugins/handover-example', { enabled: true })).status, 200);
+  const companionApps = [
+    { id: 'video-kit', name: 'Video Kit', repo: 'fburgerdev/app-ytvideo-kit', port: 4444, icon: 'video', enabled: true },
+    { id: 'code-kit', name: 'Code Kit', repo: 'fburgerdev/app-code-kit', port: 4646, icon: 'code', enabled: true },
+  ];
+  assert.equal((await call(lap, 'PUT', '/api/plugins/companion-apps', { enabled: true })).status, 200);
+  assert.equal((await call(lap, 'PUT', '/api/plugins/companion-apps', { action: 'set', value: companionApps })).status, 200);
   const cached = name => path.join(dir, name, 'plugin-checkouts', libraryRepo, libraryRevision, 'handover-example', 'browser.js');
   assert.ok(!fs.existsSync(cached('hub')), 'the hub downloads its own copy during handover');
   await call(lap, 'POST', '/api/update/fake', { version: 'bridge1' });
@@ -291,6 +302,12 @@ test('hub ownership survives restarts and returns only on request', async () => 
   assert.equal((await call(lap, 'GET', '/api/videokit')).data.url, 'http://localhost:4444');
   assert.equal((await call(lap, 'GET', '/api/codekit')).data.url, 'http://localhost:4646');
   assert.equal((await call(pi, 'GET', '/api/codekit')).data.url, '');
+  assert.deepEqual((await call(lap, 'GET', '/api/companion-apps/local')).data.entries, companionApps);
+  assert.deepEqual((await call(pi, 'GET', '/api/companion-apps/local')).data.entries, []);
+  await call(lap, 'PUT', '/api/plugins/companion-apps', { enabled: false });
+  assert.deepEqual((await call(lap, 'GET', '/api/companion-apps/local')).data.entries, []);
+  await call(lap, 'PUT', '/api/plugins/companion-apps', { enabled: true });
+  assert.deepEqual((await call(lap, 'GET', '/api/companion-apps/local')).data.entries, companionApps);
 
   const laptopClone = path.join(dir, 'controller', 'repos', full);
   assert.ok(!fs.existsSync(laptopClone), 'handover does not clone repos automatically');
