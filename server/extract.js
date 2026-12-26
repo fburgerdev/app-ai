@@ -229,6 +229,7 @@ async function writeThreads(dir, changed, policy) {
     const artifactLines = [];
     for (const artifact of store.listArtifacts(thread.id)) {
       for (const version of artifact.versions) {
+        if (thread.handoff?.artifacts?.includes(artifact.name) && version.v === 1) continue;
         const src = store.artifactPath(thread.id, artifact.name, version.v);
         if (!src) continue;
         fs.mkdirSync(filesDir, { recursive: true });
@@ -243,7 +244,7 @@ async function writeThreads(dir, changed, policy) {
     }
     // What Florian attached is copied next to the thread file, so the update can read it.
     const attached = new Map();
-    for (const m of messages.slice(0, count)) {
+    for (const m of messages.slice(thread.handoff?.count || 0, count)) {
       for (const f of m.files || []) {
         const src = store.uploadPath(thread.id, f.name);
         if (!src) continue;
@@ -268,6 +269,7 @@ async function writeThreads(dir, changed, policy) {
       `Closed by Florian: ${thread.state === 'done' ? 'yes' : 'no, still open'}`,
       ...policy.actionNotes(thread, nextActions.filingPath(thread), dateTimeDMY),
       ...(thread.spunFrom ? [`Spin-off: Florian spun this thread off from the thread "${thread.spunTitle}". Its first ${thread.spunAt} messages are a copy of that thread and are filed from there.`] : []),
+      ...(thread.handoff ? [`Handoff: received from ${thread.handoff.sourceName}, source thread ${thread.handoff.sourceThread}. The first ${thread.handoff.count} messages and the original copied files are context only. The sending instance files its own contributions. File only new local material.`] : []),
       '',
       '## Files the assistant made in this thread',
       '',
@@ -275,7 +277,7 @@ async function writeThreads(dir, changed, policy) {
       '',
       ...(mailLines.length ? ['## Mail attachments the assistant downloaded in this thread', '', ...mailLines, ''] : []),
       ...notesSection(thread),
-      '## Earlier (filed by a previous brain update; context only, do not file again)',
+      thread.handoff ? '## Earlier (copied handoff context or already filed locally)' : '## Earlier (filed by a previous brain update; context only, do not file again)',
       '',
       earlier || 'Nothing.',
       '',

@@ -23,6 +23,31 @@ test.after(() => cleanup(root));
 const files = () => fs.readdirSync(path.join(vault, 'Threads')).sort();
 const read = (name) => fs.readFileSync(path.join(vault, 'Threads', name), 'utf8');
 
+test('a received thread files only its local conversation and changed files', () => {
+  const source = store.createThread({ title: 'Source' });
+  const title = 'Received conversation';
+  const bytes = Buffer.from('copied file');
+  const copy = store.importHandoff({
+    title, messages: [{ role: 'user', text: 'Source contribution', ts: Date.now() }],
+    uploads: [], artifacts: [{ name: 'Plan.md', bytes }], handoff: {
+      count: 1, sourceName: 'Personal', sourceThread: source.id, artifacts: ['Plan.md'],
+    },
+  });
+  assert.equal(store.isUnfiled(copy), false);
+  assert.equal(store.readArtifactText(copy.id, 'Plan.md'), 'copied file');
+  store.appendMessage(copy.id, { role: 'user', text: 'Local contribution' });
+  assert.equal(store.isUnfiled(store.getThread(copy.id)), true);
+  let exported = renderThread(store.getThread(copy.id), store.readMessages(copy.id));
+  assert.match(exported, /Handed off from: Personal/);
+  assert.match(exported, /Local contribution/);
+  assert.doesNotMatch(exported, /Source contribution|copied file/);
+  store.saveArtifact(copy.id, 'Plan.md', 'local edit of copied file');
+  exported = renderThread(store.getThread(copy.id), store.readMessages(copy.id));
+  assert.match(exported, /local edit of copied file/);
+  store.deleteThread(copy.id);
+  store.deleteThread(source.id);
+});
+
 test('threads are written into the vault as labelled conversations, without tool output', () => {
   const t = store.createThread({ title: 'Timeline for the motion', project: 'Motion' });
   store.appendMessage(t.id, { role: 'user', text: 'The session is on 03-12-2026.' });

@@ -37,13 +37,13 @@ function speaker(m) {
 // conversations, and a thread the app started that he never touched holds only Claude.
 export function isExported(thread, messages) {
   if (!thread || thread.kind === 'card') return false;
-  return Boolean(thread.notes?.text?.trim()) || messages.some((m) => m.role === 'user' && (!m.auto || m.event));
+  return Boolean(thread.notes?.text?.trim()) || messages.slice(thread.handoff?.count || 0).some((m) => m.role === 'user' && (!m.auto || m.event));
 }
 
 // The file for one thread, as text. A secret value in it (Florian typed one, or a file
 // holds one) comes out as its placeholder, so Threads/ never holds a value.
 export function renderThread(thread, messages) {
-  const own = thread.spunFrom ? messages.slice(thread.spunAt || 0) : messages;
+  const own = messages.slice(thread.handoff?.count ?? (thread.spunFrom ? thread.spunAt || 0 : 0));
   const turns = own
     .map((m) => ({ m, text: (messageText(m) || '').trim() }))
     .filter(({ m, text }) => text || m.files?.length)
@@ -52,6 +52,7 @@ export function renderThread(thread, messages) {
   const files = [];
   for (const artifact of store.listArtifacts(thread.id)) {
     const last = artifact.versions.at(-1);
+    if (thread.handoff?.artifacts?.includes(artifact.name) && last.v === 1) continue;
     const sent = artifact.mail?.sentAt ? `, sent by Florian ${dateTimeDMY(artifact.mail.sentAt)}` : '';
     files.push(`### File "${artifact.name}" (${artifact.versions.length} ${artifact.versions.length === 1 ? 'version' : 'versions'}; the last ${last.by === 'you' ? 'edited by Florian' : last.by === 'app' ? 'put in by the app, the mails as they are in Gmail' : 'written by the assistant'}, ${dateTimeDMY(last.ts)}${sent})`);
     if (!TEXT_FILE.test(artifact.name)) { files.push('', '(not a text file; kept in the app)', ''); continue; }
@@ -72,6 +73,7 @@ export function renderThread(thread, messages) {
     `State: ${thread.state === 'done' ? 'closed' : 'open'}`,
     ...(thread.repo ? [`Repo: ${thread.repo}`] : []),
     ...(thread.spunFrom ? [`Spun off from: "${thread.spunTitle}" (what was said before the spin-off is in that thread's file)`] : []),
+    ...(thread.handoff ? [`Handed off from: ${thread.handoff.sourceName} · [[Threads/${thread.handoff.sourceThread}|${thread.handoff.sourceThread}]] (${thread.handoff.count} copied messages kept as context in the app)`] : []),
     '',
     'Written by the app from its own data; never edited by hand. Each turn says who spoke. Only what Florian said is his position; what the assistant said is what the assistant proposed at that time.',
     '',
