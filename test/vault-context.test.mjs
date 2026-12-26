@@ -20,9 +20,13 @@ test('an installed Brain connection survives upgrade and can be turned off and o
   fs.mkdirSync(data, { recursive: true });
   git(source, 'init', '-b', 'main');
   fs.writeFileSync(path.join(source, 'Reference.md'), 'Notes from outside the app');
+  fs.mkdirSync(path.join(source, 'Core', 'Projects'), { recursive: true });
+  fs.writeFileSync(path.join(source, 'Core', 'Projects', 'Projects Index.md'), '## Active\n- [[Example project]]\n');
   git(source, 'add', '.');
   git(source, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'Add note');
+  git(source, 'branch', 'context');
   git(data, 'clone', source, checkout);
+  git(checkout, 'remote', 'set-url', 'origin', 'git@github.com:Example/Vault.git');
   fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ cards: { auto: false }, report: { auto: false }, readLog: true, selfUpdate: false }));
   fs.writeFileSync(path.join(plugin, 'plugin.json'), JSON.stringify({ id: 'vault-context', name: 'Vault context', apiVersion: 1 }));
   fs.writeFileSync(path.join(plugin, 'browser.js'), 'export function mount() {}');
@@ -31,7 +35,8 @@ test('an installed Brain connection survives upgrade and can be turned off and o
   const port = await freePort();
   const url = `http://localhost:${port}`;
   const env = { ...process.env, APP_AI_FAKE: '1', APP_AI_DATA: data, APP_AI_PLUGINS_DIR: libraries, APP_AI_PORT: String(port), APP_AI_DATA_REPO: '',
-    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${source}.insteadOf`, GIT_CONFIG_VALUE_0: 'https://github.com/example/vault.git' };
+    GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: `url.${source}.insteadOf`, GIT_CONFIG_VALUE_0: 'https://github.com/example/vault.git',
+    GIT_CONFIG_KEY_1: `url.${source}.insteadOf`, GIT_CONFIG_VALUE_1: 'git@github.com:Example/Vault.git' };
   delete env.APP_AI_BRAIN_REPO;
   const proc = spawn(process.execPath, [fileURLToPath(new URL('../server/index.js', import.meta.url))], { env, stdio: 'ignore' });
   t.after(() => cleanup(dir, [proc]));
@@ -56,6 +61,12 @@ test('an installed Brain connection survives upgrade and can be turned off and o
   await until(async () => (await state()).brain.brain.ready, 'existing clone re-enabled');
 
   await put({ action: 'save', value: { repo: 'example/vault', branch: 'main', preload: ['Reference.md'] } });
+  await until(async () => (await state()).brain.brain.ready, 'same Brain connection ready');
+  assert.equal((await state()).config.vaultWritable, true);
+  const tree = await (await get('/api/projects')).json();
+  assert.ok(tree.groups.some(group => group.projects.some(project => project.name === 'Example project')));
+
+  await put({ action: 'save', value: { repo: 'example/vault', branch: 'context', preload: ['Reference.md'] } });
   await until(async () => (await state()).brain.brain.ready, 'plugin clone ready');
   assert.equal((await state()).config.vaultWritable, false);
   assert.equal((await (await note()).json()).text, 'Notes from outside the app');

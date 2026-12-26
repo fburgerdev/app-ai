@@ -22,7 +22,7 @@ The controls in **Settings → Plugins** take over from the old Kit switches in 
 
 Update the shared library and turn on **Vault context**. Enter a GitHub repository, its branch and the Markdown paths to include in each thread. The settings and switch follow handover. Private vaults need Git access on each device. A vault connected this way supplies context and note links. Update brain and GTD filing still use the existing Brain connection.
 
-If you already use Brain, app-ai keeps the current connection and adopts it when the plugin is installed. Leave the repository field blank to keep using each device's existing checkout and branch, including the Brain view and Update brain. If an older installation omitted the repo settings, app-ai recovers the remotes from the existing Brain and app data checkouts. Explicit empty repo settings still turn those connections off.
+If you already use Brain, app-ai keeps the current connection and adopts it when the plugin is installed. Leave the repository field blank or enter your existing repository and branch to keep using each device's existing checkout, including the Brain view and Update brain. If an older installation omitted the repo settings, app-ai recovers the remotes from the existing Brain and app data checkouts. Explicit empty repo settings still turn those connections off.
 
 Turning the plugin off keeps its settings. Changes apply when the inbox is idle so a running turn or Brain update keeps its vault until it finishes.
 
