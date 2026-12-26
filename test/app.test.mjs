@@ -1,6 +1,6 @@
 // The second iteration, end to end against the stand-in Claude: the water level, notes
 // for Claude, mail buttons, cards, the queue with mood line and requeue, pads, projects,
-// walk mode, and the app's state saved to its own repo.
+// and the app's state saved to its own repo.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +10,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { filingPluginEnv, cleanup, freePort, until } from './helpers.mjs';
-import WebSocket from 'ws';
 import { parseMail, serializeMail } from '../server/mail.js';
 import { parseIndex } from '../server/projects.js';
 import { notesSection, parseReport } from '../server/extract.js';
@@ -74,7 +73,10 @@ git(seed, 'add', '-A');
 git(seed, 'commit', '-m', 'seed');
 git(seed, 'push', 'origin', 'main');
 fs.mkdirSync(data, { recursive: true });
-fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRepo: remote, dataRepo: dataRemote, cards: { auto: false }, settleMs: 40, queue: { learnEvery: 4 }, google: { clientSecret: 'never-commit-me' } }));
+const legacyVoice = { enabled: true };
+const legacyWords = 'KStW\nLutz\n';
+fs.writeFileSync(path.join(data, 'voice-words.md'), legacyWords);
+fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRepo: remote, dataRepo: dataRemote, cards: { auto: false }, settleMs: 40, queue: { learnEvery: 4 }, google: { clientSecret: 'never-commit-me' }, voice: legacyVoice }));
 const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
   env: { ...process.env, ...filingPluginEnv(data), APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data },
   stdio: 'ignore',
@@ -169,10 +171,10 @@ test('quick select follows the chat AI and validates its effort', async () => {
 
 test('parts of the page switched off in Layout are kept, cleaned of anything odd', async () => {
   assert.deepEqual((await state()).settings.hidden, [], 'nothing hidden at first');
-  const out = (await call('PUT', '/api/settings', { hidden: ['talk', 'tree-people', 'talk', 'Not A Key', 7, 'x'.repeat(60)] })).data;
-  assert.deepEqual(out.hidden, ['talk', 'tree-people'], 'duplicates, odd strings and non-strings dropped');
-  assert.deepEqual((await state()).settings.hidden, ['talk', 'tree-people'], 'saved');
-  assert.deepEqual((await call('PUT', '/api/settings', { mood: '' })).data.hidden, ['talk', 'tree-people'], 'another setting leaves it alone');
+  const out = (await call('PUT', '/api/settings', { hidden: ['usage', 'tree-people', 'usage', 'Not A Key', 7, 'x'.repeat(60)] })).data;
+  assert.deepEqual(out.hidden, ['usage', 'tree-people'], 'duplicates, odd strings and non-strings dropped');
+  assert.deepEqual((await state()).settings.hidden, ['usage', 'tree-people'], 'saved');
+  assert.deepEqual((await call('PUT', '/api/settings', { mood: '' })).data.hidden, ['usage', 'tree-people'], 'another setting leaves it alone');
   assert.deepEqual((await call('PUT', '/api/settings', { hidden: [] })).data.hidden, [], 'everything shown again');
 });
 
@@ -709,72 +711,18 @@ test('the queue records choices and rewrites its profile from them', async () =>
   assert.match(profile, /Stand-in profile/);
 });
 
-test('walk mode: the host on the page, with a screen to tell and a connection that may drop', async () => {
-  const refused = new WebSocket(`ws://localhost:${port}/walk/ws`, { headers: { Origin: 'https://evil.example' } });
-  await new Promise((resolve) => refused.on('error', resolve));
-
-  const connect = async (setup) => {
-    const ws = new WebSocket(`ws://localhost:${port}/walk/ws`, { headers: { Origin: base } });
-    const heard = [];
-    ws.on('message', (raw) => heard.push(JSON.parse(raw.toString())));
-    await new Promise((resolve) => ws.on('open', resolve));
-    ws.send(JSON.stringify({ type: 'setup', from: 'walk mode', lang: 'en-US', ...setup }));
-    return { ws, heard };
-  };
-  const one = await connect({});
-  const first = await until(async () => one.heard.find((m) => m.type === 'text'), 'first thing read out');
-  assert.match(first.token, /waiting/);
-  assert.equal(first.seq, 1);
-  assert.doesNotMatch(first.token, /Connect with an example person/, 'cards are left to the screen');
-  const status = await until(async () => one.heard.findLast((m) => m.type === 'status' && m.thread), 'the screen knows which thread is open');
-  assert.ok(status.waiting >= 1);
-
-  one.ws.send(JSON.stringify({ type: 'prompt', voicePrompt: 'my mood is short things on the walk', alternatives: ['my mood is short thinks'], lang: 'en-US', last: true }));
-  await until(async () => one.heard.find((m) => m.type === 'text' && /Mood line set/.test(m.token)), 'mood confirmed');
-  assert.equal((await call('GET', '/api/state')).data.settings.mood, 'short things on the walk');
-  one.ws.send(JSON.stringify({ type: 'prompt', voicePrompt: 'what is waiting?', typed: true, last: true }));
-  await until(async () => one.heard.find((m) => m.type === 'text' && /Stand-in answer/.test(m.token)), 'the host answers itself');
-
-  // The connection drops; the host answers into the gap; the page comes back and hears it.
-  const seen = one.heard.findLast((m) => m.type === 'text').seq;
-  one.ws.close();
-  await sleep(100);
-  const two = await connect({ resume: true, sid: first.sid, seen: seen - 1 });
-  const again = await until(async () => two.heard.find((m) => m.type === 'text'), 'what was missed is said again');
-  assert.equal(again.seq, seen);
-  assert.match(again.token, /Stand-in answer/);
-  assert.ok(!two.heard.some((m) => m.type === 'text' && /threads? (is|are) waiting\./.test(m.token)), 'no second greeting');
-
-  // A page opened anew is shown the last thing said, marked as not to be read out.
-  const three = await connect({ resume: true });
-  const shown = await until(async () => three.heard.find((m) => m.type === 'text'), 'last line shown');
-  assert.equal(shown.replay, true);
-  assert.equal(shown.seq, seen);
-  three.ws.close();
-  await sleep(100);
-  const four = await connect({ resume: true, sid: first.sid, seen });
-  two.ws.close();
-  two.ws = four.ws;
-  two.heard = four.heard;
-
-  two.ws.send(JSON.stringify({ type: 'prompt', voicePrompt: 'goodbye', last: true }));
-  await until(async () => two.heard.find((m) => m.type === 'end'), 'conversation ended');
-  two.ws.close();
-  const words = await call('PUT', '/api/pads/words', { text: 'KStW\nLutz' });
-  assert.equal(words.status, 200);
-});
-
-test('the Talk page can listen and speak through the server', async () => {
-  const status = (await call('GET', '/api/speech')).data;
-  assert.equal(status.hear, 'groq');
-  assert.deepEqual(status.voices, ['piper']);
-  assert.equal((await call('POST', '/api/speech/hear', { audio: 'AAAA', mime: 'audio/webm', lang: 'de-DE' })).data.text, '', 'too short to be speech');
-  const heard = await call('POST', '/api/speech/hear', { audio: Buffer.alloc(4000, 1).toString('base64'), mime: 'audio/webm', lang: 'en-US' });
-  assert.equal(heard.data.text, 'what is waiting?');
-  const said = await fetch(`${base}/api/speech/say`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'Hello.', lang: 'en-US' }) });
-  assert.equal(said.headers.get('content-type'), 'audio/wav');
-  assert.equal(Buffer.from(await said.arrayBuffer()).subarray(0, 4).toString(), 'RIFF');
-  assert.equal((await call('POST', '/api/speech/say', { text: '' })).status, 502);
+test('old voice settings leave retired surfaces closed and saved files intact', async () => {
+  const connections = (await call('GET', '/api/connections')).data;
+  assert.ok(!Object.hasOwn(connections, 'voice'));
+  for (const url of ['/walk', '/walk.js', '/walk.css', '/api/speech', '/api/pads/words']) {
+    assert.equal((await call('GET', url)).status, 404, url);
+  }
+  for (const url of ['/api/speech/hear', '/api/speech/say', '/voice/twiml']) {
+    assert.equal((await call('POST', url, {})).status, 404, url);
+  }
+  assert.equal((await call('PUT', '/api/pads/words', { text: 'Replacement' })).status, 404);
+  assert.equal(fs.readFileSync(path.join(data, 'voice-words.md'), 'utf8'), legacyWords);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'config.json'), 'utf8')).voice, legacyVoice);
 });
 
 test('the app\'s state is pushed to its own repo, without secrets', async () => {

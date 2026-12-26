@@ -175,7 +175,7 @@ kbd {
 @media (prefers-reduced-motion: reduce) { .pulse::before { animation: none; } .pulse::after { display: none; } }
 
 /* ---------- frame ----------
-   A top bar that is always there (inbox, mood line, talk, scratchpad, settings), and
+   A top bar that is always there (inbox, focus, usage, search, settings), and
    under it: the inbox (a drawer on the left), the thread, the side panel for files and
    notes, and the folder outline on the right. */
 

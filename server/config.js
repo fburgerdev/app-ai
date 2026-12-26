@@ -192,23 +192,6 @@ const DEFAULTS = {
     clientSecret: '',
     bridgeOrigin: 'http://localhost:4317',
   },
-
-  // Calling the inbox from a phone, through Twilio. Off until set up; see docs/calling.md.
-  voice: {
-    enabled: false,
-    publicUrl: '', // the https address Twilio reaches this app under
-    authToken: '', // Twilio auth token, used to check that a call really comes from Twilio
-    allowedCallers: [], // phone numbers that may call, like "+491701234567"
-    language: 'en-US',
-    speechTimeoutMs: 2500, // how long a pause ends what you are saying
-    digestModel: 'haiku', // model that turns a reply into something to listen to
-    hostModel: 'haiku', // the voice you talk to: decides where your speech goes
-    thinkModel: 'sonnet', // answers the questions the host hands on
-    groqKey: '', // Groq API key: the Talk page then listens through Groq's Whisper instead of the phone
-    openaiKey: '', // OpenAI API key, only for the "openai" voice
-    speak: 'piper', // the voice that reads aloud: piper (on this machine) or openai; the phone's own if neither is there
-    piper: { command: 'piper', dir: '', voices: { de: 'de_DE-thorsten-medium', en: 'en_US-lessac-medium' } },
-  },
 };
 
 function ensureDirs() {
@@ -252,9 +235,7 @@ export function loadConfig() {
     fs.writeFileSync(CONFIG_FILE, JSON.stringify(defaults, null, 2) + '\n');
   }
   const config = { ...DEFAULTS, ...stored };
-  for (const key of ['google', 'voice', 'queue', 'cards', 'report', 'github', 'repair', 'limits', 'leftOver', 'autoRetry', 'ci']) config[key] = { ...DEFAULTS[key], ...(stored[key] || {}) };
-  const piper = stored.voice?.piper || {};
-  config.voice.piper = { ...DEFAULTS.voice.piper, ...piper, voices: { ...DEFAULTS.voice.piper.voices, ...(piper.voices || {}) } };
+  for (const key of ['google', 'queue', 'cards', 'report', 'github', 'repair', 'limits', 'leftOver', 'autoRetry', 'ci']) config[key] = { ...DEFAULTS[key], ...(stored[key] || {}) };
   if (process.env.APP_AI_PORT) config.port = Number(process.env.APP_AI_PORT);
   if (process.env.APP_AI_REPO_BASE) config.repoBase = process.env.APP_AI_REPO_BASE;
   config.remote = String(config.remote || '').trim().replace(/\/+$/, '');
