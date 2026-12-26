@@ -1,0 +1,6 @@
+{
+  "id": "daily-reports",
+  "name": "Daily reports",
+  "apiVersion": 1,
+  "description": "Summarize your day from inbox activity and available connections, on request or at a time you set."
+}
