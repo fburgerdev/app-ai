@@ -1,0 +1,6 @@
+{
+  "id": "supervisor",
+  "name": "Supervisor",
+  "apiVersion": 1,
+  "description": "Review finished replies for routine continuations and queued Next messages."
+}

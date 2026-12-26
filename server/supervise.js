@@ -1,21 +1,12 @@
-// The supervisor: when a turn ends while Florian is away, a cheap model reads the end of
-// Claude's reply and says what happens next, so he does not have to type "go on"
-// (his wish, 23-11-2026).
-//
-//   goahead   the reply only waits for a go-ahead ("say go on when you're back"): the
-//             app carries on by itself a minute later (retry.js, kind "goahead")
-//   needs     the reply asks him something only he can decide: it waits for him
-//   done      nothing open
-//
-// With a message he queued as "Next" it also says whether that runs now ("run") or
-// waits for him to look first ("hold"). It leans towards running: he queued it on
-// purpose. If the check itself fails, a queued message runs and nothing carries on.
+// The policy classifies a finished reply. The runner decides which checks are
+// eligible and retains control of the queue, retries and continuations.
 
 import { runAgent } from './agent.js';
-import { readPrompt } from './util.js';
 import { DATA_DIR } from './config.js';
+import { supervisorProfile } from './supervisor-policy.js';
 
 const VERDICTS = ['goahead', 'needs', 'done'];
+const noAction = () => ({ verdict: 'done', next: 'run', why: '' });
 
 // The stand-in, for tests: plain words in the reply decide.
 export function fakeVerdict({ reply = '', queued = [] }) {
@@ -26,35 +17,58 @@ export function fakeVerdict({ reply = '', queued = [] }) {
 
 export function parseVerdict(text) {
   const json = /\{[\s\S]*\}/.exec(String(text || ''));
-  let a = {};
-  try { a = json ? JSON.parse(json[0]) : {}; } catch { a = {}; }
-  const verdict = VERDICTS.includes(String(a.verdict || '').toLowerCase()) ? String(a.verdict).toLowerCase() : 'done';
-  const next = String(a.next || '').toLowerCase() === 'hold' ? 'hold' : 'run';
-  const why = String(a.why || '').replace(/[\n"]/g, ' ').trim().slice(0, 160);
+  if (!json) return noAction();
+  let a;
+  try { a = JSON.parse(json[0]); } catch { return noAction(); }
+  const classification = typeof a.verdict === 'string' ? a.verdict.toLowerCase() : '';
+  const verdict = VERDICTS.includes(classification) ? classification : 'done';
+  const next = typeof a.next === 'string' && a.next.toLowerCase() === 'hold' ? 'hold' : 'run';
+  const why = typeof a.why === 'string' ? a.why.replace(/[\r\n"]/g, ' ').trim().slice(0, 160) : '';
   return { verdict, next, why };
 }
 
-// `reply` is the text of Claude's turn, `queued` the texts he queued, `trouble` a line
-// on what went wrong in the turn (if anything).
-export async function supervise({ reply = '', queued = [], trouble = '', model = 'haiku', fake = false }) {
-  if (fake) return fakeVerdict({ reply, queued });
-  const tail = String(reply).slice(-4000);
+// The caller can pass a selected profile and narrow its checks for a particular turn.
+export async function supervise({
+  reply = '', queued = [], trouble = '', model = 'haiku', fake = false,
+  profile = supervisorProfile(), continueWhenNoDecision = true, reviewQueuedNext = true,
+} = {}) {
   try {
+    const continuation = profile?.continueWhenNoDecision === true && continueWhenNoDecision;
+    const review = profile?.reviewQueuedNext === true && reviewQueuedNext && queued.length > 0;
+    if (!continuation && !review) return noAction();
+    const messages = review ? queued : [];
+    if (fake) return enabledVerdict(fakeVerdict({ reply, queued: messages }), continuation, review);
+
+    const template = profile.prompt;
+    if (typeof template !== 'string' || !template.trim()) return noAction();
+    const checks = [];
+    if (continuation) checks.push('continuation');
+    if (review) checks.push('queued messages');
+    const values = {
+      checks: checks.join(' and '),
+      reply: JSON.stringify(String(reply).slice(-4000)),
+      trouble: JSON.stringify(String(trouble)),
+      queued: JSON.stringify(messages.map(message => String(message).slice(0, 1500))),
+    };
     const result = await runAgent({
-      prompt: readPrompt('supervise.md', {
-        reply: tail || '(The assistant wrote nothing)',
-        trouble: trouble ? `What went wrong in the turn: ${trouble}` : '',
-        queued: queued.length ? `Florian queued this to run after the turn ("Next"), before he saw the reply:\n\n${queued.map((q) => `> ${String(q).slice(0, 1500).replace(/\n/g, '\n> ')}`).join('\n\n')}` : 'Nothing is queued; answer "run" for next.',
-      }),
+      prompt: template.replace(/\{\{(checks|reply|trouble|queued)\}\}/g, (_, key) => values[key]),
       cwd: DATA_DIR,
-      systemAppend: 'You supervise threads of a personal work app. Answer with one JSON object and nothing else.',
+      systemAppend: 'Classify the conversation excerpts. Return only the requested JSON object.',
       model,
       mode: 'plain',
       usageKind: 'plain',
       fake: false,
     });
-    return parseVerdict(result.finalText || result.text);
+    if (result.error || result.aborted || result.limit || result.unavailable) return noAction();
+    return enabledVerdict(parseVerdict(result.finalText || result.text), continuation, review);
   } catch {
-    return { verdict: 'done', next: 'run', why: '' };
+    return noAction();
   }
+}
+
+function enabledVerdict(result, continuation, review) {
+  const verdict = continuation ? result.verdict : 'done';
+  const next = review ? result.next : 'run';
+  const why = verdict === 'done' && next === 'run' ? '' : result.why;
+  return { verdict, next, why };
 }
