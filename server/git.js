@@ -2,6 +2,10 @@
 
 import { execFile } from 'node:child_process';
 
+export function githubRepoFromRemote(remote) {
+  return /^(?:https:\/\/github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?$/i.exec(remote)?.[1] || '';
+}
+
 export class GitError extends Error {
   constructor(args, stderr, code) {
     super(`git ${args.join(' ')} failed: ${String(stderr).trim().split('\n').slice(-3).join(' ')}`);

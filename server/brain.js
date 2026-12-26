@@ -16,7 +16,7 @@
 import { isAway, report } from './repair.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, gitOk } from './git.js';
+import { git, gitOk, githubRepoFromRemote } from './git.js';
 import { log, vaultRulesFolder } from './config.js';
 import { containsSecret, redact, refreshSecrets, secretNames } from './secrets.js';
 
@@ -37,10 +37,9 @@ export const vaultEnabled = () => config?.brainRepo !== '';
 export const vaultWritable = () => vaultEnabled() && !config?.vaultReadOnly;
 
 export function brainStatus() {
-  const remote = String(config?.brainRepo || '');
-  const github = /^(?:https:\/\/github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?$/i.exec(remote);
+  const github = githubRepoFromRemote(config?.brainRepo);
   return {
-    ...status, enabled: vaultEnabled(), writable: vaultWritable(), repo: github ? `https://github.com/${github[1]}` : '',
+    ...status, enabled: vaultEnabled(), writable: vaultWritable(), repo: github ? `https://github.com/${github}` : '',
     notes: config?.vaultReadOnly && vaultEnabled() ? config.preload : [],
     writing: Boolean(writer),
   };
