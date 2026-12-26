@@ -1,0 +1,12 @@
+{
+  "id": "wellbeing",
+  "name": "Wellbeing",
+  "description": "A Pomodoro timer with short and long breaks, and a scheduled sleep screen.",
+  "apiVersion": 1,
+  "sleepSchedule": true,
+  "toolbar": {
+    "id": "pomodoro",
+    "label": "Pomodoro",
+    "after": "focus"
+  }
+}

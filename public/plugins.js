@@ -1,6 +1,6 @@
 // Installed plugin code loads on demand. State and asset URLs use its ID, so a
 // library can be removed or moved without changing the saved preferences.
-export function createPluginHost({ context, request, reportError, settingsChanged = () => {} }) {
+export function createPluginHost({ context, request, reportError, sleepSchedule, settingsChanged = () => {} }) {
   const active = new Map();
   let states = {};
   let activation = 0;
@@ -42,10 +42,18 @@ export function createPluginHost({ context, request, reportError, settingsChange
         button: plugin.button,
         read: () => entry(id).data,
         dispatch: (action, value) => request(id, { action, value }),
+        ...((id === 'wellbeing' && info.sleepSchedule) && { sleepSchedule: {
+          ...sleepSchedule,
+          save: (patch) => {
+            if (active.get(id) !== plugin || entry(id).enabled !== true) throw new Error('Wellbeing is off');
+            return sleepSchedule.save(patch);
+          },
+        } }),
         setToolbarLinks: (links) => {
           if (active.get(id) === plugin) context.setToolbarLinks(id, links);
         },
       });
+      plugin.startingSleepScreen = false;
       context.arrangeToolbar();
       settingsChanged(id);
     } catch (error) {
@@ -74,11 +82,14 @@ export function createPluginHost({ context, request, reportError, settingsChange
         if (plugin) {
           try { plugin.instance?.update?.(); } catch (error) { reportError(error); }
         } else {
-          const starting = { revision: info.revision };
-          active.set(info.id, starting);
-          void start(info, starting);
+          const next = { revision: info.revision, startingSleepScreen: info.sleepSchedule };
+          active.set(info.id, next);
+          void start(info, next);
         }
       }
+    },
+    get startingSleepScreen() {
+      return active.get('wellbeing')?.startingSleepScreen === true;
     },
   };
 }
