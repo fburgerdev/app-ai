@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { cleanup, freePort, until } from './helpers.mjs';
+import { cleanup, freePort, installFilingPlugin, until } from './helpers.mjs';
 
 test('an installed Brain connection survives upgrade and can be turned off and on', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-vault-context-'));
@@ -17,6 +17,7 @@ test('an installed Brain connection survives upgrade and can be turned off and o
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'ignore' });
   fs.mkdirSync(source, { recursive: true });
   fs.mkdirSync(plugin, { recursive: true });
+  installFilingPlugin(libraries);
   fs.mkdirSync(data, { recursive: true });
   git(source, 'init', '-b', 'main');
   fs.writeFileSync(path.join(source, 'Reference.md'), 'Notes from outside the app');
@@ -43,8 +44,8 @@ test('an installed Brain connection survives upgrade and can be turned off and o
   const get = (route) => fetch(url + route);
   const state = () => get('/api/state').then(r => r.json());
   const note = () => get('/api/vault?link=Reference');
-  const put = async body => {
-    const result = await fetch(url + '/api/plugins/vault-context', {
+  const put = async (body, id = 'vault-context') => {
+    const result = await fetch(url + '/api/plugins/' + id, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     assert.equal(result.status, 200);
@@ -52,6 +53,7 @@ test('an installed Brain connection survives upgrade and can be turned off and o
   await until(async () => (await state()).brain.brain.ready, 'existing clone recovered');
   assert.equal((await state()).settings.plugins['vault-context'].enabled, true);
   assert.equal((await state()).config.vaultWritable, true);
+  assert.equal((await state()).brain.available, false);
   assert.equal((await (await note()).json()).text, 'Notes from outside the app');
 
   await put({ enabled: false });
@@ -65,10 +67,22 @@ test('an installed Brain connection survives upgrade and can be turned off and o
   assert.equal((await state()).config.vaultWritable, true);
   const tree = await (await get('/api/projects')).json();
   assert.ok(tree.groups.some(group => group.projects.some(project => project.name === 'Example project')));
+  const start = () => fetch(url + '/api/brain/extract', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+  }).then(r => r.json());
+  assert.match((await start()).reason, /Enable Brain filing/);
+  await put({ enabled: true }, 'brain-filing');
+  assert.equal((await state()).brain.available, true);
+  assert.match((await start()).reason, /Nothing new to file/);
+  await put({ enabled: false }, 'brain-filing');
+  assert.equal((await state()).brain.available, false);
+  assert.deepEqual(await (await get('/api/projects')).json(), tree);
+  await put({ enabled: true }, 'brain-filing');
 
   await put({ action: 'save', value: { repo: 'example/vault', branch: 'context', preload: ['Reference.md'] } });
   await until(async () => (await state()).brain.brain.ready, 'plugin clone ready');
   assert.equal((await state()).config.vaultWritable, false);
+  assert.equal((await state()).brain.available, false);
   assert.equal((await (await note()).json()).text, 'Notes from outside the app');
   const post = (route, value) => fetch(url + route, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),

@@ -47,13 +47,17 @@ import { exportWorkFiles } from './workfiles.js';
 import { overLimit } from './notelimits.js';
 import { refreshSecrets } from './secrets.js';
 import * as gate from './gate.js';
-import { block, dateDMY, dateTimeDMY, messageText, readPrompt, safeFileName, todayLine } from './util.js';
+import { block, dateDMY, dateTimeDMY, messageText, renderPrompt, safeFileName, todayLine } from './util.js';
 
+export const FILING_PLUGIN = 'brain-filing';
 let config;
+let getPolicy = () => null;
 let current = null; // { id, startedAt, step, threads, threadId, parts }
 
-export function initExtraction(cfg) {
+export function initExtraction(cfg, policy) {
   config = cfg;
+  getPolicy = policy;
+  runner.setBrainFilingPolicy(filingPolicy);
   // "Retry" in an update's thread: Claude asks for the update to run again, in that thread.
   runner.onRerunBrain((threadId) => {
     const t = store.getThread(threadId);
@@ -62,6 +66,16 @@ export function initExtraction(cfg) {
     return out;
   });
 }
+
+function filingPolicy() {
+  const policy = getPolicy();
+  if (typeof policy?.run !== 'function' || typeof policy.actionNotes !== 'function'
+    || typeof policy.followUpPrompt !== 'string'
+    || typeof policy.followUpSystem !== 'string') return null;
+  return policy;
+}
+
+export const filingAvailable = () => brain.vaultWritable() && Boolean(filingPolicy());
 
 // The steps of the running update, shown in its thread like a turn's tool lines.
 // Whether a brain update is running in this thread right now. Its thread says "working"
@@ -78,7 +92,8 @@ export function watchHold(mayRun = () => true) {
   holdTimer = setInterval(() => {
     try {
       const held = getState().brainHeld;
-      if (!held || current || Date.now() < held.until || !mayRun() || gate.isLocked()) return;
+      if (!held || current || !filingAvailable() || !brain.brainStatus().ready
+        || Date.now() < held.until || !mayRun() || gate.isLocked()) return;
       setState({ brainHeld: null });
       const out = startExtraction({ only: held.only === 'mail' ? 'mail' : '', threadId: held.threadId || '', provider: held.provider });
       log(`brain update: ${held.gate ? 'the lock is over' : `the ${limitLabel(held.type)} lifted`}, ${out.started ? 'running again' : `not run again (${out.reason})`}`);
@@ -139,6 +154,7 @@ export function lastRuns(limit = 15) {
 export function extractionStatus() {
   const state = getState();
   return {
+    available: filingAvailable(),
     running: Boolean(current),
     mailOnly: Boolean(current?.mailOnly),
     step: current?.step || '',
@@ -202,7 +218,7 @@ export async function mailFileLines(thread, filesDir) {
   return lines;
 }
 
-async function writeThreads(dir, changed) {
+async function writeThreads(dir, changed, policy) {
   for (const [i, { thread, messages, count }] of changed.entries()) {
     const n = String(i + 1).padStart(2, '0');
     const filesDir = path.join(dir, `${n} files`);
@@ -246,8 +262,7 @@ async function writeThreads(dir, changed) {
       `Started: ${dateTimeDMY(thread.createdAt)}`,
       `Project or area: ${thread.project || 'none named'}`,
       `Closed by Florian: ${thread.state === 'done' ? 'yes' : 'no, still open'}`,
-      ...(thread.nextAction && !thread.nextAction.removed ? [`Woken from Next Actions: Florian started this thread from the line "${thread.nextAction.text}" under "${thread.nextAction.project || 'no project'}" in \`${brain.corePath('Next Actions.md')}\`. Remove that line from the file.`] : []),
-      ...(thread.deferred ? [`Deferred by Florian, ${dateTimeDMY(thread.deferredAt)}: he put this thread to sleep. File what it produced, then write its to-do as one line into \`${brain.corePath('Next Actions.md')}\` (see "Next actions" in your instructions). The app deletes the thread afterwards.`] : []),
+      ...policy.actionNotes(thread, brain.corePath('Next Actions.md'), dateTimeDMY),
       ...(thread.spunFrom ? [`Spin-off: Florian spun this thread off from the thread "${thread.spunTitle}". Its first ${thread.spunAt} messages are a copy of that thread and are filed from there.`] : []),
       '',
       '## Files the assistant made in this thread',
@@ -404,6 +419,8 @@ export function startExtraction({ only = '', threadId = '', provider } = {}) {
   if (current) return { started: false, reason: 'A brain update is already running.', threadId: current.threadId };
   if (!brain.vaultEnabled()) return { started: false, reason: 'No vault is configured.' };
   if (!brain.vaultWritable()) return { started: false, reason: 'This vault provides read-only context.' };
+  const policy = filingPolicy();
+  if (!policy) return { started: false, reason: 'Enable Brain filing in Settings → Plugins.' };
   if (!brain.brainStatus().ready) return { started: false, reason: brain.brainStatus().error || 'The brain is not cloned yet.' };
   const status = extractionStatus();
   const mailOnly = only === 'mail';
@@ -436,7 +453,7 @@ export function startExtraction({ only = '', threadId = '', provider } = {}) {
   const ownThread = threadFor(threadId, mailOnly, pressedAt);
   store.updateThread(ownThread, { brainProvider: provider });
   current = { id, startedAt: pressedAt, step: 'Starting', threads: changed.map((c) => c.thread.title), mailOnly, threadId: ownThread, parts: [] };
-  runExtraction(id, changed, pressedAt, mailOnly, provider)
+  runExtraction(id, changed, pressedAt, mailOnly, provider, policy)
     .catch((err) => {
       if (err.limit) {
         // Cut off by the usage limit: nothing is filed, and the update runs again by
@@ -471,7 +488,7 @@ export function startExtraction({ only = '', threadId = '', provider } = {}) {
   return { started: true, threads: current.threads, threadId: ownThread };
 }
 
-async function runExtraction(id, changed, pressedAt, mailOnly, background) {
+async function runExtraction(id, changed, pressedAt, mailOnly, background, policy) {
   const runDir = path.join(EXTRACTIONS_DIR, id);
   const dir = path.join(runDir, 'transcripts');
   fs.mkdirSync(dir, { recursive: true });
@@ -487,30 +504,30 @@ async function runExtraction(id, changed, pressedAt, mailOnly, background) {
     await repos.acquire(vault, job);
   }
   try {
-    return await writeBrain(id, changed, pressedAt, mailOnly, dir, state, background);
+    return await writeBrain(id, changed, pressedAt, mailOnly, dir, state, background, policy);
   } finally {
     if (vault) repos.release(vault, job);
   }
 }
 
-async function writeBrain(id, changed, pressedAt, mailOnly, dir, state, background) {
+async function writeBrain(id, changed, pressedAt, mailOnly, dir, state, background, policy) {
   // A turn of an update's thread may be filing his answers right now: wait for it.
   const giveBack = await brain.takeWriter('the brain update', { onWait: (who) => setStep(`Waiting for ${who}, which is filing into the brain`) });
   try {
-    return await fileAll(id, changed, pressedAt, mailOnly, dir, state, background);
+    return await fileAll(id, changed, pressedAt, mailOnly, dir, state, background, policy);
   } finally {
     giveBack();
   }
 }
 
-async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background) {
+async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background, policy) {
   {
     setStep('Getting the vault up to date');
     await brain.pullForWriting();
 
     const material = [];
     if (changed.length) {
-      await writeThreads(dir, changed);
+      await writeThreads(dir, changed, policy);
       material.push(`- ${changed.length} thread file${changed.length === 1 ? '' : 's'} ("Thread NN ….md"), each with its files in a folder next to it`);
     }
 
@@ -601,22 +618,26 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
         else if (ev.type === 'text-start') setStep('Writing the report');
       },
     });
-    const result = await ask(readPrompt('extract.md', { today: todayLine(), transcriptsDir: dir, material: material.join('\n') }));
-    if (result.limit) throw Object.assign(new Error(result.error), { limit: result.limit, provider: result.provider });
-    if (result.error) throw new Error(result.error);
-
+    const result = await policy.run({
+      file: async (template) => {
+        const result = await ask(renderPrompt(template, { today: todayLine(), transcriptsDir: dir, material: material.join('\n') }));
+        if (result.limit) throw Object.assign(new Error(result.error), { limit: result.limit, provider: result.provider });
+        if (result.error) throw new Error(result.error);
+        return result;
+      },
+      // Shorten oversized notes in the same session. Failure here keeps the original filing.
+      shorten: async (template, result) => {
+        const tooLong = overLimit(brain.brainDir(), await brain.changedPaths());
+        if (!tooLong.length) return;
+        setStep(`Shortening ${tooLong.map((n) => path.basename(n.path, '.md')).join(', ')}`);
+        const notes = tooLong.map((n) => `- \`${n.path}\`: ${n.words} words, limit ${n.limit}`).join('\n');
+        const cut = await ask(renderPrompt(template, { notes }), result.sessionId || undefined, result.provider);
+        if (cut.error || cut.limit) log(`brain update: the long notes were not shortened: ${cut.error || 'usage limit'}`);
+        const left = overLimit(brain.brainDir(), tooLong.map((n) => n.path));
+        if (left.length) log(`brain update: still over the limit: ${left.map((n) => `${n.path} (${n.words}/${n.limit})`).join(', ')}`);
+      },
+    });
     const report = parseReport(result.finalText || result.text);
-    // A project or area note that grew past its limit is shortened in the same session.
-    // Going over is no reason to lose what was filed: if this fails, the note stays long
-    // and the next update that changes it tries again.
-    const tooLong = overLimit(brain.brainDir(), await brain.changedPaths());
-    if (tooLong.length) {
-      setStep(`Shortening ${tooLong.map((n) => path.basename(n.path, '.md')).join(', ')}`);
-      const cut = await ask(readPrompt('shorten.md', { notes: tooLong.map((n) => `- \`${n.path}\`: ${n.words} words, limit ${n.limit}`).join('\n') }), result.sessionId || undefined, result.provider);
-      if (cut.error || cut.limit) log(`brain update: the long notes were not shortened: ${cut.error || 'usage limit'}`);
-      const left = overLimit(brain.brainDir(), tooLong.map((n) => n.path));
-      if (left.length) log(`brain update: still over the limit: ${left.map((n) => `${n.path} (${n.words}/${n.limit})`).join(', ')}`);
-    }
     // The threads as they stand now, written into the vault by the app itself; they go
     // into the same commit. A failure here must not cost the update what it filed.
     let exportError = '';

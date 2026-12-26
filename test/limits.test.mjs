@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cleanup, freePort, until } from './helpers.mjs';
+import { filingPluginEnv, cleanup, freePort, until } from './helpers.mjs';
 import { fromEvent, limitOf, resumeAt, clock, limitLabel, isUsageLimit } from '../server/limits.js';
 
 test('the limit and its reset time come from Claude\'s own report, the text is the fallback', () => {
@@ -66,7 +66,7 @@ git(seed, ...toRemote);
 
 fs.mkdirSync(data, { recursive: true });
 fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ cards: { auto: false }, limits: { marginMs: 150, checkMs: 100 }, leftOver: { checkMs: 150, minAgeMs: 0, slackMs: 0 } }));
-const env = { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data, APP_AI_DATA_REPO: dataRemote, APP_AI_BRAIN_REPO: remote, APP_AI_PORT: String(port) };
+const env = { ...process.env, ...filingPluginEnv(data), APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data, APP_AI_DATA_REPO: dataRemote, APP_AI_BRAIN_REPO: remote, APP_AI_PORT: String(port) };
 const start = () => spawn(process.execPath, [path.join(root, 'server', 'index.js')], { env, stdio: ['ignore', fs.openSync(path.join(dir, 'server.log'), 'a'), 'inherit'] });
 let server = start();
 test.after(() => { if (process.env.KEEP) console.log(fs.readFileSync(path.join(dir, 'server.log'), 'utf8')); return cleanup(dir, [server]); });
