@@ -10,6 +10,18 @@ For development, you can still put a local checkout under `plugins/` (or `APP_AI
 
 Move the entire plugin directory and keep the `id` in its `plugin.json`. Update both registered repositories in Settings, or restart app-ai if you use local checkouts. app-ai stores the enabled switch and data by plugin ID, including while its library is absent. If both libraries declare the same ID, the plugin is unavailable until only one copy remains.
 
+## Handoff
+
+Update the shared library and turn on **Handoff** on both installations. Give each a name under **Settings → Plugins → Handoff**. On the same device, start each installation with its own `APP_AI_DATA` folder and `APP_AI_PORT`, and use its default loopback address. Independent inboxes use separate app data repositories if sync is enabled.
+
+Across devices, give each installation its Tailscale Serve HTTPS address. Route requests at `/api/handoff/peer` to the same path on that installation's loopback port and add the public-facing Tailscale host (including its port when nonstandard) to that installation's `allowedHosts`. Give two installations on the same Tailscale device different HTTPS ports if they both need cross-device access. Restrict Serve access to your devices through your tailnet policy. [Tailscale Serve documentation](https://tailscale.com/docs/features/tailscale-serve)
+
+Create a pairing code on either installation and paste it into the other's Handoff settings within 15 minutes. This adds the pair on both sides. Pair each installation you want to send to. Pairing is local to the installation.
+
+Open an idle conversation and choose **Handoff** in the top bar. Pick a reachable instance, optionally write a note, and send. The recipient gets a fresh inbox thread with a pink marker and a source badge beside its title. **Return to sender** uses the same transfer. The source becomes **Done** after receipt and goes through normal Brain filing. The copied history and original copied artifacts are context for filing on the receiving side.
+
+Files are included by default up to 24 MB total. Uploads and the latest version of each shown artifact travel with the thread. You can uncheck **Include attached files and artifacts** to send the conversation alone. Git work needs to be pushed separately. Each receiving installation uses its own provider session and connections.
+
 ## Companion apps
 
 Update the shared plugin library, enable **Companion apps**, then select **Add Video Kit** or **Add Code Kit**. Each entry has its own switch and keeps the familiar icon in the top bar. You can also add a GitHub repository by entering a name, local port and icon. The custom app needs a standalone Node `server.mjs` that uses `HOST` and `PORT`. Pick a free port on the laptop.
