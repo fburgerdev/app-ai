@@ -4088,7 +4088,7 @@ const searchSoon = debounce(async () => {
 }, 220);
 function togglePalette() {
   if (palette.el.open) { palette.el.close(); return; }
-  if (!sleepScreen.hidden || !pomoScreen.hidden) return;
+  if (coveringScreen()) return;
   if (els.settings.open) els.settings.close();
   palette.input.value = '';
   palette.at = 0;
@@ -4153,6 +4153,7 @@ function sleepWindow(now = new Date()) {
 
 const sleepScreen = h('div', { class: 'sleep', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Time to sleep' });
 document.body.append(sleepScreen);
+const coveringScreen = () => document.querySelector('.sleep[aria-modal="true"]:not([hidden])');
 checkSleepEarly();
 
 // Before anything is loaded: the hours from the last visit decide whether the screen is
@@ -4939,7 +4940,7 @@ function endAlt(act) {
   els.app.classList.remove('alt-held');
   if (held.shown && !els.rail.matches(':hover')) setRail(false);
   if (!act || held.other || !altSettings().alone || document.querySelector('dialog[open]')) return;
-  if (!sleepScreen.hidden || !pomoScreen.hidden) return;
+  if (coveringScreen()) return;
   const first = inbox()[0];
   if (first && first.id !== S.current) openThread(first.id, { byQueue: true });
 }
@@ -4949,7 +4950,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Alt' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.repeat && !altHold) {
     const held = { other: false, shown: false, timer: 0 };
     altHold = held;
-    if (!sleepScreen.hidden || !pomoScreen.hidden || document.querySelector('dialog[open]')) { held.other = true; return; }
+    if (coveringScreen() || document.querySelector('dialog[open]')) { held.other = true; return; }
     held.timer = setTimeout(() => {
       if (altHold !== held) return;
       els.app.classList.add('alt-held');
@@ -4959,7 +4960,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Alt' && (e.ctrlKey || e.metaKey || e.shiftKey) && altHold) altHold.other = true;
-  if (!sleepScreen.hidden || !pomoScreen.hidden) { if (!e.target.closest?.('.sleep')) e.preventDefault(); return; }
+  if (coveringScreen()) { if (!e.target.closest?.('.sleep')) e.preventDefault(); return; }
   if (e.key === 'Escape') {
     if (!els.quote.hidden) { hideQuote(); return; }
     if (els.settings.open || reportsWin.open || palette.el.open) return; // the window closes itself
