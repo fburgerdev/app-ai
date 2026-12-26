@@ -54,7 +54,7 @@ export function mountPlugins(app, root, log, { checkout, changed = () => {}, set
         try {
           const manifest = file(dir, 'plugin.json');
           if (!manifest) continue;
-          const { id, name, description, apiVersion, toolbar } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+          const { id, name, description, apiVersion, toolbar, sleepSchedule } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
           if (typeof id !== 'string' || !ID.test(id) || typeof name !== 'string' || !name.trim()) throw new Error('plugin.json needs a valid id and name');
           if (apiVersion !== 1) throw new Error('Unsupported plugin API version');
           const browser = file(dir, 'browser.js');
@@ -69,7 +69,7 @@ export function mountPlugins(app, root, log, { checkout, changed = () => {}, set
           plugins.set(id, {
             info: { id, name, repo, revision, description: typeof description === 'string' ? description : '',
               toolbar: toolbar ? { id: toolbar.id, label: toolbar.label, after: typeof toolbar.after === 'string' ? toolbar.after : '' } : null,
-              style: Boolean(style) },
+              style: Boolean(style), ...(id === 'wellbeing' && sleepSchedule === true && { sleepSchedule: true }) },
             browser, style, server: file(dir, 'server.mjs'),
           });
         } catch (error) {

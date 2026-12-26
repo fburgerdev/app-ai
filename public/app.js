@@ -5,6 +5,7 @@ import { renderMarkdown, highlightPlain } from '/markdown.js';
 import { renderDiff } from '/diff.js';
 import { parseMail, serializeMail } from '/mail.js';
 import { createPluginHost } from '/plugins.js';
+import { mountLegacySleep } from '/sleep-legacy.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -3361,7 +3362,7 @@ function openSettings(tab = S.settingsTab) {
   return fillConnections(els.settingsBody, token);
 }
 
-// General: how the app looks on this device, what quick select starts on, and when it sends you to sleep.
+// General: how the app looks on this device and what quick select starts on.
 function fillGeneral(body) {
   const opportunities = h('input', { type: 'checkbox', role: 'switch', checked: S.settings.seekOpportunities !== false, onchange: async (e) => {
     const input = e.target;
@@ -3381,7 +3382,6 @@ function fillGeneral(body) {
     h('p', { class: 'panel-note' }, S.cards.chases
       ? 'Finds inbox replies, outreach and proposals. Due chases and calendar preparation run independently of this switch.'
       : 'Finds inbox replies and work proposals. Calendar preparation runs independently of this switch.'));
-  body.append(...sleepFields());
 }
 
 // The AI used when automatic work starts.
@@ -3869,22 +3869,6 @@ function tierFields() {
   return [h('h3', { class: 'window-head' }, 'Quick select'), box];
 }
 
-function sleepFields() {
-  const sl = S.settings.sleep || { on: true, from: '00:00', to: '08:00' };
-  const save = (patch) => {
-    S.settings = { ...S.settings, sleep: { ...sl, ...patch } };
-    api('PUT', '/api/settings', { sleep: patch }).catch((e) => toast(e.message));
-    checkSleep();
-  };
-  const time = (key) => h('input', { class: 'sleep-time', type: 'time', value: sl[key], 'aria-label': key === 'from' ? 'Sleep from' : 'Sleep until', onchange: (e) => { if (e.target.value) save({ [key]: e.target.value }); } });
-  const on = h('input', { type: 'checkbox', checked: sl.on, onchange: (e) => save({ on: e.target.checked }) });
-  return [
-    h('h3', { class: 'window-head' }, 'Sleep time'),
-    h('p', { class: 'panel-note' }, 'In this time the app shows a go-to-sleep screen instead of the queue. You can get past it, but it comes back every time you open the app again.'),
-    h('div', { class: 'sleep-fields' }, h('label', { class: 'check' }, on, ' On'), ' from ', time('from'), ' to ', time('to')),
-  ];
-}
-
 async function fillQueue(body, token) {
   const state = h('span', { class: 'status' });
   body.append(h('h3', { class: 'window-head' }, 'What the queue has learned ', state),
@@ -4152,7 +4136,7 @@ function paletteCommands() {
     { title: 'Catch-up or Focus', run: () => $('focus-toggle').click() },
     { title: 'Show or hide the inbox', hint: keyHint('inbox'), run: () => setRail(!els.app.classList.contains('rail-open')) },
     { title: 'Layout: pick on the page what to hide', run: () => startArranging() },
-    settingsTab('general', 'General (look, quick select default, sleep time)'), settingsTab('layout', 'Layout (what shows, button order, your own buttons)'), settingsTab('keys', 'Shortcuts'),
+    settingsTab('general', 'General (look, quick select default)'), settingsTab('layout', 'Layout (what shows, button order, your own buttons)'), settingsTab('keys', 'Shortcuts'),
     settingsTab('queue', 'Queue'), settingsTab('plugins', 'Plugins'), settingsTab('connections', 'Connections'), settingsTab('stats', 'Stats'), settingsTab('system', 'System'),
   ].filter(Boolean);
 }
@@ -4257,79 +4241,7 @@ palette.el.addEventListener('click', (e) => { if (e.target === palette.el) palet
 palette.el.addEventListener('close', () => { if (!els.composer.hidden && !document.querySelector('dialog[open]')) focusInput(); });
 $('open-search').addEventListener('click', () => togglePalette());
 
-// ---------- sleep time ----------
-//
-// Between the sleep hours the app covers itself with a go-to-sleep screen. Getting past it
-// lasts only as long as this window stays open: opening the app again, or coming back to it
-// after a while away, brings the screen back.
-
-const minutesOf = (hhmm) => { const [a, b] = hhmm.split(':').map(Number); return a * 60 + b; };
-// The last sleep hours are kept here, so the screen is up before anything is loaded and
-// the app is never seen for a moment first.
-const SLEEP_SAVED = 'app-ai-sleep';
-// Until when the screen was waved away. Kept for this window only (sessionStorage), so a
-// reload the app does by itself (after updating) does not bring it back; opening the app
-// again does.
-// No way past the screen (Florian, 01-12-2026: the "Let me in anyway" button went, to
-// make the sleep time hold); only Settings → General changes the hours.
-function sleepWindow(now = new Date()) {
-  let sl = S.settings?.sleep;
-  if (!sl) { try { sl = JSON.parse(localStorage.getItem(SLEEP_SAVED) || 'null'); } catch { sl = null; } }
-  if (!sl?.on) return null;
-  const from = minutesOf(sl.from);
-  const to = minutesOf(sl.to);
-  const m = now.getHours() * 60 + now.getMinutes();
-  const inside = from < to ? m >= from && m < to : from > to ? m >= from || m < to : false;
-  if (!inside) return null;
-  const end = new Date(now);
-  end.setHours(Math.floor(to / 60), to % 60, 0, 0);
-  if (end <= now) end.setDate(end.getDate() + 1);
-  return { until: sl.to, end: end.getTime() };
-}
-
-const sleepScreen = h('div', { class: 'sleep', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Time to sleep' });
-document.body.append(sleepScreen);
 const coveringScreen = () => document.querySelector('.sleep[aria-modal="true"]:not([hidden])');
-checkSleepEarly();
-
-// Before anything is loaded: the hours from the last visit decide whether the screen is
-// up straight away. Whatever the app then says replaces it.
-function checkSleepEarly() {
-  if (sleepWindow()) { checkSleep(); return; }
-  // Nothing remembered yet: wait for the app's own answer rather than show the queue
-  // and cover it a moment later.
-  if (localStorage.getItem(SLEEP_SAVED)) document.body.classList.remove('is-booting');
-  setTimeout(() => document.body.classList.remove('is-booting'), 3000);
-}
-
-function checkSleep() {
-  if (S.settings?.sleep) { try { localStorage.setItem(SLEEP_SAVED, JSON.stringify(S.settings.sleep)); } catch { /* fine */ } }
-  const w = sleepWindow();
-  const show = Boolean(w);
-  if (!show) {
-    if (!sleepScreen.hidden) { sleepScreen.hidden = true; document.body.classList.remove('is-asleep'); }
-    document.body.classList.remove('is-booting');
-    return;
-  }
-  const now = new Date();
-  sleepScreen.replaceChildren(h('div', { class: 'sleep-inner' },
-    h('div', { class: 'sleep-moon', 'aria-hidden': 'true' }),
-    h('h1', { class: 'sleep-title' }, 'Time to sleep.'),
-    h('p', { class: 'sleep-text' }, `It is ${clock(now.getTime())}. Everything here is still here at ${w.until}, and the queue keeps until then.`),
-  ));
-  document.body.classList.remove('is-booting');
-  if (sleepScreen.hidden) {
-    sleepScreen.hidden = false;
-    document.body.classList.add('is-asleep');
-    // At the very start the pickers do not exist yet (closePickers is defined further
-    // down): calling it then stopped the whole page, 17-11-2026.
-    try { closePickers(); } catch { /* nothing open yet */ }
-    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
-  }
-}
-
-setInterval(checkSleep, 30 * 1000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSleep(); });
 
 
 // ---------- the status line: which computer, and whether the laptop can sleep ----------
@@ -5098,7 +5010,14 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Alt' && (e.ctrlKey || e.metaKey || e.shiftKey) && altHold) altHold.other = true;
-  if (coveringScreen()) { if (!e.target.closest?.('.sleep')) e.preventDefault(); return; }
+  const screen = coveringScreen();
+  if (screen) {
+    if (e.target.closest?.('.sleep') !== screen && !e.target.closest?.('#settings')) {
+      e.preventDefault();
+      if (e.key === 'Tab') screen.querySelector('button')?.focus();
+    }
+    return;
+  }
   if (e.key === 'Escape') {
     if (!els.quote.hidden) { hideQuote(); return; }
     if (els.settings.open || reportsWin.open || palette.el.open) return; // the window closes itself
@@ -5384,7 +5303,7 @@ function connect(started = false) {
   on('state', (s) => {
     const arranged = JSON.stringify([S.settings.order, S.settings.keys, S.settings.replies]);
     S.settings = { ...S.settings, ...s };
-    applyParts(); applyCustom(); renderSettings(); renderFocus(); renderRail(); renderTree(); checkSleep(); refreshPlugins();
+    applyParts(); applyCustom(); renderSettings(); renderFocus(); renderRail(); renderTree(); refreshPlugins();
     // Arranged on another device: the thread's header follows (unless he is naming the thread).
     if (arranged !== JSON.stringify([s.order, s.keys, s.replies]) && !document.activeElement?.classList.contains('thread-title')) renderHead();
   });
@@ -5472,7 +5391,6 @@ async function load() {
   setPluginCatalog(state.plugins);
   applyParts();
   applyCustom();
-  checkSleep();
   refreshPlugins();
   navigator.clearAppBadge?.().catch(() => {}); // the old count, from before it was taken off
   S.queue = state.queue;
@@ -5489,6 +5407,9 @@ async function load() {
 let draftsLoaded = false;
 
 function boot() {
+  // The retired browser cache must never decide whether to cover the queue.
+  try { localStorage.removeItem('app-ai-sleep'); } catch { /* storage unavailable */ }
+  setTimeout(revealShell, 3000);
   els.messages.replaceChildren(h('div', { class: 'empty' }, h('p', { class: 'empty-sub' }, 'Connecting to the app…')));
   connLost();
   api('POST', '/api/update/refresh', {}).catch(() => {});
@@ -5542,6 +5463,42 @@ function setPluginToolbarLinks(id, links) {
 }
 
 const savedPlugin = (id) => Object.hasOwn(S.settings.plugins || {}, id) ? S.settings.plugins[id] : undefined;
+const wellbeingInfo = () => pluginCatalog.entries.find(({ id }) => id === 'wellbeing');
+const revealShell = () => document.body.classList.remove('is-booting');
+let legacySleep;
+
+const sleepSchedule = {
+  read: () => S.settings.sleep && { ...S.settings.sleep },
+  async save({ on, from, to }) {
+    const previous = S.settings.sleep;
+    const { sleep } = await api('PUT', '/api/settings', { sleep: { on, from, to } });
+    if (S.settings.sleep === previous) {
+      S.settings.sleep = sleep;
+      renderFocus();
+      refreshPlugins();
+    }
+  },
+  openSettings() {
+    openSettings('plugins');
+    els.settingsBody.querySelector('[data-plugin-id="wellbeing"]')?.scrollIntoView({ block: 'center' });
+  },
+  show(screen, visible) {
+    if (screen.hidden === !visible) return;
+    screen.hidden = !visible;
+    document.querySelector('.shell').inert = visible;
+    if (!visible) return;
+    endAlt(false);
+    if (arranging) stopArranging();
+    if (reportsWin.open) reportsWin.close();
+    if (palette.el.open) palette.el.close();
+    hideQuote();
+    closePickers();
+    if (!els.settings.open) screen.querySelector('button').focus();
+  },
+};
+
+els.settings.addEventListener('close', () => coveringScreen()?.querySelector('.sleep-settings')?.focus());
+
 async function changePlugin(id, patch) {
   const previous = savedPlugin(id);
   const { plugin } = await api('PUT', `/api/plugins/${id}`, patch);
@@ -5553,27 +5510,45 @@ async function changePlugin(id, patch) {
 }
 
 const pluginHost = createPluginHost({
-  context: { h, svg, clock, toast, closePickers, canCover: () => sleepScreen.hidden,
+  context: { h, svg, clock, toast, closePickers, canCover: () => !document.querySelector('.sleep-night:not([hidden])'),
     arrangeToolbar: applyOrder, setToolbarLinks: setPluginToolbarLinks,
     readLocal: (route) => api('GET', route) },
   request: changePlugin,
   reportError: (error) => toast(error.message),
+  sleepSchedule,
   settingsChanged: (id) => {
+    if (id === 'wellbeing' && !pluginHost.startingSleepScreen) revealShell();
     const body = els.settingsBody.querySelector(`[data-plugin-settings="${id}"]`);
     if (body && S.settingsTab === 'plugins' && els.settings.open) {
       body.replaceChildren();
-      pluginHost.fillSettings(id, body);
+      fillPluginSettings(id, body);
     }
   },
 });
 
 function refreshPlugins() {
+  const wellbeing = wellbeingInfo();
+  const useLegacySleep = wellbeing && !wellbeing.sleepSchedule;
+  if (!useLegacySleep && legacySleep) {
+    legacySleep.dispose();
+    legacySleep = undefined;
+  }
   pluginHost.refresh(pluginCatalog.entries, S.settings.plugins);
+  if (useLegacySleep) {
+    legacySleep ||= mountLegacySleep({ h, clock, toast, sleepSchedule });
+    legacySleep.update();
+  }
+  if (!pluginHost.startingSleepScreen) revealShell();
   if (els.settings.open && S.settingsTab === 'plugins') {
     for (const toggle of els.settingsBody.querySelectorAll('[data-plugin-id]')) {
       toggle.checked = savedPlugin(toggle.dataset.pluginId)?.enabled === true;
     }
   }
+}
+
+function fillPluginSettings(id, body) {
+  pluginHost.fillSettings(id, body);
+  if (id === 'wellbeing') legacySleep?.settings(body);
 }
 
 function fillPlugins(body) {
@@ -5618,7 +5593,7 @@ function fillPlugins(body) {
     if (description) body.append(h('p', { class: 'panel-note' }, description));
     const settings = h('div', { 'data-plugin-settings': id });
     body.append(settings);
-    pluginHost.fillSettings(id, settings);
+    fillPluginSettings(id, settings);
   }
 }
 
