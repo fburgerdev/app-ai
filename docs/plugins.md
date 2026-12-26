@@ -32,6 +32,12 @@ Install your personal library and turn on **Brain filing** to use **Update brain
 
 The plugin runs the filing and note shortening steps and supplies the action rules and instructions for answering the update's questions. The host collects the inputs, controls writes and exports, and maintains progress across restarts and handover. The workflow requires the existing writable Brain connection. A vault connected only for context stays read-only.
 
+## Brain outline
+
+Update the personal library to get **Brain outline**. It supplies the existing Brain layout, including the project index, areas, People, Someday and Next Actions. Writable Brain connections adopt it when it first appears. Its switch follows handover. Turning it off leaves note browsing and **Brain filing** available. Waking and deferring actions use both plugins.
+
+The Next Actions and Someday labels are generated in English, with up to four words. The underlying text stays available in the vault.
+
 ## Plugin files
 
 - `plugin.json` declares a stable `id`, a `name`, `apiVersion: 1` and an optional `description`. An optional `toolbar` object declares its button's `id`, `label` and the existing button ID to place it `after`. Use stable IDs for both the plugin and its button.

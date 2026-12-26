@@ -52,6 +52,7 @@ import { MAX_OWN_PINS, isOwnPin } from './pings.js';
 import { mountPlugins } from './plugins.js';
 import { libraryCheckouts } from './plugin-libraries.js';
 import { VAULT_PLUGIN, legacyVault, vaultProfile } from './vault-context.js';
+import { OUTLINE_PLUGIN, initOutline, outline, selectOutline } from './brain-outline.js';
 
 const config = loadConfig();
 let plugins;
@@ -76,6 +77,7 @@ secrets.initSecrets(brain.vaultEnabled() ? config : { ...config, brainDir: '', s
 repos.initRepos(config);
 runner.initRunner(config);
 extraction.initExtraction(config, () => plugins?.backend(extraction.FILING_PLUGIN)?.filing);
+initOutline(() => selectOutline(getState().plugins[OUTLINE_PLUGIN], plugins?.backend(OUTLINE_PLUGIN)?.outline));
 google.initGoogle(config);
 initReads(config);
 speech.initSpeech(config);
@@ -436,10 +438,21 @@ async function syncFiling() {
   store.events.emit('brain', extraction.extractionStatus());
 }
 
+async function syncOutline() {
+  const saved = getState().plugins;
+  const installed = plugins.catalog().entries.some(entry => entry.id === OUTLINE_PLUGIN);
+  if (installed && configuredVault.brainRepo && !Object.hasOwn(saved, OUTLINE_PLUGIN)) {
+    setState({ plugins: { ...saved, [OUTLINE_PLUGIN]: { enabled: true } } });
+  }
+  await plugins.prepareBackend(OUTLINE_PLUGIN);
+  store.events.emit('brain', extraction.extractionStatus());
+}
+
 plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'plugins'), log, {
   checkout: libraryCheckouts(path.join(DATA_DIR, 'plugin-checkouts')),
   changed: async (catalog) => {
     await syncVault();
+    await syncOutline();
     await syncFiling();
     store.events.emit('plugin-catalog', catalog);
     if (!link.isRemote()) void refreshCompanions();
@@ -447,6 +460,7 @@ plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'p
   settingsChanged: (id) => {
     if (id === VAULT_PLUGIN) return syncVault();
     if (id === extraction.FILING_PLUGIN) return syncFiling();
+    if (id === OUTLINE_PLUGIN) return syncOutline();
   },
 });
 datasync.onReload(plugins.reconcile);
@@ -862,6 +876,7 @@ store.events.on('thread-deleted', ({ id }) => { try { drafts.dropDraft(id); } ca
 // a line in Next Actions.md and deletes it. Text sent along is kept as where he left off.
 app.post('/api/threads/:id/defer', (req, res) => {
   if (!brain.vaultWritable()) return res.status(409).json({ error: 'Defer needs a writable vault with a Next Actions list.' });
+  if (!outline()) return res.status(409).json({ error: 'Enable Brain outline before deferring a thread.' });
   if (!extraction.filingAvailable()) return res.status(409).json({ error: 'Enable Brain filing before deferring a thread.' });
   const thread = need(req, res);
   if (!thread) return;
@@ -940,6 +955,7 @@ app.post('/api/events/:id/open', (req, res) => {
   try { res.json({ thread: events.openNow(req.params.id) }); } catch (err) { res.status(404).json({ error: err.message }); }
 });
 app.post('/api/next-actions/wake', (req, res) => {
+  if (!outline()) return res.status(409).json({ error: 'Enable Brain outline before waking a Next Action.' });
   if (!extraction.filingAvailable()) return res.status(409).json({ error: 'Enable Brain filing before waking a Next Action.' });
   try { res.json({ thread: nextActions.wake({ project: String(req.body?.project || ''), text: String(req.body?.text || '') }) }); } catch (err) { res.status(409).json({ error: err.message }); }
 });

@@ -23,6 +23,9 @@ test('an installed Brain connection survives upgrade and can be turned off and o
   fs.writeFileSync(path.join(source, 'Reference.md'), 'Notes from outside the app');
   fs.mkdirSync(path.join(source, 'Core', 'Projects'), { recursive: true });
   fs.writeFileSync(path.join(source, 'Core', 'Projects', 'Projects Index.md'), '## Active\n- [[Example project]]\n');
+  fs.mkdirSync(path.join(source, 'Core', 'Planning'), { recursive: true });
+  fs.writeFileSync(path.join(source, 'Core', 'Planning', 'Index.md'), '## Active\n- [[Custom project]]\n');
+  fs.writeFileSync(path.join(source, 'Core', 'Planning', 'Actions.md'), '## Custom project\n- [ ] Call the office\n');
   git(source, 'add', '.');
   git(source, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'Add note');
   git(source, 'branch', 'context');
@@ -79,10 +82,39 @@ test('an installed Brain connection survives upgrade and can be turned off and o
   assert.deepEqual(await (await get('/api/projects')).json(), tree);
   await put({ enabled: true }, 'brain-filing');
 
+  const outlineDir = path.join(libraries, 'test', 'brain-outline');
+  fs.mkdirSync(outlineDir, { recursive: true });
+  fs.writeFileSync(path.join(outlineDir, 'plugin.json'), JSON.stringify({ id: 'brain-outline', name: 'Brain outline', apiVersion: 1 }));
+  fs.writeFileSync(path.join(outlineDir, 'browser.js'), 'export function mount() {}');
+  const outline = { projectIndex: 'Planning/Index.md', actions: 'Planning/Actions.md', projects: 'Planning', areas: 'Areas', wakePrompt: 'Prepare {{text}}' };
+  fs.writeFileSync(path.join(outlineDir, 'server.mjs'), 'export const outline = ' + JSON.stringify(outline));
+  const rescan = () => fetch(url + '/api/plugin-libraries', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repo: 'example/library', action: 'retry' }),
+  });
+  assert.equal((await rescan()).status, 200);
+  assert.equal((await state()).settings.plugins['brain-outline'].enabled, true);
+  const groups = async () => (await (await get('/api/projects')).json()).groups;
+  assert.equal((await groups())[0].projects[0].name, 'Custom project');
+  const actions = async () => (await (await get('/api/next-actions')).json()).actions;
+  assert.equal((await actions())[0].path, 'Core/Planning/Actions.md');
+  await put({ enabled: false }, 'brain-outline');
+  assert.equal((await state()).brain.outline, false);
+  assert.equal((await state()).brain.available, true);
+  assert.deepEqual(await groups(), []);
+  assert.deepEqual(await actions(), []);
+  assert.equal((await note()).status, 200);
+  assert.equal((await rescan()).status, 200);
+  assert.equal((await state()).settings.plugins['brain-outline'].enabled, false);
+  await put({ enabled: true }, 'brain-outline');
+  assert.equal((await state()).brain.outline, true);
+  assert.equal((await actions())[0].show, 'Call the office');
+
   await put({ action: 'save', value: { repo: 'example/vault', branch: 'context', preload: ['Reference.md'] } });
   await until(async () => (await state()).brain.brain.ready, 'plugin clone ready');
   assert.equal((await state()).config.vaultWritable, false);
   assert.equal((await state()).brain.available, false);
+  assert.equal((await state()).brain.outline, false);
   assert.equal((await (await note()).json()).text, 'Notes from outside the app');
   const post = (route, value) => fetch(url + route, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),

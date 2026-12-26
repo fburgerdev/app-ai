@@ -18,10 +18,14 @@ import * as brain from './brain.js';
 import * as store from './store.js';
 import * as runner from './runner.js';
 import { isKnownProject } from './projects.js';
-import { readPrompt } from './util.js';
-import { nextActionLabels, shortAction } from './labels.js';
+import { renderPrompt } from './util.js';
+import { nextActionLabels } from './labels.js';
+import { outline, outlinePath } from './brain-outline.js';
 
-const actionsFile = () => brain.corePath('Next Actions.md');
+const actionsFile = () => outlinePath('actions');
+export function filingPath(thread) {
+  return (thread.nextAction?.removed ? '' : thread.nextAction?.path) || thread.deferredTo || actionsFile() || brain.corePath('Next Actions.md');
+}
 const unlink = (s) => s.replace(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g, '$1');
 
 export function parse(text) {
@@ -36,30 +40,33 @@ export function parse(text) {
   return out;
 }
 
-const awake = () => store.listThreads().filter((t) => t.nextAction && !t.nextAction.removed);
+const awake = (path) => store.listThreads().filter((t) => t.nextAction && !t.nextAction.removed && (!t.nextAction.path || t.nextAction.path === path));
 const keyOf = ({ project, text }) => JSON.stringify([project || '', text]);
 
 export function list() {
-  const file = brain.readVaultFile(actionsFile());
-  const woken = new Set(awake().map((t) => keyOf(t.nextAction)));
+  const path = actionsFile();
+  if (!path) return { actions: [], deferred: [] };
+  const file = brain.readVaultFile(path);
+  const woken = new Set(awake(path).map((t) => keyOf(t.nextAction)));
   const lines = file ? parse(fs.readFileSync(file.full, 'utf8')).filter((l) => !woken.has(keyOf(l))) : [];
   nextActionLabels.missing(lines.map((l) => l.show));
   return {
-    actions: lines.map((l) => ({ ...l, label: nextActionLabels.read(l.show) || shortAction(l.show) })),
+    actions: lines.map((l) => ({ ...l, path, label: nextActionLabels.read(l.show) || 'View next action' })),
     // Put to sleep, waiting for the brain update to write their line.
     deferred: store.listThreads().filter((t) => t.deferred && !t.archived).map((t) => ({ id: t.id, title: t.title, project: t.project || '' })),
   };
 }
 
 export function wake({ project, text }) {
-  const file = brain.readVaultFile(actionsFile());
+  const path = actionsFile();
+  const file = path && brain.readVaultFile(path);
   const key = keyOf({ project, text });
   const line = file && parse(fs.readFileSync(file.full, 'utf8')).find((l) => keyOf(l) === key);
   if (!line) throw new Error('That line is not in Next Actions any more.');
-  if (awake().some((t) => keyOf(t.nextAction) === key)) throw new Error('That one is already awake.');
+  if (awake(path).some((t) => keyOf(t.nextAction) === key)) throw new Error('That one is already awake.');
   const thread = store.createThread({ title: line.show.slice(0, 100), kind: 'next-action', project: isKnownProject(line.project) ? line.project : '' });
-  store.updateThread(thread.id, { nextAction: { text: line.text, project: line.project, wokenAt: Date.now(), removed: false }, projectGuessed: true });
-  runner.sendMessage(thread.id, readPrompt('next-action.md', { text: line.show, project: line.project || 'no project' }), { auto: true });
+  store.updateThread(thread.id, { nextAction: { text: line.text, project: line.project, path, wokenAt: Date.now(), removed: false }, projectGuessed: true });
+  runner.sendMessage(thread.id, renderPrompt(outline().wakePrompt, { text: line.show, project: line.project || 'no project', path }), { auto: true });
   return store.getThread(thread.id);
 }
 
@@ -68,7 +75,7 @@ export function defer(threadId, note = '') {
   if (!thread) throw new Error('No such thread');
   if (thread.state === 'working') throw new Error('The assistant is still working on this thread.');
   if (note.trim()) store.appendMessage(threadId, { role: 'user', text: note.trim(), unanswered: true });
-  return store.updateThread(threadId, { state: 'done', doneAt: Date.now(), deferred: true, deferredAt: Date.now(), archived: false, error: '', activity: '' });
+  return store.updateThread(threadId, { state: 'done', doneAt: Date.now(), deferred: true, deferredAt: Date.now(), deferredTo: actionsFile(), archived: false, error: '', activity: '' });
 }
 
 // After a brain update that saw these threads: woken lines are out of the file, and

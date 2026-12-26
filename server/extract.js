@@ -42,6 +42,7 @@ import { openMailConversations, readCardLog } from './cards.js';
 import { saveNow } from './datasync.js';
 import { getState, readPad, setState, writePad } from './state.js';
 import * as nextActions from './nextactions.js';
+import { outline } from './brain-outline.js';
 import { exportThreads } from './threadexport.js';
 import { exportWorkFiles } from './workfiles.js';
 import { overLimit } from './notelimits.js';
@@ -155,6 +156,7 @@ export function extractionStatus() {
   const state = getState();
   return {
     available: filingAvailable(),
+    outline: Boolean(outline()),
     running: Boolean(current),
     mailOnly: Boolean(current?.mailOnly),
     step: current?.step || '',
@@ -262,7 +264,7 @@ async function writeThreads(dir, changed, policy) {
       `Started: ${dateTimeDMY(thread.createdAt)}`,
       `Project or area: ${thread.project || 'none named'}`,
       `Closed by Florian: ${thread.state === 'done' ? 'yes' : 'no, still open'}`,
-      ...policy.actionNotes(thread, brain.corePath('Next Actions.md'), dateTimeDMY),
+      ...policy.actionNotes(thread, nextActions.filingPath(thread), dateTimeDMY),
       ...(thread.spunFrom ? [`Spin-off: Florian spun this thread off from the thread "${thread.spunTitle}". Its first ${thread.spunAt} messages are a copy of that thread and are filed from there.`] : []),
       '',
       '## Files the assistant made in this thread',
