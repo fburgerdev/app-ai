@@ -114,6 +114,7 @@ export function projectTree() {
 // Every note in Core/Areas is an area, whether or not the Projects Index has a heading
 // for it: one that is missing there is added, without projects, so it is never hidden.
 function areaFiles() {
+  if (!brain.vaultEnabled()) return [];
   try {
     return fs.readdirSync(path.join(brain.brainDir() || '', brain.corePath('Areas'))).filter((n) => n.endsWith('.md')).map((n) => n.slice(0, -3));
   } catch { return []; }
@@ -134,6 +135,7 @@ const ddmmyyyy = (s) => { const m = /(\d{2})-(\d{2})-(\d{4})/.exec(s || ''); ret
 
 let peopleCache = { head: null, list: [] };
 export function peopleList() {
+  if (!brain.vaultEnabled()) return [];
   const head = brain.brainStatus().head;
   if (peopleCache.head === head && head) return peopleCache.list;
   const dir = path.join(brain.brainDir() || '', brain.corePath('People'));
@@ -285,7 +287,7 @@ export function repoOf(name) {
 
 // A project or area from the index; also a person, or Someday, which threads can be on too.
 export function isKnownProject(name) {
-  if (!name) return false;
+  if (!name || !brain.vaultEnabled()) return false;
   if (name === 'Someday' || peopleList().some((p) => p.name === name)) return true;
   const file = indexFile();
   if (!file) return false;

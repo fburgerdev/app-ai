@@ -103,7 +103,8 @@ function applyParts() {
   const hidden = hiddenParts();
   partStyle.textContent = partCss(hidden);
   try { localStorage.setItem(HIDDEN_SAVED, JSON.stringify([...hidden])); } catch { /* private mode */ }
-  els.app.classList.toggle('no-tree', hidden.has('tree'));
+  els.app.classList.toggle('no-tree', !hasVault() || hidden.has('tree'));
+  els.app.classList.toggle('vault-off', !hasVault());
 }
 async function setPart(key, show) {
   const hidden = hiddenParts();
@@ -529,7 +530,7 @@ function railItem(t) {
   // Cut off by a restart of the app: no error of the turn, and it carries on by itself.
   else if (t.state === 'ready' && t.interrupted) sub = 'Restarted mid-turn · carries on by itself';
   else if (t.state === 'ready') sub = t.error ? 'Stopped with an error' : `waiting ${ago(t.queuedAt)}`;
-  else sub = isUnfiled(t) ? 'not in the brain yet' : 'in the brain, archived with the next update';
+  else sub = !hasVault() ? 'closed' : isUnfiled(t) ? 'not in the brain yet' : 'in the brain, archived with the next update';
   const label = kindLabel(t);
   // A lead with a stack in the works shows as a stack of cards, with how far it is.
   const stack = t.stack && t.stack.state !== 'merged' ? stackCount(t) : null;
@@ -1088,7 +1089,7 @@ function markSlide() { els.tree.querySelectorAll('.slide-tab').forEach((b, i) =>
 
 // The right bar is there on a wide window, unless he switched it off; then the outline
 // is under "Brain" in the inbox drawer, as on a narrower window.
-const treeShown = () => wide.matches && !partHidden('tree');
+const treeShown = () => hasVault() && wide.matches && !partHidden('tree');
 
 function renderTree(force = false) {
   if (drag?.active && !force) { drag.stale = true; return; }
@@ -1118,7 +1119,7 @@ function drawerTree() {
 }
 function renderFolders() {
   if (drag?.active) { drag.stale = true; return; }
-  const has = !treeShown();
+  const has = hasVault() && !treeShown();
   els.paneFolders.hidden = !has;
   if (!has) {
     els.paneFolders.replaceChildren();
@@ -1406,6 +1407,7 @@ document.addEventListener('touchmove', (e) => { if (drag?.active) e.preventDefau
 document.addEventListener('contextmenu', (e) => { if (drag) e.preventDefault(); });
 
 const loadProjects = debounce(async () => {
+  if (!hasVault()) return;
   try {
     [S.projects, S.next] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/next-actions').catch(() => null)]);
     renderTree();
@@ -1426,6 +1428,12 @@ function setTab(tab, smooth = true) {
 // ---------- the brain footer ----------
 
 function renderBrain() {
+  if (!hasVault()) {
+    els.brain.replaceChildren();
+    els.brain.hidden = true;
+    return;
+  }
+  els.brain.hidden = false;
   const b = S.brain;
   if (!b) return;
   const rows = [];
@@ -1488,6 +1496,7 @@ function setBrain(status) {
 }
 
 async function updateBrain(only = '') {
+  if (!hasVault()) return;
   try {
     const provider = chatProvider();
     const out = await api('POST', '/api/brain/extract', { only, provider: S.settings.followChat ? provider : undefined });
@@ -2102,7 +2111,7 @@ function renderComposer() {
   els.send.dataset.verb = verb;
   els.send.textContent = verb;
   renderSettings();
-  els.defer.hidden = !t || t.state === 'done';
+  els.defer.hidden = !hasVault() || !t || t.state === 'done';
   if (armedDefer && armedDefer !== t?.id) disarmDefer();
   renderDoneButton();
   renderAttached();
@@ -4046,7 +4055,7 @@ function paletteCommands() {
     { title: 'New thread', hint: keyHint('new'), run: () => openNew() },
     t?.state === 'ready' ? { title: 'Requeue this thread', hint: keyHint('requeue'), run: requeue } : null,
     t?.state === 'ready' && t.kind !== 'card' ? { title: 'Done: close this thread', hint: keyHint('done'), run: markDone } : null,
-    { title: 'Update the brain', hint: keyHint('brain'), run: () => updateBrain() },
+    hasVault() ? { title: 'Update the brain', hint: keyHint('brain'), run: () => updateBrain() } : null,
     { title: 'Daily reports', run: () => $('open-reports').click() },
     { title: 'Catch-up or Focus', run: () => $('focus-toggle').click() },
     { title: 'Show or hide the inbox', hint: keyHint('inbox'), run: () => setRail(!els.app.classList.contains('rail-open')) },
@@ -4124,7 +4133,7 @@ const searchSoon = debounce(async () => {
 }, 220);
 function togglePalette() {
   if (palette.el.open) { palette.el.close(); return; }
-  if (!sleepScreen.hidden || !pomoScreen.hidden) return;
+  if (coveringScreen()) return;
   if (els.settings.open) els.settings.close();
   palette.input.value = '';
   palette.at = 0;
@@ -4189,6 +4198,7 @@ function sleepWindow(now = new Date()) {
 
 const sleepScreen = h('div', { class: 'sleep', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Time to sleep' });
 document.body.append(sleepScreen);
+const coveringScreen = () => document.querySelector('.sleep[aria-modal="true"]:not([hidden])');
 checkSleepEarly();
 
 // Before anything is loaded: the hours from the last visit decide whether the screen is
@@ -4975,7 +4985,7 @@ function endAlt(act) {
   els.app.classList.remove('alt-held');
   if (held.shown && !els.rail.matches(':hover')) setRail(false);
   if (!act || held.other || !altSettings().alone || document.querySelector('dialog[open]')) return;
-  if (!sleepScreen.hidden || !pomoScreen.hidden) return;
+  if (coveringScreen()) return;
   const first = inbox()[0];
   if (first && first.id !== S.current) openThread(first.id, { byQueue: true });
 }
@@ -4985,7 +4995,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Alt' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.repeat && !altHold) {
     const held = { other: false, shown: false, timer: 0 };
     altHold = held;
-    if (!sleepScreen.hidden || !pomoScreen.hidden || document.querySelector('dialog[open]')) { held.other = true; return; }
+    if (coveringScreen() || document.querySelector('dialog[open]')) { held.other = true; return; }
     held.timer = setTimeout(() => {
       if (altHold !== held) return;
       els.app.classList.add('alt-held');
@@ -4995,7 +5005,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Alt' && (e.ctrlKey || e.metaKey || e.shiftKey) && altHold) altHold.other = true;
-  if (!sleepScreen.hidden || !pomoScreen.hidden) { if (!e.target.closest?.('.sleep')) e.preventDefault(); return; }
+  if (coveringScreen()) { if (!e.target.closest?.('.sleep')) e.preventDefault(); return; }
   if (e.key === 'Escape') {
     if (!els.quote.hidden) { hideQuote(); return; }
     if (els.settings.open || reportsWin.open || palette.el.open) return; // the window closes itself

@@ -31,11 +31,15 @@ export function initBrain(cfg) {
   config = cfg;
 }
 
+// Runtime config always has a repo string. Direct callers can supply a local
+// vault directory for read-only inspection without a remote.
+export const vaultEnabled = () => config?.brainRepo !== '';
+
 export function brainStatus() {
-  return { ...status, writing: Boolean(writer) };
+  return { ...status, enabled: vaultEnabled(), writing: Boolean(writer) };
 }
 
-export const brainDir = () => config.brainDir;
+export const brainDir = () => vaultEnabled() ? config?.brainDir : '';
 
 // The vault's folders. `Core/` holds the dense, current facts that are read by default
 // (it was called `Brain/` until 17-11-2026; a clone that still has the old folder keeps
@@ -44,7 +48,7 @@ export const brainDir = () => config.brainDir;
 export const THREADS_FOLDER = 'Threads';
 export const ARCHIVE_FOLDER = 'Archive';
 export function coreName() {
-  const dir = config?.brainDir;
+  const dir = brainDir();
   if (dir && !fs.existsSync(path.join(dir, 'Core')) && fs.existsSync(path.join(dir, 'Brain'))) return 'Brain';
   return 'Core';
 }
@@ -75,6 +79,7 @@ async function applyHiddenPaths() {
 }
 
 export function ensureClone() {
+  if (!vaultEnabled()) return Promise.resolve(brainStatus());
   return serial(async () => {
     try {
       if (!fs.existsSync(path.join(config.brainDir, '.git'))) {
@@ -109,6 +114,7 @@ let onRetried = null; // tells the page when a quiet retry got through
 export const onBrainRetried = (fn) => { onRetried = fn; };
 
 export function refresh({ force = false } = {}) {
+  if (!vaultEnabled()) return Promise.resolve(brainStatus());
   return serial(async () => {
     if (!status.ready || writer) return brainStatus();
     if (!force && Date.now() - lastRefresh < 60_000) return brainStatus();
@@ -313,6 +319,7 @@ function insideVault(rel) {
 }
 
 export function readVaultFile(rel) {
+  if (!vaultEnabled()) return null;
   const full = insideVault(rel);
   if (!full || !fs.existsSync(full) || !fs.statSync(full).isFile()) return null;
   return { path: path.relative(config.brainDir, full).split(path.sep).join('/'), full };
@@ -363,7 +370,7 @@ function indexNotes() {
 // Resolves an Obsidian link target ("Next Actions" or a path)
 // to a file in the vault, the way Obsidian does: by file name, wherever it sits.
 export function resolveWikilink(target) {
-  if (!status.ready) return null;
+  if (!vaultEnabled() || !status.ready) return null;
   const clean = target.split('#')[0].split('|')[0].trim();
   if (!clean) return null;
   for (const candidate of [clean, `${clean}.md`]) {
@@ -392,6 +399,7 @@ export function resolveWikilink(target) {
 
 // The vault files that go into every thread's instructions.
 export function readPreload() {
+  if (!vaultEnabled()) return [];
   const out = [];
   for (const rel of config.preload || []) {
     const current = rel.replace(/^(?:Claude|Agent)\//, () => vaultRulesFolder(config.brainDir) + '/');
