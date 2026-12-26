@@ -748,7 +748,7 @@ async function wakeAction(action, button) {
 function nextActionRow(a, nested = false) {
   const armed = armedWake === actionKey(a);
   const sub = armed ? 'Click + again to start it' : nested ? '' : a.project;
-  return h('div', { class: `out${armed ? ' is-armed' : ''}` },
+  return h('div', { class: `out${armed ? ' is-armed' : ''}`, dataset: { brainRow: `action:${actionKey(a)}` } },
     h('button', { class: 'out-row', type: 'button', title: `${a.show}\n${a.project || 'No project'}\nAsleep in Next Actions. Click to read it; + wakes it into a thread that opens with a brief.`, onclick: () => openPanel({ kind: 'note', link: 'Next Actions' }) },
       h('span', { class: 'out-main' }, h('span', { class: 'out-name' }, a.label), sub ? h('span', { class: 'out-sub' }, sub) : null)),
     h('button', { class: 'out-plus', type: 'button', title: armed ? 'Click again to start it' : 'Wake it: a thread in the inbox, opening with a brief', 'aria-label': armed ? `Start ${a.label}` : `Wake ${a.label}`, onclick: (e) => wakeAction(a, e.currentTarget) }, armed ? '→' : '+'));
@@ -763,7 +763,7 @@ function nextNodes(asleep, withHead = false) {
     withHead ? h('div', { class: 'tree-head', dataset: { part: 'tree-next' } }, h('span', { class: 'tree-label' }, 'Next actions'), h('span', { class: 'tree-n' }, String(n))) : null,
     asleep.length ? h('div', { class: 'out-list', dataset: { part: 'tree-next' } }, ...asleep.map((a) => nextActionRow(a))) : null,
     deferred.length ? h('div', { class: 'tree-head', dataset: { part: 'tree-next' }, title: 'Deferred threads. The next brain update writes them into Next Actions and deletes the thread. Reply in one to wake it again.' }, h('span', { class: 'tree-label' }, 'Deferred'), h('span', { class: 'tree-n' }, String(deferred.length))) : null,
-    deferred.length ? h('div', { class: 'out-list', dataset: { part: 'tree-next' } }, ...deferred.map((d) => h('div', { class: `out is-grey${d.id === S.current ? ' is-here' : ''}`, dataset: { id: d.id } },
+    deferred.length ? h('div', { class: 'out-list', dataset: { part: 'tree-next' } }, ...deferred.map((d) => h('div', { class: `out is-grey${d.id === S.current ? ' is-here' : ''}`, dataset: { id: d.id, brainRow: `deferred:${d.id}` } },
       h('button', { class: 'out-row', type: 'button', title: `${d.title}\nDeferred: written into Next Actions at the next brain update. Click to open it.`, onclick: () => openThread(d.id) },
         h('span', { class: 'out-main' }, h('span', { class: 'out-name is-long' }, d.title), h('span', { class: 'out-sub' }, d.project || 'deferred')))))) : null,
   ].filter(Boolean);
@@ -873,7 +873,7 @@ function pathOf(project) {
 // threads and what can be done there. Drop a thread on one to file it.
 
 function outlineRow({ name, sub, project, about, touched, open, grey, isArea, hereName, rank }) {
-  return h('div', { class: `out${grey ? ' is-grey' : ''}${hereName === project ? ' is-here' : ''}`, dataset: { drop: 'folder', project } },
+  return h('div', { class: `out${grey ? ' is-grey' : ''}${hereName === project ? ' is-here' : ''}`, dataset: { drop: 'folder', project, brainRow: `folder:${project}` } },
     h('button', {
       class: 'out-row', type: 'button',
       title: `${name}${about ? `\n${about}` : ''}${open ? `\n${open} open ${open === 1 ? 'thread' : 'threads'}` : ''}\nClick to read its note`,
@@ -980,7 +980,7 @@ function treeNodes() {
       h('div', { class: 'out-list' }, ...loose.map((p) => projectRow(p)))) : null,
     !projects.length && !areas.length ? h('p', { class: 'tree-note' }, 'No projects in the vault.') : null,
     // Paused means he is waiting on something, so they are folded away and unfold on hover.
-    paused.length ? hoverFold(h('div', { class: 'out-folded', dataset: { part: 'tree-paused' } },
+    paused.length ? hoverFold(h('div', { class: 'out-folded', dataset: { part: 'tree-paused', brainRow: 'paused' } },
       h('div', { class: 'out-folded-head' }, `${paused.length} paused`),
       h('div', { class: 'out-list out-folded-list' }, ...paused.map((p) => projectRow({ ...p, sub: areaOf.get(p.name) || '' }, true)))), 'paused') : null,
     // Starting many threads at once, and where the order of the areas comes from: at the
@@ -1026,7 +1026,7 @@ function peopleNodes(people, row, dealt) {
 // a thread on the item: do it now, keep it, or fold it.
 function somedayNodes(items, withHead = false) {
   if (!items.length) return withHead ? [] : [h('p', { class: 'tree-note' }, 'Nothing in Someday.')];
-  const item = (x) => h('div', { class: `out${x.parked ? ' is-grey' : ''}` },
+  const item = (x) => h('div', { class: `out${x.parked ? ' is-grey' : ''}`, dataset: { brainRow: `someday:${x.text}` } },
     h('button', { class: 'out-row', type: 'button', title: `${x.text}\n${x.parked ? 'Parked: an old action, never confirmed.\n' : ''}Click to read Someday`, onclick: () => openPanel({ kind: 'note', link: 'Someday' }) },
       h('span', { class: `out-name${x.label ? '' : ' is-long'}` }, x.label || x.short),
       x.touched ? h('span', { class: 'out-when' }, agoShort(x.touched)) : null),
@@ -1080,7 +1080,7 @@ function slideNodes() {
   // On top: its name, which is the way to the vault on GitHub.
   // One row across the whole width, starting at the left like the entries below it
   // (Florian, 01-12-2026: the icon alone at the right looked stuck on).
-  const box = h('div', { class: 'slides' }, ...slides.map((s) => h('div', { class: 'slide' }, ...content[s.key])));
+  const box = h('div', { class: 'slides' }, ...slides.map((s) => h('div', { class: 'slide', dataset: { brainSlide: s.key } }, ...content[s.key])));
   box.addEventListener('scroll', () => {
     if (heading) {
       if (Math.abs(box.scrollLeft - heading.left) > 2 && Date.now() < heading.until) return;
@@ -1097,16 +1097,53 @@ function markSlide() { els.tree.querySelectorAll('.slide-tab').forEach((b, i) =>
 // is under "Brain" in the inbox drawer, as on a narrower window.
 const treeShown = () => hasVault() && wide.matches && !partHidden('tree');
 
+// A refresh can add, remove or move rows above the viewport. Keep a visible row at
+// the same offset, using the next visible row if the first one was removed.
+function brainScrollPosition(pane) {
+  const top = pane.scrollTop;
+  const anchors = [];
+  if (top > 0) {
+    const paneTop = pane.getBoundingClientRect().top;
+    const paneBottom = paneTop + pane.clientHeight;
+    for (const row of pane.querySelectorAll('[data-brain-row]')) {
+      // The Paused list has its own scroller. Use its outer row as the anchor.
+      if (row.closest('.out-folded-list')) continue;
+      const rect = row.getBoundingClientRect();
+      if (!rect.height || rect.bottom <= paneTop) continue;
+      if (rect.top >= paneBottom) break;
+      anchors.push({ key: row.dataset.brainRow, offset: rect.top - paneTop });
+    }
+  }
+  return { top, anchors };
+}
+
+function restoreBrainScroll(pane, { top, anchors }) {
+  if (anchors.length) {
+    const rows = new Map([...pane.querySelectorAll('[data-brain-row]')].map((row) => [row.dataset.brainRow, row]));
+    for (const { key, offset } of anchors) {
+      const row = rows.get(key);
+      if (!row || row.closest('.out-folded-list')) continue;
+      const rect = row.getBoundingClientRect();
+      if (!rect.height) continue;
+      pane.scrollTop += rect.top - pane.getBoundingClientRect().top - offset;
+      return;
+    }
+  }
+  pane.scrollTop = top;
+}
+
 function renderTree(force = false) {
   if (drag?.active && !force) { drag.stale = true; return; }
   if (treeShown()) {
-    // Drawn afresh, but where he was (which slide, how far down) stays.
-    const tops = [...els.tree.querySelectorAll('.slide')].map((el) => el.scrollTop);
+    const positions = new Map([...els.tree.querySelectorAll('.slide')].map((el) => [el.dataset.brainSlide, brainScrollPosition(el)]));
     els.tree.replaceChildren(...slideNodes());
     const box = els.tree.querySelector('.slides');
     if (box) {
       box.scrollLeft = slideIndex() * box.clientWidth;
-      box.querySelectorAll('.slide').forEach((el, i) => { el.scrollTop = tops[i] || 0; });
+      for (const slide of box.querySelectorAll('.slide')) {
+        const position = positions.get(slide.dataset.brainSlide);
+        if (position) restoreBrainScroll(slide, position);
+      }
     }
   } else renderFolders();
 }
@@ -1133,7 +1170,9 @@ function renderFolders() {
     markTabs();
     return;
   }
+  const position = brainScrollPosition(els.paneFolders);
   els.paneFolders.replaceChildren(h('div', { class: 'tree' }, ...drawerTree()));
+  restoreBrainScroll(els.paneFolders, position);
 }
 function markTabs() {
   const folders = S.tab === 'projects' && !treeShown();
