@@ -313,7 +313,9 @@ From 00:00 to 08:00 the app shows a go-to-sleep screen instead of the queue. The
 
 ## Pomodoro
 
-**Pomodoro** in the top bar starts 25 minutes of work; the button counts the minutes down. When they are up, the app covers itself like at sleep time, and you start the break yourself: **5 minutes**, and after every fourth pomodoro **1 hour**. The break covers the app too, with its countdown; when it is over, **Start pomodoro 2** (and so on) starts the next one. **Stop pomodoros** on the screen, or clicking the top-bar button twice, ends the round and the count starts at 1 again. The timer is kept in the app's state, so laptop, Pi and phone show the same one; the sleep screen comes before it. A soft chime rings when the 25 minutes or a break are up, on every device you have clicked in since it opened (browsers allow sound only after a click). Hide the button in Settings → Layout.
+Install the shared plugin library and turn on **Wellbeing** in **Settings → Plugins**. [Plugin setup](plugins.md)
+
+**Pomodoro** in the top bar starts 25 minutes of work. When they are up, the app covers itself and you start a **5-minute** break, or a **1-hour** break after every fourth pomodoro. The break screen counts down and lets you start the next round when it ends. **Stop pomodoros**, a double click on the top-bar button, or turning Wellbeing off ends the round. The timer is shared through app state. The sleep screen takes precedence and a chime plays on devices where you have interacted with the page. You can hide the button in Settings → Layout.
 
 ## The laptop and the Pi
 

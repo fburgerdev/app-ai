@@ -1,0 +1,69 @@
+// Installed plugin code loads on demand. State and asset URLs use its ID, so a
+// library can be removed or moved without changing the saved preferences.
+export function createPluginHost({ context, request, reportError }) {
+  const active = new Map();
+  let states = {};
+  let activation = 0;
+  const entry = (id) => Object.hasOwn(states, id) ? states[id] || {} : {};
+
+  function remove(id, plugin) {
+    active.delete(id);
+    try { plugin.instance?.dispose(); }
+    catch (error) { reportError(error); }
+    finally { plugin.button?.remove(); plugin.style?.remove(); }
+  }
+
+  async function start(info, plugin) {
+    const { id } = info;
+    const base = `/api/plugins/${id}`;
+    try {
+      const { mount } = await import(`${base}/browser.js?activation=${++activation}`);
+      if (active.get(id) !== plugin) return;
+      if (info.style) {
+        plugin.style = document.createElement('link');
+        plugin.style.rel = 'stylesheet';
+        plugin.style.href = `${base}/style.css`;
+        document.head.append(plugin.style);
+      }
+      if (info.toolbar && !document.getElementById(info.toolbar.id)) {
+        plugin.button = document.createElement('button');
+        plugin.button.id = info.toolbar.id;
+        plugin.button.className = 'top-btn';
+        plugin.button.type = 'button';
+        document.querySelector('.topbar').append(plugin.button);
+      }
+      plugin.instance = mount({
+        ...context,
+        button: plugin.button,
+        read: () => entry(id).data,
+        dispatch: (action, value) => request(id, { action, value }),
+      });
+      context.arrangeToolbar();
+    } catch (error) {
+      if (active.get(id) !== plugin) return;
+      remove(id, plugin);
+      // A broken plugin can be turned off in Settings. Retry on the next enable.
+      active.set(id, {});
+      reportError(new Error(`${info.name}: ${error.message}`));
+    }
+  }
+
+  return {
+    refresh(entries, nextStates) {
+      states = nextStates || {};
+      const wanted = new Set(entries.filter(({ id }) => entry(id).enabled === true).map(({ id }) => id));
+      for (const [id, plugin] of active) if (!wanted.has(id)) remove(id, plugin);
+      for (const info of entries) {
+        if (!wanted.has(info.id)) continue;
+        const plugin = active.get(info.id);
+        if (plugin) {
+          try { plugin.instance?.update?.(); } catch (error) { reportError(error); }
+        } else {
+          const starting = {};
+          active.set(info.id, starting);
+          void start(info, starting);
+        }
+      }
+    },
+  };
+}

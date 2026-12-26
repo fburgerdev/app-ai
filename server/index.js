@@ -49,6 +49,7 @@ import { dateDMY, dateTimeDMY, readPrompt, todayLine } from './util.js';
 import { answerCall, attachVoice, voiceStatus, words as voiceWords } from './voice.js';
 import { ROOT } from './util.js';
 import { MAX_OWN_PINS, isOwnPin } from './pings.js';
+import { mountPlugins } from './plugins.js';
 
 const config = loadConfig();
 const wantsOpen = process.argv.includes('--open');
@@ -354,6 +355,7 @@ const smallJson = express.json({ limit: '5mb' });
 const BIG = new Set(['/api/uploads', '/api/speech/hear']);
 const uploadJson = express.json({ limit: '36mb' });
 app.use((req, res, next) => (BIG.has(req.path) ? uploadJson : smallJson)(req, res, next));
+const plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'plugins'), log);
 
 // ---------- the interface and its libraries ----------
 const vendor = (route, dir) => app.use(route, express.static(path.join(ROOT, 'node_modules', dir), { maxAge: '1d' }));
@@ -404,6 +406,7 @@ app.get('/api/state', (req, res) => {
     brain: extraction.extractionStatus(),
     config: publicConfig(req),
     connections: connections(req),
+    plugins,
     settings: { ...getState(), models: MODELS, efforts: EFFORTS, tierNames: TIER_NAMES },
     queue: queue.queueStatus(),
     cards: cards.cardsStatus(),
@@ -446,7 +449,7 @@ app.get('/api/search', (req, res) => {
 // The mood line, the model, the effort, the sleep time, the parts of the page switched off
 // and how he arranged the rest (button order, keys, his own reply buttons, the look). Saved as you change them; nothing is sent.
 app.put('/api/settings', (req, res) => {
-  const { mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, hidden, order, keys, replies, look, alt, background, pomodoro } = req.body || {};
+  const { mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, hidden, order, keys, replies, look, alt, background } = req.body || {};
   let { focus } = req.body || {};
   // Focus on one project: an area brings its projects with it. The names are taken from
   // the Projects Index here, so the page cannot widen the focus to anything else.
@@ -459,7 +462,7 @@ app.put('/api/settings', (req, res) => {
     } catch { /* the project alone */ }
     focus = { scope: 'project', project: name, members, until: Number(focus.until) || 0 };
   }
-  res.json(setState({ mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, focus, hidden, order, keys, replies, look, alt, background, followChat: req.body?.followChat, pomodoro }));
+  res.json(setState({ mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, focus, hidden, order, keys, replies, look, alt, background, followChat: req.body?.followChat }));
 });
 
 // Whether ChatGPT (Codex) is signed in on this computer, for the switch in Settings → General.
