@@ -24,7 +24,7 @@ test('closed live feed retries without duplicating native retries or resetting s
     refreshThread: () => refreshed++, load: noop, loadProjects: noop,
     connLost: noop, connBack: noop, checkStatus: noop, onThread: noop,
     onThreadDeleted: noop, onMessage: noop, onLive: noop, onArtifacts: noop,
-    setBrain: noop, onReports: noop,
+    setBrain: noop, onReports: noop, usePluginCatalog: noop,
   };
   vm.runInNewContext(app.slice(app.indexOf('function connect('), app.indexOf('async function load()')) + '\nconnect(true);', context);
   sources[0].readyState = 0;

@@ -50,6 +50,7 @@ import { answerCall, attachVoice, voiceStatus, words as voiceWords } from './voi
 import { ROOT } from './util.js';
 import { MAX_OWN_PINS, isOwnPin } from './pings.js';
 import { mountPlugins } from './plugins.js';
+import { libraryCheckouts } from './plugin-libraries.js';
 
 const config = loadConfig();
 const wantsOpen = process.argv.includes('--open');
@@ -355,7 +356,12 @@ const smallJson = express.json({ limit: '5mb' });
 const BIG = new Set(['/api/uploads', '/api/speech/hear']);
 const uploadJson = express.json({ limit: '36mb' });
 app.use((req, res, next) => (BIG.has(req.path) ? uploadJson : smallJson)(req, res, next));
-const plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'plugins'), log);
+const plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'plugins'), log, {
+  checkout: libraryCheckouts(path.join(DATA_DIR, 'plugin-checkouts')),
+  changed: (catalog) => store.events.emit('plugin-catalog', catalog),
+});
+datasync.onReload(plugins.reconcile);
+void plugins.reconcile();
 
 // ---------- the interface and its libraries ----------
 const vendor = (route, dir) => app.use(route, express.static(path.join(ROOT, 'node_modules', dir), { maxAge: '1d' }));
@@ -406,7 +412,7 @@ app.get('/api/state', (req, res) => {
     brain: extraction.extractionStatus(),
     config: publicConfig(req),
     connections: connections(req),
-    plugins,
+    plugins: plugins.catalog(),
     settings: { ...getState(), models: MODELS, efforts: EFFORTS, tierNames: TIER_NAMES },
     queue: queue.queueStatus(),
     cards: cards.cardsStatus(),
@@ -567,6 +573,7 @@ app.get('/api/events', (req, res) => {
     message: send('message'),
     live: send('live'),
     state: send('state'),
+    'plugin-catalog': send('plugin-catalog'),
     queue: send('queue'),
     cards: send('cards'),
     artifacts: send('artifacts'),

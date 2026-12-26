@@ -210,6 +210,32 @@ test('hub ownership survives restarts and returns only on request', async () => 
   const hubClone = path.join(dir, 'hub', 'repos', full);
   fs.mkdirSync(path.dirname(hubClone), { recursive: true });
   git(dir, 'clone', published, hubClone);
+  const libraryRepo = 'example/shared-plugins';
+  const librarySeed = path.join(dir, 'library-fixture');
+  const samplePlugin = path.join(librarySeed, 'handover-example');
+  fs.mkdirSync(samplePlugin, { recursive: true });
+  fs.writeFileSync(path.join(samplePlugin, 'plugin.json'), JSON.stringify({ id: 'handover-example', name: 'Handover Example', apiVersion: 1 }));
+  fs.writeFileSync(path.join(samplePlugin, 'browser.js'), 'export function mount() {}');
+  git(librarySeed, 'init', '-b', 'main');
+  git(librarySeed, 'add', '.');
+  git(librarySeed, 'commit', '-m', 'library');
+  const libraryRevision = git(librarySeed, 'rev-parse', 'HEAD').trim();
+  const libraryStub = path.join(dir, 'library-stub.mjs');
+  fs.writeFileSync(libraryStub, `
+    import child from 'node:child_process';
+    import { syncBuiltinESMExports } from 'node:module';
+    const original = child.execFile;
+    child.execFile = (name, args, options, cb) => {
+      const source = ${JSON.stringify('https://github.com/' + libraryRepo + '.git')};
+      if (name === 'git' && args.includes(source)) {
+        args = args.map(arg => arg === source ? ${JSON.stringify(librarySeed)} : arg);
+        args.unshift('-c', 'protocol.file.allow=always');
+      }
+      return original(name, args, options, cb);
+    };
+    syncBuiltinESMExports();
+  `);
+  const libraryArgs = ['--import', pathToFileURL(libraryStub).href];
   const laptopConfig = { hubHandover: true, remote: pi, remoteName: 'Hub', remoteCheckSeconds: 1, repoBase };
   const hubConfig = { hubHandover: true, repoBase, google: { clientId: 'hub-id', clientSecret: 'test-secret', bridgeOrigin: lap } };
   const controllerConfig = {
@@ -233,16 +259,28 @@ test('hub ownership survives restarts and returns only on request', async () => 
     };
   `);
   const signIn = async (base) => fetch(base + '/auth/google', { redirect: 'manual' });
-  const hubArgs = ['--import', pathToFileURL(googleStub).href];
+  const hubArgs = [...libraryArgs, '--import', pathToFileURL(googleStub).href];
   start('hub', piPort, hubConfig, hubArgs);
-  start('controller', lapPort, controllerConfig);
+  start('controller', lapPort, controllerConfig, libraryArgs);
   await Promise.all([up(pi), up(lap)]);
   assert.equal((await call(pi, 'GET', '/api/state')).status, 503);
   assert.equal((await signIn(pi)).status, 503);
   assert.equal(new URL((await signIn(lap)).headers.get('location')).searchParams.get('client_id'), 'laptop-id');
+  const added = await call(lap, 'PUT', '/api/plugin-libraries', { repo: `https://github.com/${libraryRepo}` });
+  assert.equal(added.status, 200);
+  assert.deepEqual(added.data.libraries, [{ repo: libraryRepo, revision: libraryRevision }]);
+  assert.equal((await call(lap, 'PUT', '/api/plugins/handover-example', { enabled: true })).status, 200);
+  const cached = name => path.join(dir, name, 'plugin-checkouts', libraryRepo, libraryRevision, 'handover-example', 'browser.js');
+  assert.ok(!fs.existsSync(cached('hub')), 'the hub downloads its own copy during handover');
   await call(lap, 'POST', '/api/update/fake', { version: 'bridge1' });
   await call(lap, 'POST', '/api/link', { choice: 'remote' });
   await linkIs('remote');
+  const pluginsOnHub = (await call(lap, 'GET', '/api/state')).data;
+  assert.deepEqual(pluginsOnHub.settings.pluginLibraries, [{ repo: libraryRepo, revision: libraryRevision }]);
+  assert.equal(pluginsOnHub.settings.plugins['handover-example'].enabled, true);
+  assert.ok(fs.existsSync(cached('hub')));
+  assert.equal((await call(lap, 'GET', '/api/plugins/handover-example/browser.js')).status, 200);
+  assert.ok(!git(path.join(dir, 'hub'), 'ls-files', 'plugin-checkouts').trim());
   assert.equal((await fetch(lap + '/')).status, 200);
   await call(pi, 'POST', '/api/update/fake', { version: 'hub1111' });
   assert.equal((await call(lap, 'POST', '/api/update/refresh', {})).status, 202);

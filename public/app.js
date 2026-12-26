@@ -5241,6 +5241,7 @@ function connect(started = false) {
     // Arranged on another device: the thread's header follows (unless he is naming the thread).
     if (arranged !== JSON.stringify([s.order, s.keys, s.replies]) && !document.activeElement?.classList.contains('thread-title')) renderHead();
   });
+  on('plugin-catalog', usePluginCatalog);
   on('queue', (q) => { S.queue = q; renderRail(); renderComposer(); });
   on('cards', (c) => { const said = S.cards?.lastError; S.cards = c; renderRail(); if (c.lastError && c.lastError !== said) toast(`Looking for opportunities failed: ${c.lastError}`); });
   on('report', onReports);
@@ -5350,9 +5351,17 @@ function loadKitLinks() {
 
 const coreTopbar = [...ROWS.topbar.items];
 const coreParts = [...PARTS];
-let pluginCatalog = { entries: [], errors: [] };
+let pluginCatalog = { entries: [], errors: [], libraries: [] };
+function usePluginCatalog(catalog) {
+  setPluginCatalog(catalog);
+  applyParts();
+  applyOrder();
+  refreshPlugins();
+  if (els.settings.open && S.settingsTab === 'plugins') openSettings('plugins');
+}
+
 function setPluginCatalog(catalog) {
-  pluginCatalog = catalog || { entries: [], errors: [] };
+  pluginCatalog = { entries: [], errors: [], libraries: [], ...catalog };
   ROWS.topbar.items = [...coreTopbar];
   PARTS.splice(0, PARTS.length, ...coreParts);
   for (const { toolbar } of pluginCatalog.entries) {
@@ -5392,6 +5401,30 @@ function refreshPlugins() {
 }
 
 function fillPlugins(body) {
+  const repo = h('input', { class: 'sleep-time', type: 'text', required: true,
+    placeholder: 'owner/repo or GitHub URL', 'aria-label': 'GitHub plugin repository', spellcheck: 'false' });
+  const add = h('button', { type: 'submit', class: 'btn btn-brain' }, 'Add repository');
+  const status = h('p', { class: 'panel-note', role: 'status' });
+  const change = async (target, input, action) => {
+    target.disabled = true;
+    status.textContent = action === 'remove' ? 'Removing repository…' : 'Downloading library…';
+    try { usePluginCatalog(await api('PUT', '/api/plugin-libraries', { repo: input, action })); }
+    catch (error) { status.textContent = error.message; }
+    finally { target.disabled = false; }
+  };
+  const form = h('form', { class: 'repo-pick', onsubmit: (event) => {
+    event.preventDefault();
+    void change(add, repo.value, 'add');
+  } }, repo, add);
+  body.append(h('h3', { class: 'window-head' }, 'Plugin repositories'), form, status);
+  for (const library of pluginCatalog.libraries) {
+    const button = (label, action) => h('button', { type: 'button', class: 'btn btn-quiet',
+      onclick: (event) => change(event.currentTarget, library.repo, action) }, label);
+    body.append(h('div', { class: 'repo-pick' },
+      h('a', { href: `https://github.com/${library.repo}`, target: '_blank', rel: 'noreferrer' }, library.repo),
+      button(library.error ? 'Retry download' : 'Update', library.error ? 'retry' : 'update'), button('Remove', 'remove')));
+    if (library.error) body.append(h('p', { class: 'panel-note' }, library.error));
+  }
   for (const error of pluginCatalog.errors) body.append(h('p', { class: 'panel-note' }, error));
   if (!pluginCatalog.entries.length) body.append(h('p', { class: 'panel-note' }, 'No plugins installed.'));
   for (const { id, name, description } of pluginCatalog.entries) {
