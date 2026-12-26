@@ -4,8 +4,8 @@
 // follow-up on something Florian is waiting for. He can edit the text right in the
 // card, then accepts or declines; the card is done either way.
 //
-// Cards are made by a background run that reads the vault (and searches the web for the
-// right person). It starts by itself when few unseen cards are left while Florian is
+// Cards are made by a background run using the configured policy and available context.
+// It starts by itself when few unseen cards are left while Florian is
 // working the queue, or when he asks for it. What he does with each card is kept in
 // cards/log.jsonl: nothing is ever proposed twice, the queue learns from it, and the
 // next brain update files it.
@@ -23,8 +23,9 @@ import { isNetworkError, isNotCode, report } from './repair.js';
 import { isKnownProject } from './projects.js';
 import { getState, inFocus, readPad } from './state.js';
 import { parseMail, serializeMail } from './mail.js';
+import { opportunityProfile } from './opportunity-policy.js';
 import { recordDecision } from './queue.js';
-import { readPrompt, todayLine } from './util.js';
+import { readPrompt, renderPrompt, todayLine } from './util.js';
 
 const DIR = path.join(DATA_DIR, 'cards');
 const LOG = path.join(DIR, 'log.jsonl');
@@ -159,17 +160,19 @@ function valid(card) {
 }
 
 const calendarOn = () => config.fake || google.googleConnected();
+const calendarReady = () => brain.vaultWritable() && brain.brainStatus().ready && calendarOn();
+const readyVault = () => brain.brainStatus().ready ? brain.brainDir() || '' : '';
 // Chases do not fill the stock: a few unanswered chases used to stop every run, and with
 // them the opportunities (seen 20-11 to 03-12-2026: 26 chases, 10 opportunities).
 export const stockCount = (threads) => threads.filter((t) => t.card?.type !== 'chase').length;
 const enoughCards = () => stockCount(openCards()) >= (Number(config.cards.keepReady) || 3);
-const MAX_CHASES = 5;
 
 // Chase slots are independent; replies have first claim on the remaining slots.
-export function pickCards(cards, count) {
-  const chases = cards.filter((c) => c.type === 'chase').slice(0, MAX_CHASES);
-  const rest = ['reply', 'opportunity', 'proposal'].flatMap((type) => cards.filter((c) => c.type === type)).slice(0, count);
-  return [...chases, ...rest];
+export function pickCards(cards, count, { maxChases = 5, maxProposals = 2 } = {}) {
+  const chases = cards.filter((c) => c.type === 'chase').slice(0, maxChases);
+  const repliesAndOutreach = cards.filter((c) => c.type === 'reply').concat(cards.filter((c) => c.type === 'opportunity'));
+  const proposals = cards.filter((c) => c.type === 'proposal').slice(0, maxProposals);
+  return [...chases, ...repliesAndOutreach.concat(proposals).slice(0, count)];
 }
 
 // Starts a run if it is time for one. Called whenever Florian moves through the queue.
@@ -179,13 +182,15 @@ let mayRun = () => true; // false on the computer that is not doing the work rig
 export const setMayRun = (fn) => { mayRun = fn; };
 
 export function maybeMakeCards() {
-  if (!config.cards.auto || running || !brain.vaultWritable() || !brain.brainStatus().ready || !mayRun() || automaticJobLimited('thread')) return false;
+  if (!config.cards.auto || running || !mayRun() || automaticJobLimited('thread')) return false;
+  const policy = opportunityProfile();
+  const chasing = Boolean(policy?.opportunityRules?.chases && readyVault());
   // After a run that found no opportunity, wait much longer before looking again.
   const seeking = getState().seekOpportunities;
   const pause = (!seeking || lastOpp === 0 ? 6 * 60 : Number(config.cards.pauseMinutes) || 45) * 60_000;
   // While he focuses no new cards are made; the calendar is still looked at (events).
-  const wantCards = !inFocus() && (!seeking || !enoughCards()) && Date.now() - lastRun >= pause;
-  const wantCalendar = calendarOn() && Date.now() - lastLook >= (Number(config.cards.calendarHours) || 3) * 3600_000;
+  const wantCards = !inFocus() && (seeking ? Boolean(policy) && !enoughCards() : chasing) && Date.now() - lastRun >= pause;
+  const wantCalendar = calendarReady() && Date.now() - lastLook >= (Number(config.cards.calendarHours) || 3) * 3600_000;
   if (!wantCards && !wantCalendar) return false;
   if (wantCards || config.fake) { makeCards({ cards: wantCards }).catch(() => {}); return true; }
   // Only the calendar is due: a run is started only when it holds an entry no run has seen.
@@ -206,41 +211,80 @@ function startWork(card, text, lead) {
   return thread;
 }
 
+function cardThreadContext(includeRecentMessages) {
+  const threads = store.listThreads().filter((t) => t.kind !== 'card' && (t.state !== 'done' || t.kind === 'event'));
+  if (includeRecentMessages) threads.sort((a, b) => b.updatedAt - a.updatedAt);
+  return threads.slice(0, 60).map((t, i) => {
+    const project = t.project ? ` (${t.project})` : '';
+    const event = t.event ? `, an event on ${new Date(t.event.start).toString().slice(0, 21)}` : '';
+    const user = includeRecentMessages && i < 12 && t.lastUserAt
+      ? store.readMessages(t.id).findLast((m) => m.role === 'user' && !m.auto)?.text
+      : '';
+    const excerpt = user?.replace(/\s+/g, ' ').trim().slice(0, 240);
+    return `- ${t.title}${project}${event}${excerpt ? ` — recent user message: ${JSON.stringify(excerpt)}` : ''}`;
+  }).join('\n') || '(none)';
+}
+
 export async function makeCards({ cards: wantCards = true } = {}) {
   if (running) return cardsStatus();
   if (automaticJobLimited('thread')) return cardsStatus();
-  if (!brain.brainStatus().ready) throw new Error('The brain is not cloned yet.');
+  const policy = wantCards ? opportunityProfile() : null;
+  const shared = policy?.opportunities;
+  const vaultDir = readyVault();
+  const personal = vaultDir ? policy?.opportunityRules : null;
+  const state = getState();
+  const count = shared && state.seekOpportunities ? Math.max(1, Number(config.cards.perRun) || shared.perRun || 3) : 0;
+  const maxChases = personal?.chases ? (personal.maxChases ?? 5) : 0;
+  const maxProposals = shared?.proposals ? (shared.maxProposals ?? 2) : 0;
+  const prepare = calendarReady();
+  const makingCards = Boolean(count || maxChases);
+  if (!makingCards && !prepare) return cardsStatus();
   running = true;
-  if (wantCards) lastRun = Date.now();
-  if (calendarOn()) lastLook = Date.now();
+  if (makingCards) lastRun = Date.now();
+  if (prepare) lastLook = Date.now();
   lastError = '';
   store.events.emit('cards', cardsStatus());
   const id = new Date().toISOString().replace(/[:.]/g, '-');
   const outDir = path.join(RUNS, id);
   fs.mkdirSync(outDir, { recursive: true });
   try {
-    await brain.refresh();
+    const cwd = vaultDir && (personal || !makingCards) ? vaultDir : outDir;
+    if (cwd === vaultDir) await brain.refresh();
     const made = [...readCardLog().filter((e) => !oldPrep(e)).map((e) => `- ${e.key} (${e.outcome}${e.reason ? `; he wrote: ${e.reason}` : ''}): ${e.title}`), ...openCards().map((t) => `- ${t.card.key} (waiting for him now): ${t.title}`)];
-    const profile = (readPad('profile') || '').trim();
-    const state = getState();
-    const count = wantCards && state.seekOpportunities ? Math.max(1, Number(config.cards.perRun) || 3) : 0;
     const gmail = !config.fake && google.gmailConnected();
+    const draftingReplies = Boolean(count && gmail && shared.reply);
+    const learned = personal ? (readPad('profile') || '').trim() : '';
+    const mailTools = gmail && (draftingReplies || maxChases || (count && personal?.outreach) || prepare);
+    let mcpServers;
+    if (!config.fake && (mailTools || prepare)) {
+      const server = await google.buildGoogleServer();
+      const allowed = [...(mailTools ? ['gmail_search', 'gmail_read_thread'] : []), ...(prepare ? ['calendar_list'] : [])];
+      mcpServers = { google: { ...server, tools: server.tools.filter((tool) => allowed.includes(tool.name)) } };
+    }
     const result = await runAgent({
       prompt: readPrompt('cards.md', {
         today: todayLine(),
         count: String(count),
-        chases: wantCards ? 'Check for due chases.' : 'Skip chases this run.',
-        inbox: count && gmail
-          ? `Gmail is connected. Gmail conversations already being handled in the app: ${[...openMailConversations()].join(', ') || '(none)'}.`
+        context: [
+          cwd === vaultDir ? 'The connected vault is read-only for this run.' : 'Use the available thread context and connected read tools.',
+          personal?.context && renderPrompt(personal.context, {}),
+        ].filter(Boolean).join('\n\n'),
+        chases: maxChases ? `Make up to ${maxChases} due chases.\n\n${personal.chases}` : 'Skip chases this run.',
+        inbox: draftingReplies
+          ? [`Gmail is connected. Conversations already handled in the app: ${[...openMailConversations()].join(', ') || '(none)'}.`, shared.reply, personal?.reply].filter(Boolean).join('\n\n')
           : 'Skip inbox replies this run.',
-        calendar: calendarOn() ? readPrompt('cards-calendar.md').trim() : 'The calendar is not connected. Skip this part.',
-        threads: store.listThreads().filter((t) => t.kind !== 'card' && (t.state !== 'done' || t.kind === 'event')).map((t) => `- ${t.title}${t.project ? ` (${t.project})` : ''}${t.event ? `, an event on ${new Date(t.event.start).toString().slice(0, 21)}` : ''}`).slice(0, 60).join('\n') || '(none)',
+        outreach: count && personal?.outreach ? personal.outreach : 'Skip outreach this run.',
+        proposals: count && maxProposals
+          ? [`Make at most ${maxProposals} proposals within the shared limit.`, shared.proposals, personal?.proposals].filter(Boolean).join('\n\n')
+          : 'Skip proposals this run.',
+        calendar: prepare ? readPrompt('cards-calendar.md').trim() : 'The calendar is not available for preparation this run.',
+        threads: cardThreadContext(Boolean(count && maxProposals && !personal)),
         outDir,
         made: made.length ? made.slice(-300).join('\n') : '(none yet)',
-        profile: profile ? `What his earlier choices have shown (make more of what he takes, none of what he declines):\n\n${profile}` : '',
+        profile: learned ? `What the user's earlier choices have shown:\n\n${learned}` : '',
       }),
-      cwd: brain.brainDir(),
-      systemAppend: 'You are running inside Florian\'s inbox app as its card run. The run\'s instructions are in the user message.',
+      cwd,
+      systemAppend: 'You are running a background card job in the inbox app. The run instructions are in the user message.',
       model: state.model,
       effort: state.effort,
       mode: 'thread',
@@ -250,7 +294,7 @@ export async function makeCards({ cards: wantCards = true } = {}) {
       shell: false,
       title: `Cards ${id}`,
       fake: config.fake,
-      mcpServers: !config.fake && google.googleConnected() ? { google: await google.buildGoogleServer() } : undefined,
+      mcpServers,
     });
     if (result.error) throw new Error(result.error);
     const known = new Set([...readCardLog().filter((e) => !oldPrep(e)).map((e) => e.key), ...openCards().map((t) => t.card.key), ...store.listThreads().filter((t) => t.event?.key).map((t) => t.event.key)]);
@@ -264,19 +308,22 @@ export async function makeCards({ cards: wantCards = true } = {}) {
       if (card.type === 'prep') {
         // Something coming up in the calendar: an event thread, outside the inbox, that
         // opens when it is time.
-        if (preps >= 4) continue;
+        if (!prepare || preps >= 4) continue;
         const thread = createEvent(card);
         if (!thread) { log(`cards: an event without a usable start time was left out: ${card.title} (${card.start})`); continue; }
         preps += 1;
         fs.appendFileSync(LOG, JSON.stringify({ ts: Date.now(), key: card.key, type: 'prep', channel: 'thread', title: thread.title, project: thread.project, to: '', outcome: 'started', how: 'by itself, from the calendar, as an event', edited: false, mood: getState().mood.trim(), proposed: card.text }) + '\n');
         continue;
       }
-      if (wantCards) messages.push(card);
+      if (card.type === 'reply' && draftingReplies
+        || card.type === 'chase' && maxChases
+        || card.type === 'opportunity' && count && personal?.outreach
+        || card.type === 'proposal' && count && maxProposals) messages.push(card);
     }
     const replies = new Map();
     let openMail = count && gmail ? openMailConversations() : new Set();
     for (const card of messages.filter((c) => c.type === 'reply')) {
-      if (!gmail || !count || !getState().seekOpportunities || replies.size >= count) break;
+      if (!opportunityProfile()?.opportunities.reply || !google.gmailConnected() || !getState().seekOpportunities || replies.size >= count) break;
       if (replies.has(card.replyTo) || openMail.has(card.replyTo)) continue;
       const latest = await google.gmailReadThread({ threadId: card.replyTo }).then(inboxMessageToAnswer).catch((err) => {
         log(`cards: could not check an inbox reply: ${err.message}`);
@@ -285,17 +332,23 @@ export async function makeCards({ cards: wantCards = true } = {}) {
       openMail = openMailConversations();
       if (latest?.messageId === card.replyMessageId && !openMail.has(card.replyTo)) replies.set(card.replyTo, card);
     }
-    const limit = getState().seekOpportunities ? count : 0;
-    for (const id of replies.keys()) if (openMail.has(id) || !limit) replies.delete(id);
-    const picked = pickCards(messages.filter((c) =>
-      c.type === 'reply' ? replies.get(c.replyTo) === c : !(c.type === 'chase' && replies.has(c.replyTo))), limit);
+    const current = makingCards ? opportunityProfile() : null;
+    const currentPersonal = readyVault() ? current?.opportunityRules : null;
+    const limit = current && getState().seekOpportunities ? count : 0;
+    for (const id of replies.keys()) if (openMail.has(id) || !limit || !current?.opportunities.reply || !google.gmailConnected()) replies.delete(id);
+    const picked = pickCards(messages.filter((c) => {
+      if (c.type === 'reply') return replies.get(c.replyTo) === c;
+      if (c.type === 'chase') return currentPersonal?.chases && !replies.has(c.replyTo);
+      if (c.type === 'opportunity') return currentPersonal?.outreach;
+      return current?.opportunities.proposals;
+    }), limit, { maxChases, maxProposals });
     for (const card of picked) createCard(card);
-    if (wantCards) {
+    if (makingCards) {
       lastMade = picked.length;
       if (limit) lastOpp = picked.filter((c) => c.type === 'opportunity' || c.type === 'reply').length;
     }
     // What the run has looked at in the calendar is not looked at again.
-    if (!config.fake && google.googleConnected()) seenEntries = await upcomingEntries().catch(() => seenEntries);
+    if (!config.fake && prepare) seenEntries = await upcomingEntries().catch(() => seenEntries);
     log(`cards: made ${picked.length}${preps ? `, ${preps} event${preps === 1 ? '' : 's'} to prepare` : ''}`);
   } catch (err) {
     // The network being away or the usage limit is nothing to tell him about: the next round runs.
