@@ -1935,6 +1935,7 @@ body.is-booting .shell { visibility: hidden; }
 .app.no-tree { --tree-w: 0px; }
 .app.no-tree > .tree { display: none; }
 .app.no-tree .tabs { display: flex; gap: 4px; margin-top: 12px; border-bottom: 1px solid var(--line); }
+.app.vault-off .tabs { display: none; }
 
 /* ---------- Settings → Layout ---------- */
 .layout-btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; }

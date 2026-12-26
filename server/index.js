@@ -68,7 +68,7 @@ const version = (() => {
 })();
 
 brain.initBrain(config);
-secrets.initSecrets(config);
+secrets.initSecrets(brain.vaultEnabled() ? config : { ...config, brainDir: '', secretsKey: '' });
 repos.initRepos(config);
 runner.initRunner(config);
 extraction.initExtraction(config);
@@ -433,7 +433,7 @@ app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'], setHea
 // `local` says whether the browser runs on the same computer as the app. Opening a file
 // in another program only makes sense there.
 function publicConfig(req) {
-  return { threadShell: config.threadShell, fake: config.fake, dataDir: DATA_DIR, brainRepo: config.brainRepo, local: isLocal(req) };
+  return { threadShell: config.threadShell, fake: config.fake, dataDir: DATA_DIR, brainRepo: config.brainRepo, vaultEnabled: brain.vaultEnabled(), local: isLocal(req) };
 }
 
 function connections(req) {
@@ -817,6 +817,7 @@ store.events.on('thread-deleted', ({ id }) => { try { drafts.dropDraft(id); } ca
 // Defer: not now, but it is his. The thread sleeps; the next brain update turns it into
 // a line in Next Actions.md and deletes it. Text sent along is kept as where he left off.
 app.post('/api/threads/:id/defer', (req, res) => {
+  if (!brain.vaultEnabled()) return res.status(409).json({ error: 'Defer needs a vault with a Next Actions list.' });
   const thread = need(req, res);
   if (!thread) return;
   try {
@@ -1219,6 +1220,7 @@ async function attachedFiles(threadId, names = []) {
     let file = null;
     let doc = null;
     if (/^Files\//i.test(name)) {
+      if (!brain.vaultEnabled()) throw new Error(`The attachment "${name}" needs a connected vault.`);
       const root = path.join(config.brainDir, 'Files');
       const full = path.resolve(root, name.slice(6));
       const rel = path.relative(root, full);
@@ -1366,6 +1368,7 @@ app.post('/api/threads/:id/card', (req, res) => {
 });
 
 app.post('/api/cards/make', (req, res) => {
+  if (!brain.vaultEnabled()) return res.status(409).json({ error: 'Opportunity cards need a connected vault.' });
   if (!brain.brainStatus().ready) return res.status(409).json({ error: 'The brain is not cloned yet.' });
   cards.makeCards().catch(() => {});
   res.json(cards.cardsStatus());
@@ -1379,6 +1382,7 @@ app.post('/api/brain/extract', (req, res) => {
 
 // The night prune. The Pi's timer starts it with a POST from the Pi itself.
 app.post('/api/prune/start', (req, res) => {
+  if (!brain.vaultEnabled()) return res.json({ started: false, reason: 'No vault is configured.' });
   if (!brain.brainStatus().ready) return res.json({ started: false, reason: brain.brainStatus().error || 'The brain is not cloned yet.' });
   res.json(pruner.start({ deadline: req.body?.deadline }));
 });
