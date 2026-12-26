@@ -239,6 +239,46 @@ test('turning Gmail off stops mail operations without disconnecting Calendar', a
   assert.equal(google.gmailConnected(), true);
 });
 
+test('Calendar has an independent grant and switch, and old tokens keep access', async (t) => {
+  const { initCalendar } = await import('../server/calendar-policy.js');
+  const tokenFile = path.join(data, 'google-token.json');
+  const before = fs.readFileSync(tokenFile, 'utf8');
+  const token = JSON.parse(before);
+  t.after(() => {
+    initCalendar();
+    fs.writeFileSync(tokenFile, before);
+  });
+  assert.equal(google.hasCalendarGrant({ refresh_token: 'old' }), true);
+  assert.equal(google.hasCalendarGrant({ refresh_token: 'mail', scope: 'https://www.googleapis.com/auth/gmail.modify' }), false);
+  assert.equal(google.hasCalendarGrant({ scope: 'https://www.googleapis.com/auth/calendar.events' }), false);
+  fs.writeFileSync(tokenFile, JSON.stringify({
+    ...token, scope: 'https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.events',
+  }));
+  const beforeDisable = await google.buildGoogleServer();
+  assert.equal(google.calendarConnected(), true);
+  initCalendar(() => null);
+  assert.equal(google.hasCalendarGrant(), true);
+  assert.equal(google.calendarConnected(), false);
+  assert.equal(google.gmailConnected(), true);
+  const scopes = new URL(google.authUrl('http://localhost/callback')).searchParams.get('scope').split(' ');
+  assert.deepEqual(scopes, ['gmail.readonly', 'gmail.compose', 'gmail.modify'].map(scope => `https://www.googleapis.com/auth/${scope}`));
+  const gmail = await google.buildGoogleServer({ saveAttachment() {} });
+  assert.deepEqual(gmail.tools.map(tool => tool.name), ['gmail_search', 'gmail_read_thread', 'gmail_download_attachment']);
+  const calls = [];
+  google.setHttp(async url => { calls.push(url); return Response.json({}); });
+  await assert.rejects(google.calendarList({}), /Enable Calendar/);
+  const staleCreate = beforeDisable.tools.find(tool => tool.name === 'calendar_create');
+  assert.equal((await staleCreate.handler({ guests: ['guest@example.org'] })).isError, true);
+  assert.deepEqual(calls, []);
+  await google.gmailSearch({ query: 'in:inbox' });
+  assert.ok(calls.some(url => url.startsWith('https://gmail.googleapis.com/')));
+  const calendarOnly = { ...token, scope: 'https://www.googleapis.com/auth/calendar.events' };
+  fs.writeFileSync(tokenFile, JSON.stringify(calendarOnly));
+  initCalendar();
+  assert.equal(google.calendarConnected(), true);
+  assert.equal(google.gmailConnected(), false);
+});
+
 test('a new shared sign-in encrypts only the durable grant and a late refresh cannot undo disconnect', { timeout: 5000 }, async (t) => {
   const { Decrypter, generateX25519Identity } = await import('age-encryption');
   const { initSecrets } = await import('../server/secrets.js');

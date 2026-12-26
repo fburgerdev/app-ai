@@ -20,25 +20,15 @@ import * as runner from './runner.js';
 import { isKnownProject } from './projects.js';
 import { renderPrompt } from './util.js';
 import { nextActionLabels } from './labels.js';
-import { outline, outlinePath } from './brain-outline.js';
+import { outline, outlinePath, parseOutline } from './brain-outline.js';
+
+export { parseNextActions as parse } from './outline-parsers.js';
 
 const actionsFile = () => outlinePath('actions');
 export function filingPath(thread) {
   return (thread.nextAction?.removed ? '' : thread.nextAction?.path) || thread.deferredTo || actionsFile() || brain.corePath('Next Actions.md');
 }
-const unlink = (s) => s.replace(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g, '$1');
-
-export function parse(text) {
-  const out = [];
-  let project = '';
-  for (const line of String(text).split(/\r?\n/)) {
-    const head = /^##\s+(.*)$/.exec(line);
-    if (head) { project = unlink(head[1]).trim(); continue; }
-    const item = /^[-*]\s+\[ \]\s+(.*)$/.exec(line);
-    if (item) out.push({ project, text: item[1].trim(), show: unlink(item[1]).trim() });
-  }
-  return out;
-}
+const parseActionsFile = (file) => parseOutline('parseNextActions', fs.readFileSync(file.full, 'utf8'));
 
 const awake = (path) => store.listThreads().filter((t) => t.nextAction && !t.nextAction.removed && (!t.nextAction.path || t.nextAction.path === path));
 const keyOf = ({ project, text }) => JSON.stringify([project || '', text]);
@@ -48,7 +38,7 @@ export function list() {
   if (!path) return { actions: [], deferred: [] };
   const file = brain.readVaultFile(path);
   const woken = new Set(awake(path).map((t) => keyOf(t.nextAction)));
-  const lines = file ? parse(fs.readFileSync(file.full, 'utf8')).filter((l) => !woken.has(keyOf(l))) : [];
+  const lines = file ? parseActionsFile(file).filter((l) => !woken.has(keyOf(l))) : [];
   nextActionLabels.missing(lines.map((l) => l.show));
   return {
     actions: lines.map((l) => ({ ...l, path, label: nextActionLabels.read(l.show) || 'View next action' })),
@@ -61,7 +51,7 @@ export function wake({ project, text }) {
   const path = actionsFile();
   const file = path && brain.readVaultFile(path);
   const key = keyOf({ project, text });
-  const line = file && parse(fs.readFileSync(file.full, 'utf8')).find((l) => keyOf(l) === key);
+  const line = file && parseActionsFile(file).find((l) => keyOf(l) === key);
   if (!line) throw new Error('That line is not in Next Actions any more.');
   if (awake(path).some((t) => keyOf(t.nextAction) === key)) throw new Error('That one is already awake.');
   const thread = store.createThread({ title: line.show.slice(0, 100), kind: 'next-action', project: isKnownProject(line.project) ? line.project : '' });

@@ -232,7 +232,7 @@ export async function gather(day, { now = Date.now() } = {}) {
       if (sent.length) sections.push(`## Mails he sent (Gmail)\n\n${sent.map((m) => `[${add('S', { kind: 'did', ref: { kind: 'mail', href: gmailLink(m.threadId), title: m.subject } })}] to ${m.to}: "${m.subject}" — ${cut(m.snippet, 300)}`).join('\n')}`);
     } catch (err) { log(`daily report: Gmail left out (${err.message})`); }
   }
-  if (!config.fake && google.googleConnected()) {
+  if (!config.fake && google.calendarConnected()) {
     try {
       const entries = await google.calendarList({ from: new Date(win.from).toISOString(), to: new Date(Math.min(win.to, now)).toISOString(), max: 50 });
       if (entries.length) sections.push(`## His calendar (context only: an entry alone does not show that it happened)\n\n${entries.map((e) => `- ${String(e.start).slice(11, 16) || 'all day'} ${e.title}`).join('\n')}`);
