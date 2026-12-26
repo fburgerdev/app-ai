@@ -1,12 +1,14 @@
 # Plugins
 
-Each library is an ordinary Git checkout under `plugins/` in the app-ai checkout. For Wellbeing, clone `fburgerdev/app-ai-plugins-shared` into `plugins/shared` on the machine running app-ai. The shared repository currently requires GitHub access. If you switch the active app between machines, install the library on both. You can also set `APP_AI_PLUGINS_DIR` to an absolute directory that contains the libraries.
+Open **Settings → Plugins**, enter the GitHub repository as `owner/name` or paste its HTTPS URL, then press **Add repository**. For Wellbeing use `fburgerdev/app-ai-plugins-shared`. Turn on **Wellbeing** when it appears to get the Pomodoro button. New plugins start off.
 
-Restart app-ai after installing, updating or moving a library, then open **Settings → Plugins**. New plugins start off. Once Wellbeing is on, the Pomodoro button appears in the top bar.
+app-ai saves the repository and its exact Git revision in `state.json` alongside the plugin switches and data. Handover sync carries those settings through app-ai-data. Each device downloads the same revision into a local cache that stays out of app-ai-data. For a private repository, each device needs Git access. If a download fails, **Retry download** tries the saved revision again. **Update** installs and syncs the latest revision, and **Remove** takes the library out of the setup while keeping plugin preferences.
+
+For development, you can still put a local checkout under `plugins/` (or `APP_AI_PLUGINS_DIR`) and restart app-ai. Local checkouts are specific to their device. Use one copy of each plugin.
 
 ## Moving a plugin
 
-Move the entire plugin directory to the destination library and keep the `id` in its `plugin.json`. Remove the source copy and restart app-ai. The app stores the enabled switch and data in its own state, using the plugin ID as the key. It keeps that state even when a library is absent. If two libraries contain the same ID, the plugin is unavailable until one copy is removed. Its saved state remains available after the conflict is resolved.
+Move the entire plugin directory and keep the `id` in its `plugin.json`. Update both registered repositories in Settings, or restart app-ai if you use local checkouts. app-ai stores the enabled switch and data by plugin ID, including while its library is absent. If both libraries declare the same ID, the plugin is unavailable until only one copy remains.
 
 ## Plugin files
 

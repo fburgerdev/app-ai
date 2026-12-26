@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getState, setState } from './state.js';
+import { libraryName } from './plugin-libraries.js';
 
 const ID = /^[a-z][a-z0-9-]{0,39}$/;
 
@@ -26,48 +27,95 @@ function file(dir, name) {
   return fs.lstatSync(filename, { throwIfNoEntry: false })?.isFile() ? filename : null;
 }
 
-export function mountPlugins(app, root, log) {
+export function mountPlugins(app, root, log, { checkout, changed = () => {} } = {}) {
   const plugins = new Map();
-  const duplicates = new Set();
-  const errors = [];
-  const scan = (dir) => {
-    try { return directories(dir); }
-    catch (error) {
-      errors.push(`Could not read the plugins in ${path.basename(dir)} (${error.code || 'read error'}).`);
-      return [];
-    }
+  let catalog;
+  let chain = Promise.resolve();
+  const serial = (fn) => {
+    const task = chain.then(fn);
+    chain = task.catch(() => {});
+    return task;
   };
-  for (const library of scan(path.resolve(root))) {
-    for (const dir of scan(library)) {
-      try {
-        const manifest = file(dir, 'plugin.json');
-        if (!manifest) continue;
-        const { id, name, description, apiVersion, toolbar } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-        if (typeof id !== 'string' || !ID.test(id) || typeof name !== 'string' || !name.trim()) throw new Error('plugin.json needs a valid id and name');
-        if (apiVersion !== 1) throw new Error('Unsupported plugin API version');
-        const browser = file(dir, 'browser.js');
-        if (!browser) throw new Error('browser.js is missing');
-        if (toolbar && (typeof toolbar.id !== 'string' || !ID.test(toolbar.id) || typeof toolbar.label !== 'string')) throw new Error('Invalid toolbar button');
-        if (duplicates.has(id) || plugins.has(id)) {
-          duplicates.add(id);
-          plugins.delete(id);
-          continue;
+  function discover(libraries, installed) {
+    plugins.clear();
+    const duplicates = new Set();
+    const errors = [];
+    const scan = (dir) => {
+      try { return directories(dir); }
+      catch (error) {
+        errors.push(`Could not read the plugins in ${path.basename(dir)} (${error.code || 'read error'}).`);
+        return [];
+      }
+    };
+    const sources = [...scan(path.resolve(root)).map(dir => ({ dir })), ...installed];
+    for (const { dir: library, repo, revision } of sources) {
+      for (const dir of scan(library)) {
+        try {
+          const manifest = file(dir, 'plugin.json');
+          if (!manifest) continue;
+          const { id, name, description, apiVersion, toolbar } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+          if (typeof id !== 'string' || !ID.test(id) || typeof name !== 'string' || !name.trim()) throw new Error('plugin.json needs a valid id and name');
+          if (apiVersion !== 1) throw new Error('Unsupported plugin API version');
+          const browser = file(dir, 'browser.js');
+          if (!browser) throw new Error('browser.js is missing');
+          if (toolbar && (typeof toolbar.id !== 'string' || !ID.test(toolbar.id) || typeof toolbar.label !== 'string')) throw new Error('Invalid toolbar button');
+          if (duplicates.has(id) || plugins.has(id)) {
+            duplicates.add(id);
+            plugins.delete(id);
+            continue;
+          }
+          const style = file(dir, 'style.css');
+          plugins.set(id, {
+            info: { id, name, repo, revision, description: typeof description === 'string' ? description : '',
+              toolbar: toolbar ? { id: toolbar.id, label: toolbar.label, after: typeof toolbar.after === 'string' ? toolbar.after : '' } : null,
+              style: Boolean(style) },
+            browser, style, server: file(dir, 'server.mjs'),
+          });
+        } catch (error) {
+          errors.push(`${path.basename(library)}/${path.basename(dir)}: ${error.message}`);
         }
-        const style = file(dir, 'style.css');
-        plugins.set(id, {
-          info: { id, name, description: typeof description === 'string' ? description : '',
-            toolbar: toolbar ? { id: toolbar.id, label: toolbar.label, after: typeof toolbar.after === 'string' ? toolbar.after : '' } : null,
-            style: Boolean(style) },
-          browser, style, server: file(dir, 'server.mjs'),
-        });
-      } catch (error) {
-        errors.push(`${path.basename(library)}/${path.basename(dir)}: ${error.message}`);
       }
     }
+    for (const id of duplicates) errors.push(`More than one plugin uses "${id}". Keep one copy and restart app-ai.`);
+    for (const error of errors) log(error);
+    return { entries: [...plugins.values()].map(({ info }) => info), errors, libraries };
   }
-  for (const id of duplicates) errors.push(`More than one plugin uses "${id}". Keep one copy and restart app-ai.`);
-  for (const error of errors) log(error);
-  const catalog = { entries: [...plugins.values()].map(({ info }) => info), errors };
+
+  catalog = discover([], []);
+  async function reconcile() {
+    const entries = getState().pluginLibraries;
+    const installed = await Promise.all(entries.map(async ({ repo, revision }) => {
+      try { return { repo, ...await checkout(repo, revision) }; }
+      catch { return { repo, revision, error: 'Could not download this revision. Check this device’s GitHub access and retry.' }; }
+    }));
+    catalog = discover(installed.map(({ repo, revision, error }) => ({ repo, revision, error })),
+      installed.filter(entry => entry.dir));
+    changed(catalog);
+    return catalog;
+  }
+
+  app.get('/api/plugin-libraries', (req, res) => res.json(catalog));
+  app.put('/api/plugin-libraries', async (req, res) => {
+    let repo;
+    try { repo = libraryName(req.body?.repo); }
+    catch (error) { return res.status(400).json({ error: error.message }); }
+    const action = req.body?.action || 'add';
+    if (!['add', 'update', 'remove', 'retry'].includes(action)) return res.status(400).json({ error: 'Unknown library action' });
+    try {
+      const result = await serial(async () => {
+        const previous = getState().pluginLibraries.find(entry => entry.repo === repo);
+        if (action === 'retry' || (action === 'add' && previous)) return reconcile();
+        const revision = action === 'remove' ? '' : (await checkout(repo)).revision;
+        const entries = getState().pluginLibraries.filter(entry => entry.repo !== repo);
+        if (revision) entries.push({ repo, revision });
+        setState({ pluginLibraries: entries });
+        return reconcile();
+      });
+      res.json(result);
+    } catch {
+      res.status(502).json({ error: `Could not download ${repo}. Check this device’s GitHub access and try again.` });
+    }
+  });
 
   app.get('/api/plugins/:id/:asset', (req, res) => {
     const plugin = plugins.get(req.params.id);
@@ -114,5 +162,5 @@ export function mountPlugins(app, root, log) {
       res.status(500).json({ error: 'Plugin could not complete the request' });
     }
   });
-  return catalog;
+  return { catalog: () => catalog, reconcile: () => serial(reconcile) };
 }

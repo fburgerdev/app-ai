@@ -43,7 +43,7 @@ export function createPluginHost({ context, request, reportError }) {
       if (active.get(id) !== plugin) return;
       remove(id, plugin);
       // A broken plugin can be turned off in Settings. Retry on the next enable.
-      active.set(id, {});
+      active.set(id, { revision: info.revision });
       reportError(new Error(`${info.name}: ${error.message}`));
     }
   }
@@ -52,14 +52,17 @@ export function createPluginHost({ context, request, reportError }) {
     refresh(entries, nextStates) {
       states = nextStates || {};
       const wanted = new Set(entries.filter(({ id }) => entry(id).enabled === true).map(({ id }) => id));
-      for (const [id, plugin] of active) if (!wanted.has(id)) remove(id, plugin);
+      for (const [id, plugin] of active) {
+        const info = entries.find(entry => entry.id === id);
+        if (!wanted.has(id) || plugin.revision !== info.revision) remove(id, plugin);
+      }
       for (const info of entries) {
         if (!wanted.has(info.id)) continue;
         const plugin = active.get(info.id);
         if (plugin) {
           try { plugin.instance?.update?.(); } catch (error) { reportError(error); }
         } else {
-          const starting = {};
+          const starting = { revision: info.revision };
           active.set(info.id, starting);
           void start(info, starting);
         }

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { DATA_DIR } from './config.js';
 import { events } from './store.js';
 import { replaceFile } from './util.js';
+import { librarySettings } from './plugin-libraries.js';
 
 const FILE = path.join(DATA_DIR, 'state.json');
 
@@ -104,6 +105,7 @@ const DEFAULTS = {
   // or `project` (one project or area, `members` its names, until he ends it or `until`).
   focus: { on: false, until: 0, scope: 'deep', project: '', members: [] },
   plugins: {},
+  pluginLibraries: [],
   hidden: [], // parts of the page he switched off in Settings → Layout (keys the page defines)
   // How he arranged the page (Settings → Layout and Shortcuts). The page defines the keys;
   // here they are only kept and cleaned.
@@ -188,6 +190,7 @@ function load() {
   state.sleep = { ...DEFAULTS.sleep, ...(state.sleep || {}) };
   state.focus = { ...DEFAULTS.focus, ...(state.focus || {}) };
   if (!state.plugins || typeof state.plugins !== 'object' || Array.isArray(state.plugins)) state.plugins = {};
+  state.pluginLibraries = librarySettings(state.pluginLibraries);
   if (state.pomodoro && !Object.hasOwn(state.plugins, 'wellbeing')) {
     state.plugins = { ...state.plugins, wellbeing: { data: state.pomodoro } };
   }
@@ -286,6 +289,7 @@ export function setState(patch) {
   if (patch.look && typeof patch.look === 'object') next.look = cleanLook(patch.look, next.look);
   if (patch.alt && typeof patch.alt === 'object') next.alt = cleanAlt(patch.alt, next.alt);
   if (patch.plugins) next.plugins = patch.plugins;
+  if (patch.pluginLibraries) next.pluginLibraries = librarySettings(patch.pluginLibraries);
   if (patch.focus != null) { const f = focusFrom(patch.focus, next.sleep); if (f) next.focus = f; }
   if (patch.sleep && typeof patch.sleep === 'object') {
     const sl = { ...DEFAULTS.sleep, ...next.sleep };

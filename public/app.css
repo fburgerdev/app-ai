@@ -1535,6 +1535,7 @@ a.chip:hover { border-color: var(--muted); }
 .repo-glyph { color: var(--muted); font-size: 14px; }
 .repo-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--you); }
 .repo-pick { display: flex; align-items: center; gap: 10px; }
+.window-body .repo-pick { flex-wrap: wrap; }
 .repo-input {
   flex: 1; min-width: 0;
   background: var(--raised); border: 1px solid var(--line); border-radius: 7px;
