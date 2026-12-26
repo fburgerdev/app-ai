@@ -1,0 +1,6 @@
+{
+  "id": "calendar",
+  "name": "Calendar",
+  "description": "Use Google Calendar and prepare for upcoming events in the inbox.",
+  "apiVersion": 1
+}

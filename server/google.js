@@ -15,6 +15,7 @@ import { DATA_DIR, GOOGLE_TOKEN_FILE, log } from './config.js';
 import { defineServer, defineTool } from './mcptools.js';
 import { decryptBytes, encryptToOwnKey, secretsEnabled } from './secrets.js';
 import { legacyGmail } from './gmail-policy.js';
+import { calendarProfile } from './calendar-policy.js';
 
 const scopeUrl = (scope) => `https://www.googleapis.com/auth/${scope}`;
 const MODIFY = 'https://www.googleapis.com/auth/gmail.modify';
@@ -42,7 +43,7 @@ export function setHttp(fn) {
   http = fn;
 }
 
-const configured = () => Boolean(config.google.clientId && config.google.clientSecret);
+const configured = () => Boolean(config?.google?.clientId && config.google.clientSecret);
 const usesSharedData = () => Boolean(config?.hubHandover && config.dataRepo);
 export const canShareConnection = () => usesSharedData() && configured() && secretsEnabled();
 export const changingGoogleConnection = () => changingConnection;
@@ -149,11 +150,14 @@ export function googleStatus() {
   const connected = Boolean(configured() && token?.refresh_token);
   const gmailEnabled = Boolean(selectGmail());
   const gmailConnected = gmailEnabled && connected && hasGmailGrant(token);
+  const calendarEnabled = Boolean(calendarProfile());
+  const calendarConnected = calendarEnabled && connected && hasCalendarGrant(token);
   // A sign-in from before archiving existed holds no record of its permissions; it has
   // to be made again before Send can archive.
   const canArchive = gmailConnected && String(token.scope || '').split(' ').includes(MODIFY);
   return {
-    configured: configured(), connected, gmailEnabled, gmailConnected, canArchive, email: token?.email || '',
+    configured: configured(), connected, gmailEnabled, gmailConnected, calendarEnabled, calendarConnected,
+    canArchive, email: token?.email || '',
     shared: sharedToken !== undefined && !sharingError, canShare: canShareConnection(), sharingError,
     needsAgeKey: usesSharedData() && !secretsEnabled(),
   };
@@ -162,10 +166,23 @@ export function googleStatus() {
 export const googleConnected = () => googleStatus().connected;
 export const gmailConnected = () => googleStatus().gmailConnected;
 export const gmailEnabled = () => Boolean(selectGmail());
+export const calendarConnected = () => googleStatus().calendarConnected;
 
 // Old saved tokens didn't always keep the scope. New calendar-only sign-ins do.
 export function hasGmailGrant(token = readToken()) {
   return Boolean(token?.refresh_token && (!token.scope || /\/auth\/gmail\.(readonly|modify|compose)\b/.test(token.scope)));
+}
+
+// Older sign-ins without saved scopes were made when Calendar was always requested.
+export function hasCalendarGrant(token = readToken()) {
+  const scopes = String(token?.scope || '').trim().split(/\s+/).filter(Boolean);
+  return Boolean(token?.refresh_token && (!scopes.length ||
+    ['calendar.events', 'calendar'].some(scope => scopes.includes(scopeUrl(scope)))));
+}
+
+function requireCalendar() {
+  if (!calendarProfile()) throw new Error('Enable Calendar in Settings → Plugins.');
+  if (!hasCalendarGrant()) throw new Error('Calendar access is missing. Connect Google under Connections.');
 }
 
 function requireGmail() {
@@ -178,7 +195,8 @@ function requireGmail() {
 
 export function authUrl(redirectUri) {
   const state = crypto.randomBytes(16).toString('hex');
-  const scopes = [...(selectGmail()?.scopes || []), 'calendar.events'].map(scopeUrl).join(' ');
+  const scopes = [...new Set([...(selectGmail()?.scopes || []), ...(calendarProfile()?.scopes || [])])].map(scopeUrl).join(' ');
+  if (!scopes) throw new Error('Enable Calendar or Gmail in Settings → Plugins before connecting Google.');
   pendingStates.set(state, { redirectUri, scopes, expires: Date.now() + 10 * 60_000 });
   const params = new URLSearchParams({
     client_id: config.google.clientId,
@@ -581,6 +599,7 @@ const eventLine = (e) => ({
 });
 
 export async function calendarList({ from, to, query, max = 50 }) {
+  requireCalendar();
   const params = new URLSearchParams({
     timeMin: new Date(from).toISOString(),
     timeMax: new Date(to).toISOString(),
@@ -602,6 +621,7 @@ const CLAUDE_COLOR = '6';
 // nobody hears of the entry and Florian passes the link on himself.
 const ADDRESS = /^[^\s@<>,;"']+@[^\s@<>,;"']+\.[^\s@<>,;"']+$/;
 export async function calendarCreate({ title, start, end, allDay, location, description, meet, guests }) {
+  requireCalendar();
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const when = (v) => (allDay ? { date: String(v).slice(0, 10) } : { dateTime: new Date(v).toISOString(), timeZone: zone });
   const invited = [...new Set((Array.isArray(guests) ? guests : []).map((g) => String(g).trim().toLowerCase()).filter(Boolean))];
@@ -640,10 +660,15 @@ export async function buildGoogleServer({ onInvite, saveAttachment } = {}) {
     }
   };
   const mailTools = hasGmailGrant() ? selectGmail()?.tools || [] : [];
+  const calendarTools = hasCalendarGrant() ? calendarProfile()?.tools || [] : [];
+  const instructions = [
+    ...(calendarTools.length ? ['Google Calendar.'] : []),
+    ...(mailTools.length ? ['Gmail. Draft mail as a file for the user to review and send.'] : []),
+  ].join(' ');
   return defineServer({
     name: 'google',
     version: '1.0.0',
-    instructions: mailTools.length ? 'Google Calendar and Gmail. Draft mail as a file for the user to review and send.' : 'Google Calendar.',
+    instructions,
     tools: [
       ...(mailTools.includes('search') ? [tool('gmail_search', 'Search mail with Gmail search syntax (from:, to:, subject:, newer_than:7d, in:sent, is:unread …). Returns the newest matching messages with their thread ids.',
         { query: z.string(), max: z.number().int().min(1).max(25).optional() }, guarded(gmailSearch))] : []),
@@ -651,9 +676,9 @@ export async function buildGoogleServer({ onInvite, saveAttachment } = {}) {
         { threadId: z.string() }, guarded(gmailReadThread))] : []),
       ...(saveAttachment && mailTools.includes('attachment') ? [tool('gmail_download_attachment', 'Download one attachment of a mail onto this thread\'s workbench. The messageId and part come from gmail_read_thread. Download only what the task needs.',
         { messageId: z.string(), part: z.string() }, guarded(async ({ messageId, part }) => saveAttachment(await gmailAttachment({ messageId, part }), { messageId, part })))] : []),
-      tool('calendar_list', 'List the entries in Florian\'s calendar between two moments (ISO 8601).',
-        { from: z.string(), to: z.string(), query: z.string().optional(), max: z.number().int().min(1).max(100).optional() }, guarded(calendarList)),
-      tool('calendar_create', 'Add an entry to Florian\'s own calendar. For allDay give dates (YYYY-MM-DD) with the end date being the day after the last day. With `guests`, Google sends each of them an invitation by mail at once.',
+      ...(calendarTools.includes('list') ? [tool('calendar_list', 'List the entries in the user’s calendar between two moments (ISO 8601).',
+        { from: z.string(), to: z.string(), query: z.string().optional(), max: z.number().int().min(1).max(100).optional() }, guarded(calendarList))] : []),
+      ...(calendarTools.includes('create') ? [tool('calendar_create', 'Add an entry to the user’s own calendar. For allDay give dates (YYYY-MM-DD) with the end date being the day after the last day. With `guests`, Google sends each of them an invitation by mail at once.',
         {
           title: z.string(),
           start: z.string().describe('ISO 8601 with offset, or YYYY-MM-DD for all-day'),
@@ -662,12 +687,12 @@ export async function buildGoogleServer({ onInvite, saveAttachment } = {}) {
           location: z.string().optional(),
           description: z.string().optional(),
           meet: z.boolean().optional().describe('true to attach a Google Meet link'),
-          guests: z.array(z.string()).max(20).optional().describe('Mail addresses to invite. Google mails each an invitation at once and it cannot be taken back: only people Florian named, or agreed to, as guests of this entry in this thread. Leave out otherwise.'),
+          guests: z.array(z.string()).max(20).optional().describe('Mail addresses to invite. Google mails each an invitation at once and it cannot be taken back: only people the user named, or agreed to, as guests of this entry in this thread. Leave out otherwise.'),
         }, guarded(async (args) => {
           const out = await calendarCreate(args);
           if (out.invited?.length) { try { onInvite?.({ title: args.title, start: args.start, invited: out.invited }); } catch { /* the entry is made either way */ } }
           return out;
-        })),
+        }))] : []),
     ],
   });
 }

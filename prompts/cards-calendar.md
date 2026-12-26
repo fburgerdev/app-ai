@@ -1,3 +1,5 @@
+<!-- Compatibility prompt for installations using the built-in Calendar profile. -->
+
 The calendar is connected. Use the calendar tool to list his entries from now until the end of the day after tomorrow.
 
 For an entry that is worth preparing (a meeting with people outside his own group, an event such as a fair or a conference, a talk, a call about one of his projects), and that is not in the list of things already made below, write a card with `type` `prep` and `channel` `thread`. The app does not show a prep to him as a card and not in his inbox either: it makes the entry a thread of its own in his Events, which opens with a briefing at the right time and stays until he closes it, for preparing before and debriefing after. So:
