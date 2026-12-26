@@ -615,7 +615,7 @@ test('the Pi\'s update script: no answer is not "idle", and an old "Update now" 
   const firstVersion = git(appDir, 'rev-parse', '--short', 'HEAD').trim();
   fs.mkdirSync(path.join(appDir, 'deploy'));
   fs.mkdirSync(path.join(appDir, 'server'));
-  for (const file of ['deploy/update.sh', 'server/config.js', 'package.json']) {
+  for (const file of ['deploy/update.sh', 'server/config.js', 'server/handover-policy.js', 'package.json']) {
     fs.copyFileSync(new URL(`../${file}`, import.meta.url), path.join(appDir, file));
   }
   fs.mkdirSync(data);

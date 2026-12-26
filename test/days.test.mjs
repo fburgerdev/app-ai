@@ -148,3 +148,13 @@ test('an empty day, and days that are not', async () => {
   assert.equal((await call('POST', `/api/reports/${shiftDay(today, 1)}/make`, {})).status, 400, 'tomorrow');
   assert.equal((await call('GET', '/api/reports/nonsense')).status, 404);
 });
+
+test('turning Reports off keeps history and rejects both changes', async () => {
+  assert.equal((await call('PUT', '/api/plugins/daily-reports', { enabled: false })).status, 200);
+  const { today, enabled, pending, filesNotes } = (await call('GET', '/api/reports')).data;
+  assert.deepEqual({ enabled, pending, filesNotes }, { enabled: false, pending: [], filesNotes: false });
+  const { report } = (await call('GET', `/api/reports/${today}`)).data;
+  assert.equal(report.added[0].text, 'Met Ben at the market');
+  assert.equal((await call('POST', `/api/reports/${today}/make`, {})).status, 409);
+  assert.equal((await call('POST', `/api/reports/${today}/add`, { text: 'Read only' })).status, 409);
+});

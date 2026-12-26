@@ -2045,7 +2045,7 @@ html.is-arranging .out-folded-list { max-height: 60vh; overflow: auto; }
 /* ---------- daily reports ---------- */
 
 .reports-new { width: 7px; height: 7px; border-radius: 50%; background: var(--you); }
-.reports-new[hidden] { display: none; }
+#open-reports[hidden], .reports-new[hidden] { display: none; }
 .reports { width: min(60rem, 94vw); height: min(48rem, 90dvh); }
 .reports[open] { grid-template-columns: 8.5rem minmax(0, 1fr); }
 .reports-days { overflow-y: auto; }

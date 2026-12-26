@@ -1,6 +1,6 @@
 # Plugins
 
-Open **Settings → Plugins**, enter the GitHub repository as `owner/name` or paste its HTTPS URL, then press **Add repository**. For Wellbeing use `fburgerdev/app-ai-plugins-shared`. Turn on **Wellbeing** when it appears to get the Pomodoro button. New plugins start off.
+Open **Settings → Plugins**, enter the GitHub repository as `owner/name` or paste its HTTPS URL, then press **Add repository**. For shared plugins, add or update `fburgerdev/app-ai-plugins-shared`. New workflows start off on a fresh install.
 
 app-ai saves the repository and its exact Git revision in `state.json` alongside the plugin switches and data. Handover sync carries those settings through app-ai-data. Each device downloads the same revision into a local cache that stays out of app-ai-data. For a private repository, each device needs Git access. If a download fails, **Retry download** tries the saved revision again. **Update** installs and syncs the latest revision, and **Remove** takes the library out of the setup while keeping plugin preferences.
 
@@ -57,6 +57,28 @@ Add or update the shared library and turn on **Opportunities**. It offers editab
 Update the personal library to add **Opportunity rules**. Enable it alongside **Opportunities** with the existing writable Brain connection to use the vault's outreach, reply and Waiting For rules. On existing Brain installations, the built-in workflow stays available until the packages arrive, and first discovery adopts them while respecting saved switches. You can update the app before updating either library.
 
 **Settings → General → Look for opportunities** pauses reply drafts, proposals and outreach. Due chases remain available when the personal workflow is active. Turning off the **Opportunities** plugin pauses both kinds of cards. Calendar preparation continues independently.
+
+## Wellbeing
+
+Turn on **Wellbeing** for the Pomodoro timer and sleep screen. Set sleep hours in the plugin's settings. Settings is available from the sleep screen so you can change the hours or turn the feature off. Existing sleep settings and Pomodoro preferences carry over to the updated package.
+
+## Daily reports
+
+Turn on **Daily reports** to open Reports from the top bar or command palette. Enter a local time in the plugin settings for automatic reports, or leave it empty to write on request. The app uses recorded inbox activity and available connections. You can add your own lines. With a writable Brain, the lines also go to the notes pad for filing in the next update.
+
+The first discovery adopts an explicitly enabled legacy schedule from `config.json`. Turning the plugin off cancels report generation and leaves saved reports available in read-only history.
+
+## Supervisor
+
+Turn on **Supervisor** and choose **Continue when no decision is needed** and **Review queued Next messages** independently. The first can carry on a finished reply that only asks for a go-ahead. The second can hold a queued Next message when a decision is needed. A scheduled go-ahead checks the switch again before it runs. Ordinary retries, explicit continuations and Next remain available.
+
+Existing profiles use their prior go-ahead and Next review behavior until first discovery. Discovery adopts those choices. The saved switches control subsequent runs. Model and effort settings continue to travel in app-ai-data with the rest of the profile.
+
+## Device handover
+
+For a private pair, configure the devices and shared data repository as in [Device handover](laptop.md#device-handover). Install or update the shared library and turn on **Device handover** on the controller. Transfer and take-back are in the controller's inbox status menu. The controller must own the inbox to change this shared switch.
+
+Legacy pairs keep their saved owner and adopt the plugin on discovery. The local ownership record also allows recovery if the library cannot load. Git backup and restore are configured separately, and work on a single installation.
 
 ## Plugin files
 

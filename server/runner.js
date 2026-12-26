@@ -35,6 +35,7 @@ import { calendarProfile } from './calendar-policy.js';
 import { limitLabel, resumeAt, clock } from './limits.js';
 import * as retry from './retry.js';
 import { supervise } from './supervise.js';
+import { supervisorProfile } from './supervisor-policy.js';
 import * as gate from './gate.js';
 import * as stack from './stack.js';
 import { threadProvider } from './providers/index.js';
@@ -485,6 +486,11 @@ function startHeld(t, now = Date.now()) {
   const { held } = t;
   const added = t.pending || [];
   const kind = held.kind || 'limit';
+  if (kind === 'goahead' && (config.autoRetry.enabled === false || !supervisorProfile()?.continueWhenNoDecision)) {
+    store.updateThread(t.id, { state: 'ready', held: null, remerge: null, activity: '', queuedAt: now });
+    supervisorNote(t.id, '[The supervisor’s automatic continuation is off. Send a message to pick up the work.]');
+    return;
+  }
   const own = kind === 'limit' ? null : retry.resumeText(held, now);
   const prompt = [
     own ? own.prompt : `[The app: this turn was cut off by Claude's usage limit (the ${limitLabel(held.type)}) at ${dateTimeDMY(held.at)}. The limit has lifted now and the app started the turn again by itself; Florian has not written anything since, unless a message follows below. Carry on where you stopped and finish the work. Do not start over: look first at what is already there (what you wrote above, the files in the artifacts folder, commits on the thread's branch), and open the repo again if you were working in one. The message the turn was about:]`,
@@ -1202,17 +1208,24 @@ async function runTurn(threadId, prompt) {
     const queued = latest?.queued || [];
     const didWork = run.didWork;
     const clean = latest && !limited && !result.aborted && !result.error && !run.carryOn;
-    const autoGoAhead = config.autoRetry?.goAhead ?? brain.vaultWritable();
+    const profile = clean ? supervisorProfile() : null;
+    const autoGoAhead = profile?.continueWhenNoDecision === true && config.autoRetry.enabled !== false &&
+      didWork && !queued.length && !latest.doneAfter && latest.kind !== 'card' && !run.stackWait;
+    const reviewNext = profile?.reviewQueuedNext === true && queued.length > 0;
     let verdict = null;
-    if (clean && (queued.length || (autoGoAhead && didWork && !latest.doneAfter && latest.kind !== 'card'))) {
+    if (autoGoAhead || reviewNext) {
       activity('The supervisor looks at the reply');
-      verdict = await supervise({ reply: run.text, queued: queued.map((q) => q.text || '(only files)'), model: config.queue?.pickModel || 'haiku', fake: config.fake });
+      verdict = await supervise({
+        reply: run.text, queued: queued.map((q) => q.text || '(only files)'),
+        model: config.queue?.pickModel || 'haiku', fake: config.fake,
+        profile, continueWhenNoDecision: autoGoAhead, reviewQueuedNext: reviewNext,
+      });
     }
     // Ended on an error, Claude asked to look again later, or the reply only waited for a
     // go-ahead: it carries on by itself (retry.js), unless he added something meanwhile
     // (that goes first) or a safety handle is reached.
     // A lead waiting for its stack is woken by its subthreads, not by the supervisor.
-    const goahead = autoGoAhead && verdict?.verdict === 'goahead' && !queued.length && !run.stackWait ? (verdict.why || 'it only asked for a go-ahead') : '';
+    const goahead = autoGoAhead && verdict?.verdict === 'goahead' ? (verdict.why || 'it only asked for a go-ahead') : '';
     const plan = !limited && !result.aborted && latest && !(latest.pending || []).length && !(clean && queued.length)
       ? retry.turnPlan({ auto: latest.auto, error: result.error, carryOn: run.carryOn, goahead, didWork, opts: config.autoRetry })
       : null;
@@ -1247,7 +1260,8 @@ async function runTurn(threadId, prompt) {
     // or a stop it waits for him too.
     let nextTier = '';
     if (fresh.queued?.length) {
-      const why = result.aborted ? 'you stopped the assistant' : result.error ? 'the turn ended on an error' : verdict?.next === 'hold' ? (verdict.why || 'The assistant asked you something first') : '';
+      const holdNext = verdict?.next === 'hold' && supervisorProfile()?.reviewQueuedNext;
+      const why = result.aborted ? 'you stopped the assistant' : result.error ? 'the turn ended on an error' : holdNext ? (verdict.why || 'The assistant asked you something first') : '';
       if (why) {
         store.updateThread(threadId, { queuedHeld: why });
         if (!result.aborted) supervisorNote(threadId, `[The supervisor held what you queued as "Next": ${why}. Run it as it is, change it, or write something else.]`);

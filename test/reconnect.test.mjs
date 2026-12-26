@@ -11,6 +11,7 @@ test('closed live feed retries without duplicating native retries or resetting s
   const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   const sources = [], timers = [];
   let refreshed = 0;
+  let reportsLoaded = 0;
   class EventSource {
     static CLOSED = 2;
     constructor() { sources.push(this); }
@@ -22,6 +23,7 @@ test('closed live feed retries without duplicating native retries or resetting s
     EventSource, setTimeout: fn => timers.push(fn),
     S: { current: 'selected', threads: new Map([['selected', {}]]) },
     refreshThread: () => refreshed++, load: noop, loadProjects: noop,
+    loadReports: () => reportsLoaded++,
     connLost: noop, connBack: noop, checkStatus: noop, onThread: noop,
     onThreadDeleted: noop, onMessage: noop, onLive: noop, onArtifacts: noop,
     setBrain: noop, onReports: noop, usePluginCatalog: noop,
@@ -38,12 +40,14 @@ test('closed live feed retries without duplicating native retries or resetting s
   }
   await sources[2].onopen();
   assert.equal(refreshed, 1);
+  assert.equal(reportsLoaded, 1);
 });
 
 test('one missed probe stays online and a truncated feed reaches the browser', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-reconnect-'));
   process.env.APP_AI_DATA = dir;
   fs.writeFileSync(path.join(dir, 'link.json'), JSON.stringify({ choice: 'remote', handedOverAt: 1 }));
+  const { loadConfig } = await import('../server/config.js');
   const link = await import('../server/link.js');
   let probes = 0, stream;
   const hub = http.createServer((req, res) => {
@@ -67,7 +71,15 @@ test('one missed probe stays online and a truncated feed reaches the browser', a
     return 'http://127.0.0.1:' + server.address().port;
   };
   const url = await listen(laptop);
-  await link.initLink({ remote: await listen(hub), hubHandover: true, remoteCheckSeconds: 1 }, { busy: () => false });
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    remote: await listen(hub), hubHandover: true, remoteCheckSeconds: 1,
+  }));
+  const config = loadConfig();
+  await link.initLink(config, {
+    busy: () => false,
+    boot: link.readBootState(config.handoverTopology),
+    authorize: () => ({}),
+  });
   for (let i = 0; i < 100 && probes < 3; i++) {
     await sleep(50);
     if (probes >= 2) assert.equal(link.status().online, true);
