@@ -14,7 +14,7 @@ It is a personal tool, built for one person's way of working (Getting Things Don
 - **Finished things, not suggestions.** In the background the app makes *cards*: a LinkedIn note, a first mail or a follow-up, written and ready. You accept, edit in place, or decline with a reason, and it learns from the reason.
 - **Memory you can read and correct.** Context lives in a Markdown vault on GitHub. Threads can only read it. Facts reach it only when you press **Update brain**: one run files what *you* said and decided, never Claude's own reasoning, and makes one commit. What it is unsure about comes back to you as a thread of questions.
 - **Claude never sends.** A mail is a card with **Put in Gmail** and **Send** buttons, and only you press them. Calendar guests are invited only when you ask for it.
-- **It runs where you are.** A laptop does the work. A Raspberry Pi takes over when the laptop sleeps, and the phone talks to it, by voice if you like.
+- **It runs where you are.** A laptop does the work. A Raspberry Pi takes over when the laptop sleeps, and you can open the inbox from your phone's browser.
 
 ## A tour
 
@@ -24,12 +24,10 @@ It is a personal tool, built for one person's way of working (Getting Things Don
 | **Cards.** Opportunities, chases for things you are waiting on, and proposals for work Claude could do. Y accepts and copies, N declines. | **Mail.** Claude writes the mail as a card you can edit. Your edits are kept as versions, and the brain update learns your voice from them. |
 
 <p align="center">
-  <img src="docs/images/talk-phone.png" width="280" alt="The Talk page on a phone">
-  &nbsp;&nbsp;&nbsp;
   <img src="docs/images/thread-phone.png" width="280" alt="A thread on a phone">
 </p>
 
-**Talk** (left) is for walking. A small "host" model reads threads aloud and sends what you say to the right place: a reply to the open thread, a new thread, a command, or a question it answers itself. On the right is the whole app in a phone's browser.
+**On the phone.** The inbox fits in a single column, with the reply box at the bottom.
 
 ![Settings → Layout: switch off any part of the page](docs/images/settings-layout.png)
 
@@ -50,7 +48,7 @@ There is more, all of it in the [manual](docs/manual.md):
 flowchart LR
   subgraph You
     B[Browser on the laptop]
-    P[Phone: app or Talk page]
+    P[Browser on the phone]
   end
   subgraph Server["Node server (laptop, or the Pi)"]
     Q[Queue and cards]
@@ -97,10 +95,8 @@ Only the first row is required. Everything else adds one feature and can be left
 | Threads and state kept on GitHub, and taken over by another computer | A private repo as `dataRepo` | [manual: state](docs/manual.md#where-things-are-and-how-the-state-is-saved) |
 | Start the app automatically on Windows or Linux | Run the installer in `deploy/windows` or `deploy/linux` | [laptop.md](docs/laptop.md#autostart) |
 | Gmail and Calendar (mail cards that send, events, mail threads) | Your own Google Cloud OAuth client, about 10 minutes, free | [google.md](docs/google.md) |
-| The app on your phone, and the Talk page with speech | Tailscale on both devices, plus `tailscale serve` and `allowedHosts` (speech needs https) | [pi.md](docs/pi.md#without-a-pi-reaching-the-laptop-from-the-phone) |
+| The app on your phone | Tailscale on both devices, plus `tailscale serve` and `allowedHosts` | [pi.md](docs/pi.md#without-a-pi-reaching-the-laptop-from-the-phone) |
 | Work going on while the laptop sleeps | A Raspberry Pi 4/5 (64-bit) with Tailscale, the systemd units in `deploy/`, and `remote` in the laptop's config | [pi.md](docs/pi.md), [laptop.md](docs/laptop.md) |
-| Better listening and a real voice on Talk | A Groq key (Whisper); Piper on the server; an OpenAI key as an option | [voice.md](docs/voice.md) |
-| Calling the inbox from a real phone number | Twilio with ConversationRelay and a public https address. Built and tested against a simulated call only. | [calling.md](docs/calling.md) |
 | Claude renaming and creating repos | Nothing if git on the machine is signed in; otherwise a GitHub token | [repos.md](docs/repos.md) |
 | Claude running commands on the Pi (`pi_shell`) | An SSH key from the laptop to the Pi, and a sudoers entry | [pi.md](docs/pi.md#claude-runs-the-pi) |
 | Video Kit and Code Kit | The optional Companion apps plugin and Git access to each app's own repo | [plugin setup](docs/plugins.md#companion-apps) |
@@ -141,14 +137,12 @@ Be warned that the prompts in `prompts/` are written for one person and use his 
 - [docs/pi.md](docs/pi.md): running it on a Raspberry Pi, and reaching it from the phone
 - [docs/google.md](docs/google.md): connecting Gmail and Google Calendar
 - [docs/repos.md](docs/repos.md): threads that work in GitHub repos
-- [docs/voice.md](docs/voice.md): Whisper and Piper for the Talk page
-- [docs/calling.md](docs/calling.md): calling in through Twilio
 
 ## Layout of the repo
 
 ```
-server/     the app: runner, queue, cards, brain update, mail, repos, sync, voice
-public/     the page (index.html, app.js) and the Talk page (walk.html, walk.js)
+server/     the app: runner, queue, cards, brain update, mail, repos, sync
+public/     the browser interface (index.html, app.js)
 prompts/    the instructions for each kind of Claude run
 deploy/     autostart for Windows and Linux, systemd units and the Linux updater
 scripts/    login, demo, read-log viewer

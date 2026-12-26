@@ -4,7 +4,7 @@ Everything the app does, feature by feature. What it is, how to install it and w
 
 ## The screen
 
-- **The top bar** is always there: the inbox button with the number waiting, Focus, the daily reports, which computer does the work, what Claude used today, Video Kit, Code Kit, Talk, Search and Settings.
+- **The top bar** is always there: the inbox button with the number waiting, Focus, the daily reports, which computer does the work, what Claude used today, Video Kit, Code Kit, Search and Settings.
 - **The inbox** is out of the way until you want it: move the pointer to the left edge of the window and it slides in; move away and it leaves. Alt+L or the inbox button does the same, and "Keep open" at its top makes it a fixed column.
 - **The outline** on the right: projects and areas, People and Someday (see "The outline" below).
 - **Settings** opens as a window: General (light or dark, the colour of what is yours, the size of the text, what quick select starts on, sleep time), Layout (which parts of the page show, the order of the buttons, your own reply buttons), Queue (what the queue has learned), Shortcuts (the keys with Alt can be changed), Connections (Google, calling by phone), Stats, System (version and updates, backup to GitHub, where the app runs). Stats show the last count at once, with its time, and count again in the background at most every five minutes.
@@ -255,42 +255,9 @@ Add Video Kit through **Settings → Plugins → Companion apps**. It normally r
 
 Add Code Kit through **Settings → Plugins → Companion apps**. It normally runs on port 4600, where it can open architecture documents and run a selected Git revision. Comments are kept in `codekit-data/logs/<repo>/comments.md`. [Companion app setup](plugins.md#companion-apps)
 
-## Talk: the host
-
-`/walk`, or **Talk** in the top bar. You speak or type to the **host**, a small model (Haiku) that sits between you and the threads. For everything you say it decides where it goes:
-
-- **To the open thread.** After a thread has been read to you, what you say is your reply to it. It is sent, and the next thread is read out. No closing keyword is needed.
-- **To a new thread**, when it is a new piece of work for Claude ("ask Claude to find out when the board meets").
-- **To the app**, when it is a command: next, done, repeat, read all, new thread, cancel, goodbye. A thread by name works too ("open the grant one").
-- **Nowhere: it answers itself.** Ask what is waiting, what a thread said, or anything a chatbot can answer. Questions that need more (something current from the web, careful thought) go to a stronger model (Sonnet), which may search the web. The host keeps the conversation in mind, so you can ask follow-ups, and "make that a thread" turns the conversation into one.
-
-The short commands and "…and send it" at the end of a sentence work without the model, at once. If the model fails, nothing is lost: say "send" to give what you said to the open thread as it is.
-
-**A better ear and voice.** By default the page uses the phone's own speech recognition and voice. With a Groq key the page records you itself and Groq's Whisper transcribes, which is far more accurate; with Piper installed the app speaks in its own voice, made on the machine it runs on. Both work from the Pi with the laptop off: [voice.md](voice.md).
-
-How it listens and speaks with the phone's own engines:
-
-- **Pauses.** The phone stops listening after every sentence. The page joins the pieces and hands them on only after a pause (2.5 seconds; settable), so a thought with a breath in it stays one message. A bar under the text shows the pause running. If you break off mid-thought, the host holds it and adds what comes next.
-- **Mistakes.** The host gets the phone's other guesses along with its first one, and the names you use: your project names, plus any you list under "Names and words I use" in the settings. It repairs clear mishearings and leaves the rest as you said it. A reply sent by voice is marked as dictated.
-- **Reading aloud** goes sentence by sentence in a voice you can choose, at a speed you can set. Tap the big button, or use a chip, to interrupt. With "I am wearing headphones" on, the page keeps listening while it speaks and you can talk over it.
-- **Sounds.** A short tone tells you that something was taken, and another where it went, so you do not have to look.
-- **The screen** shows the conversation, the open thread and, under everything you said, where it went.
-- **A dropped connection** (a tunnel, a dead spot) is picked up again by itself. What you said meanwhile is delivered then, and what the host said meanwhile is read out then.
-- **English and German.** Set what you speak in the settings; the host and the summaries of the threads follow.
-- "What happened" in the settings lists the page's last steps, with a Copy button, for when something does not work.
-
-Good to know:
-
-- Speaking needs Chrome (Android or computer) and, on the phone, the app reachable over https: [pi.md](pi.md) (the Tailscale part works for a laptop too). Typing works everywhere.
-- Chrome stops listening when the screen goes off. The page keeps the screen on; "Lock for the pocket" covers it with a dark shield that ignores touches.
-- Cards are left out; they are for reading and editing.
-- Every thing you say costs one small Haiku request. The conversation with the host itself is not kept and does not go into the brain; only what it passes to a thread does.
-
-A real phone number does the same through Twilio, for a per-minute price: [calling.md](calling.md).
-
 ## On the phone
 
-The whole app works in the phone's browser under the same address as Talk. One column: the top bar, the thread, the reply box at the bottom. The inbox and the folders are behind the inbox button. On a card, swipe right to accept and left to decline, or use the buttons; the text is edited in place. "Add to Home screen" in the browser's menu makes it open like an app.
+The whole app works in your phone's browser. [Set up phone access](pi.md#without-a-pi-reaching-the-laptop-from-the-phone) to open the inbox over Tailscale. The top bar, thread and reply box fit in one column. The inbox button opens the inbox and folders. On a card, swipe right to accept and left to decline, or use the buttons. You can edit the text in place. "Add to Home screen" in the browser's menu makes it open like an app.
 
 ## Daily reports
 
@@ -430,7 +397,6 @@ A computer that starts with an empty data folder takes over the saved state. Two
 | `selfUpdate`, `selfUpdateMinutes` | on Windows, `10` | Taking new versions while running. The Pi uses `deploy/update.sh` instead. |
 | `limits` | 3 min margin, 15 min fallback | When a turn held by a usage limit is tried again. |
 | `leftOver` | every minute, messages 1 min to 6 h old | Looking for a message of yours that no turn took up. |
-| `voice` | off | `groqKey`, `speak`, `piper`, `openaiKey`: the Talk page's ear and voice ([voice.md](voice.md)). Calling through Twilio ([calling.md](calling.md)). Also `hostModel` (`haiku`) and `thinkModel` (`sonnet`). |
 | `pi` | on, SSH host `pi` | Claude's `pi_shell` tool; `"host"` names another SSH host, `"enabled": false` turns it off ([pi.md](pi.md)). |
 | `readLog` | `false` | Recording what is read from the vault (`reads.jsonl`, `npm run reads`). |
 

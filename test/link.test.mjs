@@ -9,7 +9,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { WebSocket } from 'ws';
 import { Decrypter, generateX25519Identity } from 'age-encryption';
 import { cleanup, freePort, patience } from './helpers.mjs';
 
@@ -341,12 +340,6 @@ test('hub ownership survives restarts and returns only on request', async () => 
   assert.equal(connections.google.email, 'hub@example.com');
   assert.ok(fs.existsSync(path.join(dir, 'hub', 'google-token.json')));
   assert.ok(!fs.existsSync(path.join(dir, 'controller', 'google-token.json')));
-  await new Promise((resolve, reject) => {
-    const talk = new WebSocket(lap.replace('http:', 'ws:') + '/walk/ws', { origin: lap, handshakeTimeout: 5000 });
-    talk.once('error', reject);
-    talk.once('open', () => talk.close());
-    talk.once('close', resolve);
-  });
   const work = (await call(lap, 'POST', '/api/threads', { text: 'Work from the hub' })).data.thread;
   await answered(pi, work.id, 1);
   await stop('hub');
