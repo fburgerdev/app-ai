@@ -74,7 +74,7 @@ brain.initBrain(config);
 secrets.initSecrets(brain.vaultEnabled() ? config : { ...config, brainDir: '', secretsKey: '' });
 repos.initRepos(config);
 runner.initRunner(config);
-extraction.initExtraction(config);
+extraction.initExtraction(config, () => plugins.backend(extraction.FILING_PLUGIN)?.filing);
 google.initGoogle(config);
 initReads(config);
 speech.initSpeech(config);
@@ -430,14 +430,23 @@ async function refreshVault() {
   await recountStats().catch(() => {});
 }
 
+async function syncFiling() {
+  await plugins.prepareBackend(extraction.FILING_PLUGIN);
+  store.events.emit('brain', extraction.extractionStatus());
+}
+
 const plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'plugins'), log, {
   checkout: libraryCheckouts(path.join(DATA_DIR, 'plugin-checkouts')),
   changed: async (catalog) => {
     await syncVault();
+    await syncFiling();
     store.events.emit('plugin-catalog', catalog);
     if (!link.isRemote()) void refreshCompanions();
   },
-  settingsChanged: (id) => id === VAULT_PLUGIN ? syncVault() : undefined,
+  settingsChanged: (id) => {
+    if (id === VAULT_PLUGIN) return syncVault();
+    if (id === extraction.FILING_PLUGIN) return syncFiling();
+  },
 });
 datasync.onReload(plugins.reconcile);
 // A pinned plugin may still be downloading. Apply the saved switch immediately
@@ -852,6 +861,7 @@ store.events.on('thread-deleted', ({ id }) => { try { drafts.dropDraft(id); } ca
 // a line in Next Actions.md and deletes it. Text sent along is kept as where he left off.
 app.post('/api/threads/:id/defer', (req, res) => {
   if (!brain.vaultWritable()) return res.status(409).json({ error: 'Defer needs a writable vault with a Next Actions list.' });
+  if (!extraction.filingAvailable()) return res.status(409).json({ error: 'Enable Brain filing before deferring a thread.' });
   const thread = need(req, res);
   if (!thread) return;
   try {
@@ -929,6 +939,7 @@ app.post('/api/events/:id/open', (req, res) => {
   try { res.json({ thread: events.openNow(req.params.id) }); } catch (err) { res.status(404).json({ error: err.message }); }
 });
 app.post('/api/next-actions/wake', (req, res) => {
+  if (!extraction.filingAvailable()) return res.status(409).json({ error: 'Enable Brain filing before waking a Next Action.' });
   try { res.json({ thread: nextActions.wake({ project: String(req.body?.project || ''), text: String(req.body?.text || '') }) }); } catch (err) { res.status(409).json({ error: err.message }); }
 });
 app.get('/api/usage', (req, res) => res.json(usageOverview()));

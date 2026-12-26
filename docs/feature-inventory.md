@@ -64,7 +64,7 @@ Present in `server/runner.js`, `server/providers/`, `server/retry.js`, `server/s
 | Night prune | Outside the personal setup | Retirement candidate. A timer triggers a dedicated vault clean-up that archives or removes outdated notes in batches, updates indexes, commits each batch, and collects unresolved questions for the morning. Its schedule is one possible use of generic scheduled tasks. |
 | Secrets and encrypted documents | Optional | Keep named placeholders, explicit reveal or use, and tool-specific access. Configure the key, encrypted store and document paths independently of the current vault layout. |
 
-Present in `server/store.js`, `server/workfiles.js`, `server/brain.js`, `server/extract.js`, `server/threadexport.js`, `server/projects.js`, `server/checkins.js`, `server/nextactions.js`, `server/prune.js`, `server/notelimits.js`, `server/secrets.js` and `prompts/extract.md`.
+Present in `server/store.js`, `server/workfiles.js`, `server/brain.js`, `server/extract.js`, `server/threadexport.js`, `server/projects.js`, `server/checkins.js`, `server/nextactions.js`, `server/prune.js`, `server/notelimits.js` and `server/secrets.js`. The filing prompts and policy are supplied by the Brain filing plugin.
 
 ## 4. Cards, email, calendar and reports
 

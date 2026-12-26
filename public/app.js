@@ -90,7 +90,8 @@ let arranging = false; // "Pick on the page": click a part to hide or show it
 const hiddenParts = () => new Set(S.settings?.hidden || []);
 const partHidden = (key) => hiddenParts().has(key);
 const hasVault = () => S.config.vaultEnabled !== false;
-const canUpdateBrain = () => hasVault() && S.config.vaultWritable !== false;
+const hasWritableVault = () => hasVault() && S.config.vaultWritable !== false;
+const canUpdateBrain = () => hasWritableVault() && S.brain?.available === true;
 const partStyle = document.createElement('style');
 partStyle.id = 'parts';
 document.head.append(partStyle);
@@ -596,7 +597,7 @@ function queueLists() {
     note ? h('p', { class: 'group-note' }, note) : null,
     laterLine,
     ...(ready.length ? withDeepLabels(ready) : [h('p', { class: 'group-empty' }, busy.length ? 'Nothing yet. The assistant is still working.' : 'Nothing is waiting.')]),
-    canUpdateBrain() ? h('p', { class: 'group-foot' }, S.cards.running
+    hasWritableVault() ? h('p', { class: 'group-foot' }, S.cards.running
       ? h('span', { class: 'looking' }, h('span', { class: 'pulse' }), 'Looking for opportunities')
       : h('button', { class: 'link', type: 'button', onclick: () => api('POST', '/api/cards/make', {}).catch((e) => toast(e.message)) }, 'Look for opportunities')) : null,
   ], null, 'queue'));
@@ -751,7 +752,7 @@ function nextActionRow(a, nested = false) {
   return h('div', { class: `out${armed ? ' is-armed' : ''}` },
     h('button', { class: 'out-row', type: 'button', title: `${a.show}\n${a.project || 'No project'}\nAsleep in Next Actions. Click to read it; + wakes it into a thread that opens with a brief.`, onclick: () => openPanel({ kind: 'note', link: 'Next Actions' }) },
       h('span', { class: 'out-main' }, h('span', { class: 'out-name' }, a.label), sub ? h('span', { class: 'out-sub' }, sub) : null)),
-    h('button', { class: 'out-plus', type: 'button', title: armed ? 'Click again to start it' : 'Wake it: a thread in the inbox, opening with a brief', 'aria-label': armed ? `Start ${a.label}` : `Wake ${a.label}`, onclick: (e) => wakeAction(a, e.currentTarget) }, armed ? '→' : '+'));
+    canUpdateBrain() ? h('button', { class: 'out-plus', type: 'button', title: armed ? 'Click again to start it' : 'Wake it: a thread in the inbox, opening with a brief', 'aria-label': armed ? `Start ${a.label}` : `Wake ${a.label}`, onclick: (e) => wakeAction(a, e.currentTarget) }, armed ? '→' : '+') : null);
 }
 
 function nextNodes(asleep, withHead = false) {
@@ -913,7 +914,7 @@ function bulkButton(which, label, count, title) {
 }
 
 function treeNodes() {
-  if (!canUpdateBrain()) {
+  if (!hasWritableVault()) {
     const notes = S.brain?.brain?.notes || [];
     return notes.length ? notes.map(link => h('button', { type: 'button', class: 'link', onclick: () => openPanel({ kind: 'note', link }) }, link))
       : [h('p', { class: 'tree-note' }, 'Choose notes to include in Settings → Plugins → Vault context.')];
@@ -1413,10 +1414,10 @@ document.addEventListener('touchmove', (e) => { if (drag?.active) e.preventDefau
 document.addEventListener('contextmenu', (e) => { if (drag) e.preventDefault(); });
 
 const loadProjects = debounce(async () => {
-  if (!canUpdateBrain()) return;
+  if (!hasWritableVault()) return;
   try {
     const [projects, next] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/next-actions').catch(() => null)]);
-    if (!canUpdateBrain()) return;
+    if (!hasWritableVault()) return;
     [S.projects, S.next] = [projects, next];
     renderTree();
     renderRail();
@@ -1448,7 +1449,7 @@ function renderBrain() {
   if (!b.brain.ready) {
     rows.push(h('p', { class: 'brain-line is-error' }, b.brain.error || 'Cloning the brain…'));
     if (b.brain.error) rows.push(h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => api('POST', '/api/brain/refresh', {}).then(setBrain).catch((e) => toast(e.message)) }, 'Try again'));
-  } else if (!canUpdateBrain()) {
+  } else if (!canUpdateBrain() && !b.running) {
     els.brain.replaceChildren();
     els.brain.hidden = true;
     return;
@@ -1494,6 +1495,7 @@ function renderBrain() {
 function setBrain(status) {
   const wasRunning = S.brain?.running;
   const wasReady = S.brain?.brain?.ready;
+  const filingChanged = S.brain?.available !== status.available;
   const vault = status.brain;
   const changed = vault && (S.config.vaultEnabled !== vault.enabled || S.config.vaultWritable !== vault.writable || S.config.brainRepo !== vault.repo);
   const notesChanged = JSON.stringify(S.brain?.brain?.notes) !== JSON.stringify(vault?.notes);
@@ -1508,7 +1510,11 @@ function setBrain(status) {
     renderRail();
     renderComposer();
   }
-  if (!changed && notesChanged && !canUpdateBrain()) renderTree();
+  if (!changed && (filingChanged || (notesChanged && !hasWritableVault()))) renderTree();
+  if (filingChanged && !changed) {
+    renderRail();
+    renderComposer();
+  }
   if (vault?.ready && (changed || !wasReady)) loadProjects();
   renderBrain();
   if (wasRunning && !status.running && status.last) {

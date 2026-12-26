@@ -2,6 +2,21 @@
 
 import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export function installFilingPlugin(libraries) {
+  const source = process.env.APP_AI_TEST_FILING_PLUGIN || fileURLToPath(new URL('./fixtures/brain-filing', import.meta.url));
+  fs.cpSync(source, path.join(libraries, 'filing', 'brain-filing'), { recursive: true });
+}
+
+export function filingPluginEnv(data) {
+  const libraries = path.join(path.dirname(data), 'filing-test-plugins');
+  installFilingPlugin(libraries);
+  fs.mkdirSync(data, { recursive: true });
+  fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ plugins: { 'brain-filing': { enabled: true } } }));
+  return { APP_AI_PLUGINS_DIR: libraries };
+}
 
 // How much longer than its stated time a wait may take. The stated times fit a machine
 // that has nothing else to do; when the app runs the suite by itself, the laptop may be
