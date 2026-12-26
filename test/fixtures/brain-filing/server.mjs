@@ -1,6 +1,9 @@
 export const filing = {
-  prompt: 'File the new material from {{transcriptsDir}}.',
-  shortenPrompt: 'Shorten these notes: {{notes}}',
+  async run({ file, shorten }) {
+    const result = await file('File the new material from {{transcriptsDir}}.');
+    await shorten('Shorten these notes: {{notes}}', result);
+    return result;
+  },
   actionNotes(thread) {
     const lines = [];
     if (thread.nextAction && !thread.nextAction.removed) {

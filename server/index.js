@@ -54,6 +54,7 @@ import { libraryCheckouts } from './plugin-libraries.js';
 import { VAULT_PLUGIN, legacyVault, vaultProfile } from './vault-context.js';
 
 const config = loadConfig();
+let plugins;
 config.vaultReadOnly = false;
 const configuredVault = legacyVault(config);
 const wantsOpen = process.argv.includes('--open');
@@ -74,7 +75,7 @@ brain.initBrain(config);
 secrets.initSecrets(brain.vaultEnabled() ? config : { ...config, brainDir: '', secretsKey: '' });
 repos.initRepos(config);
 runner.initRunner(config);
-extraction.initExtraction(config, () => plugins.backend(extraction.FILING_PLUGIN)?.filing);
+extraction.initExtraction(config, () => plugins?.backend(extraction.FILING_PLUGIN)?.filing);
 google.initGoogle(config);
 initReads(config);
 speech.initSpeech(config);
@@ -435,7 +436,7 @@ async function syncFiling() {
   store.events.emit('brain', extraction.extractionStatus());
 }
 
-const plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'plugins'), log, {
+plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'plugins'), log, {
   checkout: libraryCheckouts(path.join(DATA_DIR, 'plugin-checkouts')),
   changed: async (catalog) => {
     await syncVault();

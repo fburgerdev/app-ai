@@ -69,8 +69,8 @@ export function initExtraction(cfg, policy) {
 
 function filingPolicy() {
   const policy = getPolicy();
-  if (typeof policy?.prompt !== 'string' || typeof policy.shortenPrompt !== 'string'
-    || typeof policy.actionNotes !== 'function' || typeof policy.followUpPrompt !== 'string'
+  if (typeof policy?.run !== 'function' || typeof policy.actionNotes !== 'function'
+    || typeof policy.followUpPrompt !== 'string'
     || typeof policy.followUpSystem !== 'string') return null;
   return policy;
 }
@@ -618,22 +618,26 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
         else if (ev.type === 'text-start') setStep('Writing the report');
       },
     });
-    const result = await ask(renderPrompt(policy.prompt, { today: todayLine(), transcriptsDir: dir, material: material.join('\n') }));
-    if (result.limit) throw Object.assign(new Error(result.error), { limit: result.limit, provider: result.provider });
-    if (result.error) throw new Error(result.error);
-
+    const result = await policy.run({
+      file: async (template) => {
+        const result = await ask(renderPrompt(template, { today: todayLine(), transcriptsDir: dir, material: material.join('\n') }));
+        if (result.limit) throw Object.assign(new Error(result.error), { limit: result.limit, provider: result.provider });
+        if (result.error) throw new Error(result.error);
+        return result;
+      },
+      // Shorten oversized notes in the same session. Failure here keeps the original filing.
+      shorten: async (template, result) => {
+        const tooLong = overLimit(brain.brainDir(), await brain.changedPaths());
+        if (!tooLong.length) return;
+        setStep(`Shortening ${tooLong.map((n) => path.basename(n.path, '.md')).join(', ')}`);
+        const notes = tooLong.map((n) => `- \`${n.path}\`: ${n.words} words, limit ${n.limit}`).join('\n');
+        const cut = await ask(renderPrompt(template, { notes }), result.sessionId || undefined, result.provider);
+        if (cut.error || cut.limit) log(`brain update: the long notes were not shortened: ${cut.error || 'usage limit'}`);
+        const left = overLimit(brain.brainDir(), tooLong.map((n) => n.path));
+        if (left.length) log(`brain update: still over the limit: ${left.map((n) => `${n.path} (${n.words}/${n.limit})`).join(', ')}`);
+      },
+    });
     const report = parseReport(result.finalText || result.text);
-    // A project or area note that grew past its limit is shortened in the same session.
-    // Going over is no reason to lose what was filed: if this fails, the note stays long
-    // and the next update that changes it tries again.
-    const tooLong = overLimit(brain.brainDir(), await brain.changedPaths());
-    if (tooLong.length) {
-      setStep(`Shortening ${tooLong.map((n) => path.basename(n.path, '.md')).join(', ')}`);
-      const cut = await ask(renderPrompt(policy.shortenPrompt, { notes: tooLong.map((n) => `- \`${n.path}\`: ${n.words} words, limit ${n.limit}`).join('\n') }), result.sessionId || undefined, result.provider);
-      if (cut.error || cut.limit) log(`brain update: the long notes were not shortened: ${cut.error || 'usage limit'}`);
-      const left = overLimit(brain.brainDir(), tooLong.map((n) => n.path));
-      if (left.length) log(`brain update: still over the limit: ${left.map((n) => `${n.path} (${n.words}/${n.limit})`).join(', ')}`);
-    }
     // The threads as they stand now, written into the vault by the app itself; they go
     // into the same commit. A failure here must not cost the update what it filed.
     let exportError = '';

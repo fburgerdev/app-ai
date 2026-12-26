@@ -30,7 +30,7 @@ Turning the plugin off keeps its settings. Changes apply when the inbox is idle 
 
 Install your personal library and turn on **Brain filing** to use **Update brain**, **Update Gmail**, and wake or defer Next Actions. The switch follows handover. The existing vault, update history, and filing progress stay in place. The Brain view remains available while filing is off.
 
-The plugin supplies the filing prompts, action rules and instructions for answering the update's questions. The host collects the inputs, controls writes and exports, and maintains progress across restarts and handover. The workflow requires the existing writable Brain connection. A vault connected only for context stays read-only.
+The plugin runs the filing and note shortening steps and supplies the action rules and instructions for answering the update's questions. The host collects the inputs, controls writes and exports, and maintains progress across restarts and handover. The workflow requires the existing writable Brain connection. A vault connected only for context stays read-only.
 
 ## Plugin files
 
