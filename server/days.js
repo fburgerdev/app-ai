@@ -439,7 +439,7 @@ export function status() {
     pending: [...pending],
     days: [...days].sort().reverse().map((day) => {
       const r = readReport(day);
-      return { day, madeAt: r?.madeAt || 0, lines: r?.items?.length || 0, headline: r?.headline || '', error: errors.get(day) || '' };
+      return { day, saved: Boolean(r), madeAt: r?.madeAt || 0, lines: r?.items?.length || 0, headline: r?.headline || '', error: errors.get(day) || '' };
     }),
   };
 }

@@ -347,7 +347,7 @@ test('hub ownership survives restarts and returns only on request', async () => 
   const unavailable = await fetch(lap + '/', { headers: { Accept: 'text/html' } });
   assert.equal(unavailable.status, 502);
   assert.equal(unavailable.headers.get('cache-control'), 'no-store');
-  assert.match(await unavailable.text(), /The laptop bridge is running/);
+  assert.match(await unavailable.text(), /Your inbox is still on Hub/);
   assert.equal((await call(lap, 'GET', '/api/status')).data.link.active, 'remote');
   await stop('controller');
   const fetchHead = path.join(dir, 'controller', '.git', 'FETCH_HEAD');
@@ -368,6 +368,20 @@ test('hub ownership survives restarts and returns only on request', async () => 
   start('hub', piPort, { hubHandover: true });
   await up(pi);
   assert.equal((await call(pi, 'GET', '/api/state')).status, 503);
+});
+
+test('malformed ownership stops startup without replacing the saved record', async () => {
+  const name = 'broken-owner';
+  const profile = path.join(dir, name);
+  fs.mkdirSync(profile);
+  const record = path.join(profile, 'link.json');
+  const saved = '{"choice":"remote","handedOverAt":"unknown"}';
+  fs.writeFileSync(record, saved);
+  start(name, await freePort(), { hubHandover: true, remote: pi });
+  const exit = await new Promise(resolve => procs[name].once('exit', resolve));
+  assert.notEqual(exit, 0);
+  assert.match(fs.readFileSync(path.join(dir, `${name}.log`), 'utf8'), /Invalid link.json ownership record/);
+  assert.equal(fs.readFileSync(record, 'utf8'), saved);
 });
 
 test('one encrypted Google connection moves in both directions and disconnect supersedes old logins', async () => {

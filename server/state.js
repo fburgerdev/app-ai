@@ -294,6 +294,7 @@ export function setState(patch) {
   if (patch.look && typeof patch.look === 'object') next.look = cleanLook(patch.look, next.look);
   if (patch.alt && typeof patch.alt === 'object') next.alt = cleanAlt(patch.alt, next.alt);
   if (patch.plugins) next.plugins = patch.plugins;
+  if (patch.supervisorLegacy === false) next.supervisorLegacy = false;
   if (patch.pluginLibraries) next.pluginLibraries = librarySettings(patch.pluginLibraries);
   if (patch.focus != null) { const f = focusFrom(patch.focus, next.sleep); if (f) next.focus = f; }
   if (patch.sleep && typeof patch.sleep === 'object') {
