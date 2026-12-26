@@ -89,6 +89,7 @@ const HIDDEN_SAVED = 'app-ai-hidden';
 let arranging = false; // "Pick on the page": click a part to hide or show it
 const hiddenParts = () => new Set(S.settings?.hidden || []);
 const partHidden = (key) => hiddenParts().has(key);
+const hasVault = () => S.config.vaultEnabled !== false;
 const partStyle = document.createElement('style');
 partStyle.id = 'parts';
 document.head.append(partStyle);
@@ -593,10 +594,14 @@ function queueLists() {
     note ? h('p', { class: 'group-note' }, note) : null,
     laterLine,
     ...(ready.length ? withDeepLabels(ready) : [h('p', { class: 'group-empty' }, busy.length ? 'Nothing yet. The assistant is still working.' : 'Nothing is waiting.')]),
-    h('p', { class: 'group-foot' }, S.cards.running
-      ? h('span', { class: 'looking' }, h('span', { class: 'pulse' }), S.settings.seekOpportunities === false ? 'Checking for chases' : 'Looking for opportunities')
-      : h('button', { class: 'link', type: 'button', onclick: () => api('POST', '/api/cards/make', {}).catch((e) => toast(e.message)) }, S.settings.seekOpportunities === false ? 'Check for chases' : 'Look for opportunities')),
+    hasVault() ? h('p', { class: 'group-foot' }, S.cards.running
+      ? h('span', { class: 'looking' }, h('span', { class: 'pulse' }), 'Looking for opportunities')
+      : h('button', { class: 'link', type: 'button', onclick: () => api('POST', '/api/cards/make', {}).catch((e) => toast(e.message)) }, 'Look for opportunities')) : null,
   ], null, 'queue'));
+  if (S.settings.seekOpportunities === false) {
+    const label = parts.at(-1).querySelector('.group-foot > :first-child')?.lastChild;
+    if (label) label.textContent = S.cards.running ? 'Checking for chases' : 'Check for chases';
+  }
   if (busy.length) parts.push(section('Working', busy.length, busy.map(railItem)));
   const toggle = closed.length ? h('button', { class: 'link', type: 'button', onclick: () => { S.showDone = !S.showDone; renderRail(); } }, S.showDone ? 'Hide' : 'Show') : null;
   parts.push(section('Done', closed.length, [
