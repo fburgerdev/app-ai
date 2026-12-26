@@ -506,8 +506,20 @@ test('chases neither fill the stock nor take the opportunities\' places', async 
   const run = [c('chase', 1), c('chase', 2), c('chase', 3), c('proposal', 1), c('proposal', 2), c('opportunity', 1)];
   const keys = pickCards(run, 2).map((x) => x.key);
   assert.deepEqual(keys, ['chase1', 'chase2', 'chase3', 'opportunity1', 'proposal1'], 'every chase, then opportunities before proposals');
+  assert.deepEqual(pickCards([...run, c('reply', 1)], 2).map((x) => x.key), ['chase1', 'chase2', 'chase3', 'reply1', 'opportunity1']);
   assert.equal(pickCards(Array.from({ length: 8 }, (_, i) => c('chase', i)), 3).length, 5, 'at most five chases');
   assert.equal(stockCount([{ card: { type: 'chase' } }, { card: { type: 'chase' } }, { card: { type: 'opportunity' } }]), 1);
+});
+
+test('an inbox reply needs the latest mail to be incoming and no open Gmail draft', async () => {
+  const { inboxMessageToAnswer } = await import('../server/cards.js');
+  const inbox = { messageId: 'aa', labels: ['INBOX'] };
+  const sent = { messageId: 'bb', labels: ['SENT'] };
+  const draft = { messageId: 'cc', labels: ['DRAFT'] };
+  assert.equal(inboxMessageToAnswer([sent, inbox]), inbox, 'read mail qualifies');
+  assert.equal(inboxMessageToAnswer([inbox, sent]), null);
+  assert.equal(inboxMessageToAnswer([draft, inbox]), null);
+  assert.equal(inboxMessageToAnswer([inbox, { labels: [] }]), null);
 });
 
 test('the live line says what runs now; the steps say what was done', async () => {

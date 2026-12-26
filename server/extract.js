@@ -38,7 +38,7 @@ import * as runner from './runner.js';
 import * as store from './store.js';
 import { EXTRACTIONS_DIR, log } from './config.js';
 import { logToolRead } from './reads.js';
-import { readCardLog } from './cards.js';
+import { openMailConversations, readCardLog } from './cards.js';
 import { saveNow } from './datasync.js';
 import { getState, readPad, setState, writePad } from './state.js';
 import * as nextActions from './nextactions.js';
@@ -271,19 +271,21 @@ async function writeThreads(dir, changed) {
 
 function writeCards(dir, cards) {
   const blocks = cards.map((c) => [
-    `## ${c.outcome === 'accepted' ? 'Accepted' : 'Declined'}: ${c.title}`,
+    `## ${{ accepted: 'Accepted', 'opened-chat': 'Opened as chat', declined: 'Declined' }[c.outcome] || c.outcome}: ${c.title}`,
     '',
-    `- Kind: ${c.type}${c.type === 'proposal' ? ' (work the assistant offered to do in a thread)' : `, by ${c.channel}`}`,
+    `- Kind: ${c.type === 'reply' ? 'reply draft' : c.type}${c.type === 'proposal' ? ' (work the assistant offered to do in a thread)' : `, by ${c.channel}`}`,
     `- To: ${c.to || 'not named'}`,
     `- Project or area: ${c.project || 'none named'}`,
     `- Decided: ${dateTimeDMY(c.ts)}${c.how ? ` (${c.how})` : ''}`,
     ...(c.reason ? [`- Florian wrote about it: ${c.reason}`] : []),
     `- Id: ${c.key}`,
+    ...(c.chatThreadId ? [`- Chat: [[Threads/${c.chatThreadId}|${c.title}]]`] : []),
     '',
     '### As proposed',
     '',
     c.proposed,
     ...(c.outcome === 'accepted' ? ['', `### As Florian took it${c.edited ? ' (he edited it)' : ' (unchanged)'}`, '', c.final] : []),
+    ...(c.outcome === 'opened-chat' && c.edited ? ['', '### Draft carried into the chat', '', c.final] : []),
   ].join('\n'));
   fs.writeFileSync(path.join(dir, 'Cards.md'), `# Cards Florian decided since the last brain update\n\n${blocks.join('\n\n')}\n`);
 }
@@ -644,9 +646,12 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
 
     // Mail that needs an answer: one thread each, with Claude already drafting the reply.
     const replyThreads = [];
+    const openMail = openMailConversations();
     for (const m of report.mail.slice(0, 8)) {
+      if (openMail.has(m.threadId)) continue;
+      openMail.add(m.threadId);
       const thread = store.createThread({ title: `Reply: ${m.subject || 'a mail'}`.slice(0, 100), kind: 'mail-reply' });
-      store.updateThread(thread.id, { sessionProvider: result.provider });
+      store.updateThread(thread.id, { sessionProvider: result.provider, gmailThreadId: m.threadId });
       runner.sendMessage(thread.id, [
         'A mail arrived that needs an answer from Florian. The brain update noticed it; he has not seen it yet.',
         '',

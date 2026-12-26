@@ -517,7 +517,7 @@ app.put('/api/settings', (req, res) => {
     } catch { /* the project alone */ }
     focus = { scope: 'project', project: name, members, until: Number(focus.until) || 0 };
   }
-  res.json(setState({ mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, focus, hidden, order, keys, replies, look, alt, background, followChat: req.body?.followChat }));
+  res.json(setState({ mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, focus, hidden, order, keys, replies, look, alt, background, followChat: req.body?.followChat, seekOpportunities: req.body?.seekOpportunities }));
 });
 
 // Whether ChatGPT (Codex) is signed in on this computer, for the switch in Settings → General.
@@ -1249,6 +1249,10 @@ async function mailFor(req, res) {
   const raw = info ? store.readArtifactText(thread.id, name) : null;
   const shown = info ? parseMail(raw) : null;
   if (!shown) { res.status(404).json({ error: 'That file is not a mail.' }); return null; }
+  if (thread.kind === 'card' && thread.card?.outcome === 'opened-chat') {
+    res.status(409).json({ error: 'Open the chat to use this draft.' });
+    return null;
+  }
   if (info.mail?.sentAt) { res.status(409).json({ error: 'This mail has already been sent.' }); return null; }
   if (!config.fake && !google.googleConnected()) { res.status(409).json({ error: 'Gmail is not connected. Connect it under Connections.' }); return null; }
   mailBusy.add(key);
@@ -1358,10 +1362,15 @@ app.put('/api/threads/:id/notes', (req, res) => {
 app.post('/api/threads/:id/card', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
+  const { outcome, reason } = req.body || {};
+  if (outcome === 'opened-chat' && thread.card?.outcome === outcome) {
+    const started = store.getThread(thread.card.started);
+    if (started) return res.json({ thread, started });
+  }
   if (thread.kind !== 'card' || thread.state !== 'ready') return res.status(409).json({ error: 'This card has already been decided.' });
-  const outcome = req.body.outcome === 'accepted' ? 'accepted' : req.body.outcome === 'declined' ? 'declined' : null;
-  if (!outcome) return res.status(400).json({ error: 'Accept or decline.' });
-  const entry = cards.decideCard(thread, outcome, outcome === 'accepted' ? 'copied' : '', req.body.reason);
+  if (!['accepted', 'declined', 'opened-chat'].includes(outcome)) return res.status(400).json({ error: 'Accept, decline, or open as chat.' });
+  if (mailBusy.has(`${thread.id}\n${cards.CARD_FILE}`)) return res.status(409).json({ error: 'This mail is already on its way to Gmail.' });
+  const entry = cards.decideCard(thread, outcome, outcome === 'accepted' ? 'copied' : '', reason);
   res.json({ thread: store.getThread(thread.id), started: entry.started ? store.getThread(entry.started.id) : null });
 });
 

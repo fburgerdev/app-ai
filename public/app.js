@@ -485,7 +485,7 @@ const KIND = { event: 'Event', repair: 'Repair', 'next-action': 'Next action', '
 // What kind of work a thread he started himself is; the app works it out with the name.
 const TYPE = { thinking: 'Thinking', mail: 'Mail', build: 'Build', document: 'Document', question: 'Question' };
 function kindLabel(t) {
-  if (t.kind === 'card') return { chase: 'Chase', proposal: 'Proposal' }[t.card?.type] || 'Opportunity';
+  if (t.kind === 'card') return { chase: 'Chase', proposal: 'Proposal', reply: 'Reply draft' }[t.card?.type] || 'Opportunity';
   return KIND[t.kind] || TYPE[t.type] || '';
 }
 
@@ -594,8 +594,8 @@ function queueLists() {
     laterLine,
     ...(ready.length ? withDeepLabels(ready) : [h('p', { class: 'group-empty' }, busy.length ? 'Nothing yet. The assistant is still working.' : 'Nothing is waiting.')]),
     h('p', { class: 'group-foot' }, S.cards.running
-      ? h('span', { class: 'looking' }, h('span', { class: 'pulse' }), 'Looking for opportunities')
-      : h('button', { class: 'link', type: 'button', onclick: () => api('POST', '/api/cards/make', {}).catch((e) => toast(e.message)) }, 'Look for opportunities')),
+      ? h('span', { class: 'looking' }, h('span', { class: 'pulse' }), S.settings.seekOpportunities === false ? 'Checking for chases' : 'Looking for opportunities')
+      : h('button', { class: 'link', type: 'button', onclick: () => api('POST', '/api/cards/make', {}).catch((e) => toast(e.message)) }, S.settings.seekOpportunities === false ? 'Check for chases' : 'Look for opportunities')),
   ], null, 'queue'));
   if (busy.length) parts.push(section('Working', busy.length, busy.map(railItem)));
   const toggle = closed.length ? h('button', { class: 'link', type: 'button', onclick: () => { S.showDone = !S.showDone; renderRail(); } }, S.showDone ? 'Hide' : 'Show') : null;
@@ -1500,7 +1500,7 @@ const googleOn = () => S.config.fake || S.connections?.google?.connected;
 
 // `onDecided` is set for opportunity and chase cards, where putting the mail in Gmail or
 // sending it is the same as accepting the card.
-function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
+function mailCard(threadId, name, text, info, { onDecided, onOpenChat, reason } = {}) {
   const mail = parseMail(text);
   const sent = info?.mail?.sentAt;
   const latest = info?.versions.at(-1)?.v || 1;
@@ -1531,12 +1531,13 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
     if (!dirty) return saving;
     dirty = false;
     status.textContent = 'Saving…';
-    saving = api('POST', `/api/threads/${threadId}/artifact/save`, { name, content: serializeMail(mail) })
+    const content = serializeMail(mail);
+    saving = saving.catch(() => {}).then(() => api('POST', `/api/threads/${threadId}/artifact/save`, { name, content }))
       .then(() => { status.textContent = 'Your edit is saved'; })
-      .catch((err) => { status.textContent = ''; toast(err.message); });
+      .catch((err) => { dirty = true; status.textContent = ''; throw err; });
     return saving;
   };
-  const saveSoon = debounce(save, 700);
+  const saveSoon = debounce(() => save().catch((err) => toast(err.message)), 700);
   function changed() { dirty = true; status.textContent = ''; saveSoon(); }
 
   // One click, one request: until Gmail has answered, the buttons are off, so a second
@@ -1551,7 +1552,6 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
     let ok = false;
     try {
       await save();
-      await saving;
       const out = await api('POST', `/api/threads/${threadId}/mail/${path}`, { name, reason: reason ? reason() : '' });
       ok = true;
       toast([
@@ -1597,6 +1597,18 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
       h('button', { class: 'btn', type: 'button', disabled: off, title: hint, onclick: () => act('draft', m.draftId ? 'The Gmail draft is updated.' : 'It is in your Gmail drafts.') },
         m.draftId ? (inGmail ? 'In Gmail drafts ✓' : 'Update Gmail draft') : 'Put in Gmail'),
       h('button', { class: 'btn', type: 'button', disabled: off, title: hint, onclick: () => drawActions(true) }, 'Send…'),
+      onOpenChat ? h('button', { class: 'btn', type: 'button', onclick: async () => {
+        if (acting) return;
+        acting = true;
+        for (const button of actions.querySelectorAll('button')) button.disabled = true;
+        try {
+          await save();
+          await onOpenChat();
+        } catch (err) { toast(err.message); } finally {
+          acting = false;
+          if (el.isConnected) drawActions();
+        }
+      } }, 'Open as chat') : null,
       h('button', { class: 'btn btn-quiet', type: 'button', onclick: async () => { try { await copyFilled(mail.body); toast('Copied.'); } catch (err) { toast(err.message || 'Could not copy.'); } } }, 'Copy text'),
       info && info.versions.length > 1 ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => openPanel({ kind: 'artifact', threadId, name, diff: true }) }, `${info.versions.length} versions`) : null,
       status,
@@ -2441,6 +2453,7 @@ async function renderCard(t) {
   const card = t.card || {};
   const decided = t.state !== 'ready';
   const work = card.channel === 'thread'; // a proposal: accepting starts a thread
+  const isMail = Boolean(parseMail(raw));
   const head = h('div', { class: 'card-head' },
     h('p', { class: 'card-why' }, card.why || ''),
     work
@@ -2448,7 +2461,10 @@ async function renderCard(t) {
       : h('p', { class: 'card-to' }, card.channel === 'linkedin' ? 'LinkedIn note to ' : card.channel === 'mail' ? 'Mail to ' : 'Message to ', h('strong', {}, card.to || 'someone'),
         card.link ? [' (', h('a', { href: card.link, target: '_blank', rel: 'noopener noreferrer' }, 'open their page'), ')'] : null),
   );
+  let deciding = false;
   const decide = async (outcome) => {
+    if (deciding) return;
+    deciding = true;
     try {
       await flush();
       if (outcome === 'accepted' && !work) {
@@ -2458,9 +2474,13 @@ async function renderCard(t) {
       const out = await api('POST', `/api/threads/${t.id}/card`, { outcome, reason: reason.value });
       S.threads.set(t.id, out.thread);
       if (out.started) S.threads.set(out.started.id, out.started);
+      if (outcome === 'opened-chat') {
+        if (S.current === t.id) await openThread(out.started.id);
+        return;
+      }
       toast(outcome !== 'accepted' ? 'Declined.' : work ? 'Accepted. The assistant has started on it.' : 'Accepted. The text is copied.');
       advance(t.id);
-    } catch (err) { toast(err.message); }
+    } catch (err) { toast(err.message); } finally { deciding = false; }
   };
 
   // What he wants to say about the card, for either verdict: why not, or what it got wrong.
@@ -2471,8 +2491,10 @@ async function renderCard(t) {
   let area = null;
   let flush = async () => {};
   let bodyEl;
-  if (parseMail(raw)) {
-    bodyEl = mailCard(t.id, 'Message.md', raw, info, { onDecided: () => advance(t.id), reason: () => reason.value });
+  if (isMail) {
+    bodyEl = card.outcome === 'opened-chat' ? null : mailCard(t.id, 'Message.md', raw, info, {
+      onDecided: () => advance(t.id), onOpenChat: decided ? null : () => decide('opened-chat'), reason: () => reason.value,
+    });
   } else {
     area = h('textarea', { class: `card-text${work ? ' is-brief' : ''}`, spellcheck: 'true', disabled: decided, 'aria-label': work ? 'The brief. Edit it here.' : 'The message. Edit it here.' });
     area.value = raw.trim();
@@ -2480,11 +2502,12 @@ async function renderCard(t) {
     // A save already on its way is waited for too, so a decision never overtakes it.
     let inflight = Promise.resolve();
     flush = async () => {
-      await inflight.catch(() => {});
-      if (!dirty) return;
+      if (!dirty) return inflight;
       dirty = false;
-      inflight = api('POST', `/api/threads/${t.id}/artifact/save`, { name: 'Message.md', content: `${area.value.trim()}\n` });
-      await inflight;
+      const content = `${area.value.trim()}\n`;
+      inflight = inflight.catch(() => {}).then(() => api('POST', `/api/threads/${t.id}/artifact/save`, { name: 'Message.md', content }))
+        .catch((err) => { dirty = true; throw err; });
+      return inflight;
     };
     const soon = debounce(() => flush().catch((e) => toast(e.message)), 700);
     area.addEventListener('input', () => { dirty = true; grow(area); soon(); });
@@ -2505,14 +2528,17 @@ async function renderCard(t) {
       bodyEl = h('div', {}, view, area);
     }
   }
-  const buttons = decided ? h('p', { class: 'card-done' }, `You ${card.outcome || 'decided'} this${card.how ? ` (${card.how})` : ''}.${card.reason ? ` You wrote: “${card.reason}”` : ''}`)
+  const buttons = card.outcome === 'opened-chat'
+    ? h('button', { class: 'btn', type: 'button', onclick: () => openThread(card.started) }, 'Go to chat')
+    : decided ? h('p', { class: 'card-done' }, `You ${card.outcome || 'decided'} this${card.how ? ` (${card.how})` : ''}.${card.reason ? ` You wrote: “${card.reason}”` : ''}`)
     : h('div', { class: 'card-actions' },
-      parseMail(raw) ? null : h('button', { class: 'btn btn-send', type: 'button', onclick: () => decide('accepted') }, work ? 'Accept and start ' : 'Accept and copy ', kbd('Y')),
+      isMail ? null : h('button', { class: 'btn btn-send', type: 'button', onclick: () => decide('accepted') }, work ? 'Accept and start ' : 'Accept and copy ', kbd('Y')),
+      isMail ? null : h('button', { class: 'btn', type: 'button', onclick: () => decide('opened-chat') }, 'Open as chat'),
       h('button', { class: 'btn', type: 'button', onclick: () => decide('declined') }, 'Decline ', kbd('N')),
-      h('span', { class: 'card-hint' }, parseMail(raw) ? 'Putting it in Gmail or sending it accepts the card.' : phone.matches ? 'Edit the text first if you like. Swipe right to accept, left to decline.' : 'Edit the text first if you like. While typing: Ctrl+Enter accepts.'),
+      h('span', { class: 'card-hint' }, isMail ? 'Putting it in Gmail or sending it accepts the card.' : phone.matches ? 'Edit the text first if you like. Swipe right to accept, left to decline.' : 'Edit the text first if you like. While typing: Ctrl+Enter accepts.'),
     );
   S.cardDecide = decided ? null : decide;
-  S.cardIsMail = Boolean(parseMail(raw));
+  S.cardIsMail = isMail;
   els.messages.replaceChildren(h('div', { class: 'card' }, ...[head, bodyEl, decided ? null : reason, buttons].filter(Boolean)));
   enter(els.messages);
 }
@@ -3234,7 +3260,22 @@ function openSettings(tab = S.settingsTab) {
 
 // General: how the app looks on this device, what quick select starts on, and when it sends you to sleep.
 function fillGeneral(body) {
-  body.append(...lookFields(), ...tierFields(), ...backgroundFields(), ...sleepFields());
+  const opportunities = h('input', { type: 'checkbox', role: 'switch', checked: S.settings.seekOpportunities !== false, onchange: async (e) => {
+    const input = e.target;
+    input.disabled = true;
+    try {
+      Object.assign(S.settings, await api('PUT', '/api/settings', { seekOpportunities: input.checked }));
+      renderRail();
+    } catch (err) { toast(err.message); } finally {
+      input.checked = S.settings.seekOpportunities !== false;
+      input.disabled = false;
+    }
+  } });
+  body.append(...lookFields(), ...tierFields(), ...backgroundFields(),
+    h('h3', { class: 'window-head' }, 'Opportunity cards'),
+    h('label', { class: 'check' }, opportunities, ' Look for opportunities'),
+    h('p', { class: 'panel-note' }, 'Finds inbox replies, outreach and proposals. Chases and calendar preparation run independently.'),
+    ...sleepFields());
 }
 
 // The AI used when automatic work starts.

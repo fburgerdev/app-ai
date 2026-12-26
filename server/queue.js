@@ -200,7 +200,7 @@ async function rank() {
 
 // ---------- learning ----------
 
-// One choice. `action` is replied | requeued | done | opened | moved | spun off | accepted | declined.
+// One choice. `action` is replied | requeued | done | opened | moved | spun off | accepted | declined | opened-chat.
 export function recordDecision(action, thread, extra = {}) {
   const now = new Date();
   const entry = {
@@ -299,7 +299,7 @@ function threadLines(threads, since) {
     const acts = [];
     for (const a of ['opened', 'replied', 'requeued', 'moved', 'spun off']) if (count(a)) acts.push(`${a} ${count(a)}×`);
     if (acts.length) bits.push(acts.join(', '));
-    const end = [...list].reverse().find((d) => ['done', 'replied and closed', 'accepted', 'declined'].includes(d.action));
+    const end = [...list].reverse().find((d) => ['done', 'replied and closed', 'accepted', 'declined', 'opened-chat'].includes(d.action));
     const span = Math.round((last.ts - first.ts) / 3_600_000);
     if (end) bits.push(`${end.action === 'replied and closed' ? 'closed' : end.action} ${end.weekday} ${end.hour}h${span ? `, ${span < 48 ? `${span} h` : `${Math.round(span / 24)} d`} after first touch` : ''}`);
     else bits.push('still open');
