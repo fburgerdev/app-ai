@@ -20,7 +20,7 @@ import { logRead, logToolRead } from './reads.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { messageText, readPrompt, todayLine, dateDMY, dateTimeDMY, voiceActivity } from './util.js';
+import { messageText, readPrompt, todayLine, dateDMY, dateTimeDMY } from './util.js';
 import { getState, setState, MODELS, TIERS, TIER_NAMES, isTier, allTiers, quickNames } from './state.js';
 import { projectContext, repoOf, projectChoices, followRenames } from './projects.js';
 import { lastThreadOn } from './threadexport.js';
@@ -1295,9 +1295,6 @@ async function runTurn(threadId, prompt) {
       if (!result.error && !result.aborted) sign(threadId, { again: close }).catch(() => {});
       // All of its stack is in: it goes into main by itself (stack.js).
       if (!result.error && !result.aborted) stack.leadEnded(threadId);
-      if (close || stack.isPart(fresh)) return;
-      const walking = Date.now() - voiceActivity.at < 2 * 60 * 60_000;
-      if (config.voice.enabled || walking) spokenDigest(threadId, walking ? voiceActivity.lang : 'en').catch(() => {});
     }
   } finally {
     // A turn that broke off still gives the vault back, with nothing of it kept.
@@ -1358,60 +1355,6 @@ export function mergeFailed(threadId, { failure, detail = '', repo = '', branch 
   const prompt = retry.mergeFixPrompt({ repo: repo || t.repo, branch: branch || t.repoBranch, main: main || t.repoMain || 'main', failure, detail });
   holdAuto(threadId, { kind: 'merge', until: plan.until, reason: failure === 'clash' ? 'main clashes with the branch' : 'the tests failed', prompt, tier: t.lastTier || '', tries: plan.tries });
   return { fix: true };
-}
-
-// ---------- for calls: a reply as something to listen to ----------
-
-const digesting = new Map(); // threadId -> promise
-
-function plainSpeech(text) {
-  return String(text)
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (m, a, b) => b || a)
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/[#*_`>|]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-// The spoken version of a thread's latest reply, in the language the listener speaks.
-// Made once per reply and kept with the thread, so it can be read out without waiting
-// for a model.
-const LANGUAGES = { en: 'English', de: 'German' };
-
-export function spokenDigest(threadId, lang = 'en') {
-  const thread = store.getThread(threadId);
-  if (!thread) return Promise.resolve('');
-  if (thread.spoken && thread.spoken.at === thread.messageCount && (thread.spoken.lang || 'en') === lang) return Promise.resolve(thread.spoken.text);
-  const key = `${threadId}:${lang}`;
-  if (digesting.has(key)) return digesting.get(key);
-  const job = (async () => {
-    const at = thread.messageCount;
-    const last = store.readMessages(threadId).filter((m) => m.role === 'assistant').at(-1);
-    if (!last) return '';
-    let text;
-    if (last.error && !(last.parts || []).length) {
-      text = lang === 'de'
-        ? 'Der Assistent hat in diesem Thread mit einem Fehler aufgehört. Schau ihn dir am Bildschirm an.'
-        : 'The assistant stopped with an error in this thread. Have a look at it on a screen.';
-    } else {
-      const reply = messageText(last);
-      const result = await runAgent({
-        prompt: `The reply to turn into speech:\n\n---\n\n${reply.slice(0, 30_000)}`,
-        cwd: DATA_DIR,
-        systemAppend: readPrompt('digest.md', { language: LANGUAGES[lang] || 'English' }),
-        model: config.voice.digestModel,
-        mode: 'plain',
-        fake: config.fake,
-      });
-      // If the model is unavailable, the start of the reply itself is better than silence.
-      text = plainSpeech(result.finalText || result.text) || `${plainSpeech(reply).slice(0, 500)}`;
-    }
-    store.updateThread(threadId, { spoken: { at, text, lang } });
-    return text;
-  })().finally(() => digesting.delete(key));
-  digesting.set(key, job);
-  return job;
 }
 
 // ---------- a thread's signature: its name, its project, its type ----------

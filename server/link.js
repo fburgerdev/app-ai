@@ -371,30 +371,3 @@ export function passOn(req, res) {
   res.on('close', () => { if (!res.writableEnded) out.destroy(); streams.delete(out); });
   req.pipe(out);
 }
-
-// Talk uses the same browser address as the rest of the app, including in an SSH
-// tunnel. The caller has already checked the browser's Host and Origin.
-export function passUpgrade(req, socket, head) {
-  const { target, headers, lib } = upstream(req);
-  if (headers.upgrade?.toLowerCase() !== 'websocket') return socket.destroy();
-  if (req.url.split('?')[0] === '/walk/ws') headers.origin = target.origin;
-  const out = lib.request(target, { method: req.method, headers });
-  streams.add(socket);
-  socket.on('error', () => socket.destroy());
-  socket.once('close', () => { streams.delete(socket); out.destroy(); });
-  out.once('error', () => socket.destroy());
-  out.once('response', (back) => { back.resume(); socket.destroy(); });
-  out.once('upgrade', (res, peer, pending) => {
-    peer.on('error', () => socket.destroy());
-    peer.once('close', () => socket.destroy());
-    socket.once('close', () => peer.destroy());
-    if (socket.destroyed) return peer.destroy();
-    const lines = [`HTTP/1.1 ${res.statusCode} ${res.statusMessage}`];
-    for (let i = 0; i < res.rawHeaders.length; i += 2) lines.push(`${res.rawHeaders[i]}: ${res.rawHeaders[i + 1]}`);
-    socket.write(lines.join('\r\n') + '\r\n\r\n');
-    if (pending.length) socket.write(pending);
-    if (head.length) peer.write(head);
-    socket.pipe(peer).pipe(socket);
-  });
-  out.end();
-}

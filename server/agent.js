@@ -122,35 +122,10 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
     const out = '- Stand-in profile: accepts short messages, requeues long reads.';
     return { sessionId: null, text: out, finalText: out, error: '', aborted: false };
   }
-  if (mode === 'plain' && /HOST-ROUTE/.test(prompt)) {
-    // A stand-in host: a few plain rules instead of judgement.
-    const said = /^Florian said: (.*)$/m.exec(userPrompt)?.[1] || '';
-    const low = said.toLowerCase();
-    const open = !/^Open thread: none$/m.test(userPrompt);
-    const waiting = [...userPrompt.matchAll(/^(\d+)\. (.*)$/gm)].map((m) => ({ n: Number(m[1]), line: m[2].toLowerCase() }));
-    let decision;
-    if (/HOST-FAIL/.test(said)) decision = 'not json at all';
-    else if (/\b(um|and then)$/.test(low)) decision = { do: 'wait' };
-    else if (/^look up\b/.test(low)) decision = { do: 'think', question: said };
-    else if (/^(what|how many|who|why|when|is|are|do)\b.*\?$/.test(low)) decision = { do: 'answer', say: `Stand-in answer. ${waiting.length} waiting.` };
-    else if (/^open the (\w+)/.test(low)) {
-      const word = /^open the (\w+)/.exec(low)[1];
-      decision = { do: 'open', thread: waiting.find((w) => w.line.includes(word))?.n || 99 };
-    } else if (/^my mood is (.*)$/.test(low)) decision = { do: 'mood', text: /^my mood is (.*)$/i.exec(said)[1] };
-    else if (/^(ask claude to|start a thread)\b/.test(low)) decision = { do: 'new', text: said };
-    else if (/^close this one$/.test(low)) decision = { do: 'command', name: 'done' };
-    else decision = open ? { do: 'reply', fix: { 'case TW': 'KStW' } } : { do: 'new', text: said };
-    const out = typeof decision === 'string' ? decision : JSON.stringify(decision);
-    return { sessionId: null, text: out, finalText: out, error: '', aborted: false };
-  }
-  if (mode === 'plain' && /asked out loud/.test(prompt)) {
-    const out = `Stand-in careful answer to: ${/^The question to answer: (.*)$/m.exec(userPrompt)?.[1] || ''}`;
-    return { sessionId: null, text: out, finalText: out, error: '', aborted: false };
-  }
   if (mode === 'plain') {
     const source = userPrompt.split('---').pop().replace(/[#*_`>|\[\]]/g, ' ').replace(/\s+/g, ' ').trim();
-    const digest = source.length > 260 ? `${source.slice(0, 260)}…` : source;
-    return { sessionId: null, text: digest, finalText: digest, error: '', aborted: false };
+    const text = source.length > 260 ? `${source.slice(0, 260)}…` : source;
+    return { sessionId: null, text, finalText: text, error: '', aborted: false };
   }
 
   if (mode === 'extract') {

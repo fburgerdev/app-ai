@@ -4,7 +4,7 @@
 // one AI provider, and ChatGPT runs through Codex.
 //
 // Two ways in. The small jobs without tools, `plain` and `lookup` (the queue's pick, the
-// router, digests, labels, the daily report, the voice host's questions), go through the
+// router, labels, the daily report), go through the
 // SDK's `codex exec`, when Settings → General say so. A thread whose quick select button
 // is a ChatGPT one (Florian's yes, 01-12-2026) goes through Codex's app server, which asks
 // the app before commands and file changes (codexthread.js). Brain updates use the
