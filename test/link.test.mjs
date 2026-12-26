@@ -288,8 +288,10 @@ test('hub ownership survives restarts and returns only on request', async () => 
   const pluginsOnHub = (await call(lap, 'GET', '/api/state')).data;
   assert.deepEqual(pluginsOnHub.settings.pluginLibraries, [{ repo: libraryRepo, revision: libraryRevision }]);
   assert.equal(pluginsOnHub.settings.plugins['handover-example'].enabled, true);
+  // The receiver accepts ownership before its pinned plugins finish downloading.
+  await until(async () => (await call(lap, 'GET', '/api/plugins/handover-example/browser.js')).status === 200,
+    'the receiver serves the enabled plugin through the bridge');
   assert.ok(fs.existsSync(cached('hub')));
-  assert.equal((await call(lap, 'GET', '/api/plugins/handover-example/browser.js')).status, 200);
   assert.ok(!git(path.join(dir, 'hub'), 'ls-files', 'plugin-checkouts').trim());
   assert.equal((await fetch(lap + '/')).status, 200);
   await call(pi, 'POST', '/api/update/fake', { version: 'hub1111' });
