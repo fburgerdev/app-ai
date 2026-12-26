@@ -142,6 +142,12 @@ export async function refreshRemoteUpdate() {
   catch { /* The hub checks on its own and will get the next request once reachable. */ }
 }
 
+export async function remoteCompanionApps() {
+  const { entries } = await remoteCall('GET', '/api/companion-apps/configuration');
+  if (!Array.isArray(entries)) throw new Error('The active app did not return its companion apps.');
+  return entries;
+}
+
 async function ping() {
   const probe = async () => {
     try { return Boolean((await remoteCall('GET', '/api/health', { timeout: 4000 })).ok); }

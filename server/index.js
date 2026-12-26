@@ -20,7 +20,7 @@ import * as projects from './projects.js';
 import * as checkins from './checkins.js';
 import * as repos from './repos.js';
 import * as videokit from './videokit.js';
-import * as codekit from './codekit.js';
+import { COMPANION_PLUGIN, companionEntries, createCompanionRuntime } from './companion-apps.js';
 import * as speech from './speech.js';
 import * as datasync from './datasync.js';
 import * as link from './link.js';
@@ -309,23 +309,68 @@ if (hubController) {
   });
 }
 
-// The Kits and Video Kit's Git operations stay with the laptop's working copies.
-if (dedicatedHub || hubController) {
-  app.use(['/api/videokit', '/api/codekit'], (req, res, next) => {
-    if (!dedicatedHub && isLocal(req)) return next();
-    if (req.method === 'GET' && req.path === '/') return res.json({ url: '' });
-    res.status(403).json({ error: 'Open the Kit on the laptop.' });
-  });
+// Keep the app processes and Video Kit's repo operations on the desktop, even
+// when the inbox and the shared plugin settings are served by the hub.
+const videoApp = (entry) => entry.id === 'video-kit' && entry.repo.endsWith('/app-ytvideo-kit');
+const codeApp = (entry) => entry.id === 'code-kit' && entry.repo.endsWith('/app-code-kit');
+const runtime = createCompanionRuntime({
+  fake: config.fake, log,
+  resolve(entry) {
+    const [owner] = entry.repo.split('/');
+    const repoRoot = path.join(config.reposDir, owner);
+    const url = `${config.repoBase.replace(/\/$/, '')}/${entry.repo}.git`;
+    const dir = path.join(DATA_DIR, 'companion-apps', entry.repo);
+    if (videoApp(entry)) return { ...entry, url, dir: config.videoKit?.dir || path.join(DATA_DIR, 'videokit'),
+      args: ['--no-open'], healthPath: '/api/projects',
+      env: { YTKIT_ROOTS: repoRoot, YTKIT_ONLY: 'ytvideo-', YTKIT_APPAI: `http://127.0.0.1:${config.port}` } };
+    if (codeApp(entry)) return { ...entry, url, dir: config.codeKit?.dir || path.join(DATA_DIR, 'codekit'),
+      healthPath: '/api/repos', env: { CODEKIT_ROOTS: repoRoot, CODEKIT_DATA: path.join(DATA_DIR, 'codekit-data') } };
+    return { ...entry, url, dir };
+  },
+});
+const configuredCompanions = () => companionEntries(getState().plugins[COMPANION_PLUGIN],
+  plugins.catalog().entries.some(entry => entry.id === COMPANION_PLUGIN), config.port);
+let refreshingCompanions;
+function refreshCompanions() {
+  if (dedicatedHub) return Promise.resolve([]);
+  refreshingCompanions ??= (async () => {
+    let entries;
+    if (link.isRemote()) {
+      try {
+        entries = companionEntries({ enabled: true, data: { apps: await link.remoteCompanionApps() } }, true, config.port);
+      } catch { return runtime.list(); }
+    } else entries = configuredCompanions();
+    const video = entries.find(entry => entry.enabled && videoApp(entry));
+    const wasVideo = runtime.list().find(videoApp);
+    videokit.setVideoKitPort(video?.port);
+    await runtime.reconcile(entries);
+    if (video && !wasVideo && !config.fake) void videokit.syncVideoRepos().catch(error => log(`Video Kit: ${error.message}`));
+    return runtime.list();
+  })().finally(() => { refreshingCompanions = null; });
+  return refreshingCompanions;
 }
-app.get('/api/videokit', (req, res) => res.json({ url: isLocal(req) && config.videoKit?.enabled !== false ? videokit.videoKitUrl() : '' }));
-app.get('/api/codekit', (req, res) => res.json({ url: isLocal(req) && config.codeKit?.enabled !== false ? codekit.codeKitUrl() : '' }));
-app.post('/api/videokit/refresh', express.json(), async (req, res) => {
+app.get('/api/companion-apps/local', async (req, res) => {
+  res.json({ entries: isLocal(req) ? await refreshCompanions() : [] });
+});
+function localVideo(req, res, next) {
+  if (dedicatedHub || !isLocal(req)) return res.status(403).json({ error: 'Open Video Kit on the laptop.' });
+  if (!runtime.list().some(videoApp)) return res.status(404).json({ error: 'Video Kit is off.' });
+  next();
+}
+// Older companion releases still use these URLs for their launch link and video write protocol.
+const kitLink = (match) => async (req, res) => {
+  const entry = isLocal(req) && (await refreshCompanions()).find(match);
+  res.json({ url: entry ? `http://localhost:${entry.port}` : '' });
+};
+app.get('/api/videokit', kitLink(videoApp));
+app.get('/api/codekit', kitLink(codeApp));
+app.post('/api/videokit/refresh', localVideo, express.json(), async (req, res) => {
   try { res.json(await videokit.refresh(repos.repoName(req.body?.repo))); } catch (err) { res.status(400).json({ error: err.message }); }
 });
-app.get('/api/videokit/held', (req, res) => {
+app.get('/api/videokit/held', localVideo, (req, res) => {
   try { res.json(videokit.held(repos.repoName(req.query.repo))); } catch (err) { res.status(400).json({ error: err.message }); }
 });
-app.post('/api/videokit/save', express.json({ limit: '5mb' }), async (req, res) => {
+app.post('/api/videokit/save', localVideo, express.json({ limit: '5mb' }), async (req, res) => {
   try { res.json(await videokit.save(repos.repoName(req.body?.repo), req.body?.files, String(req.body?.message || '').slice(0, 200), { from: req.body?.from ?? null, handover: req.body?.handover === true })); } catch (err) { res.status(err.stale ? 409 : 400).json({ error: err.message, ...(err.stale ? { stale: true, paths: err.paths } : {}) }); }
 });
 // The hub serves the rest of the app, including its interface, sign-ins and settings.
@@ -350,6 +395,7 @@ app.post('/api/sync/push', async (req, res) => {
   res.json({ ok: true });
 });
 app.use((req, res, next) => link.isRemote() ? link.passOn(req, res) : next());
+app.get('/api/companion-apps/configuration', (req, res) => res.json({ entries: configuredCompanions() }));
 
 // Uploads carry a whole file and get a larger limit; everything else stays small.
 const smallJson = express.json({ limit: '5mb' });
@@ -358,7 +404,10 @@ const uploadJson = express.json({ limit: '36mb' });
 app.use((req, res, next) => (BIG.has(req.path) ? uploadJson : smallJson)(req, res, next));
 const plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'plugins'), log, {
   checkout: libraryCheckouts(path.join(DATA_DIR, 'plugin-checkouts')),
-  changed: (catalog) => store.events.emit('plugin-catalog', catalog),
+  changed: (catalog) => {
+    store.events.emit('plugin-catalog', catalog);
+    if (!link.isRemote()) void refreshCompanions();
+  },
 });
 datasync.onReload(plugins.reconcile);
 void plugins.reconcile();
@@ -1391,8 +1440,14 @@ onMerged(noteMerged);
 // The lock came on or went off (an update, a handover): the line at the top changes.
 gate.onChange(() => store.events.emit('update', updateView()));
 if (!dedicatedHub) {
-  videokit.initVideoKit(config);
-  codekit.initCodeKit(config);
+  videokit.initVideoKit();
+  store.events.on('state', () => { if (!link.isRemote()) void refreshCompanions(); });
+  store.events.on('link-switched', () => { void refreshCompanions(); });
+  setInterval(() => { if (link.isRemote()) void refreshCompanions(); }, 15_000).unref();
+  setInterval(() => {
+    if (!config.fake && runtime.list().some(videoApp)) void videokit.syncVideoRepos().catch(error => log(`Video Kit: ${error.message}`));
+  }, 10 * 60_000).unref();
+  process.on('exit', runtime.stop);
 }
 initPi(config);
 initLabels(config);
