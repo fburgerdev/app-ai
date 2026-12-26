@@ -34,9 +34,16 @@ export function initBrain(cfg) {
 // Runtime config always has a repo string. Direct callers can supply a local
 // vault directory for read-only inspection without a remote.
 export const vaultEnabled = () => config?.brainRepo !== '';
+export const vaultWritable = () => vaultEnabled() && !config?.vaultReadOnly;
 
 export function brainStatus() {
-  return { ...status, enabled: vaultEnabled(), writing: Boolean(writer) };
+  const remote = String(config?.brainRepo || '');
+  const github = /^(?:https:\/\/github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?$/i.exec(remote);
+  return {
+    ...status, enabled: vaultEnabled(), writable: vaultWritable(), repo: github ? `https://github.com/${github[1]}` : '',
+    notes: config?.vaultReadOnly && vaultEnabled() ? config.preload : [],
+    writing: Boolean(writer),
+  };
 }
 
 export const brainDir = () => vaultEnabled() ? config?.brainDir : '';
@@ -60,6 +67,22 @@ function serial(fn) {
   return run;
 }
 
+// Check again inside the Git queue: a turn or writer can start while we wait.
+export function changeVault(select, busy, onChange) {
+  return serial(() => {
+    const next = select();
+    if (Object.entries(next).every(([key, value]) => JSON.stringify(config[key]) === JSON.stringify(value))) return 'unchanged';
+    if (writer || busy()) return 'busy';
+    Object.assign(config, next);
+    Object.assign(status, { ready: false, head: '', error: '', refreshedAt: 0, unpushed: 0 });
+    clearTimeout(retryTimer);
+    lastRefresh = netFails = netSince = 0;
+    noteIndex = { head: null, byName: new Map(), at: 0 };
+    onChange();
+    return 'changed';
+  });
+}
+
 async function head() {
   return (await git(config.brainDir, ['rev-parse', '--short', 'HEAD'])).trim();
 }
@@ -81,6 +104,7 @@ async function applyHiddenPaths() {
 export function ensureClone() {
   if (!vaultEnabled()) return Promise.resolve(brainStatus());
   return serial(async () => {
+    if (!vaultEnabled()) return brainStatus();
     try {
       if (!fs.existsSync(path.join(config.brainDir, '.git'))) {
         fs.mkdirSync(path.dirname(config.brainDir), { recursive: true });
@@ -116,7 +140,7 @@ export const onBrainRetried = (fn) => { onRetried = fn; };
 export function refresh({ force = false } = {}) {
   if (!vaultEnabled()) return Promise.resolve(brainStatus());
   return serial(async () => {
-    if (!status.ready || writer) return brainStatus();
+    if (!vaultEnabled() || !status.ready || writer) return brainStatus();
     if (!force && Date.now() - lastRefresh < 60_000) return brainStatus();
     lastRefresh = Date.now();
     const dir = config.brainDir;
@@ -134,7 +158,7 @@ export function refresh({ force = false } = {}) {
         .trim().split(/\s+/).map(Number);
       if (behind > 0 && ahead === 0) {
         await git(dir, ['merge', '--ff-only', '--quiet', `origin/${branch}`]);
-      } else if (ahead > 0) {
+      } else if (ahead > 0 && !config.vaultReadOnly) {
         // A brain update committed but could not push (offline). Try again now.
         if (behind > 0) await rebaseOnto(dir, branch);
         await git(dir, ['push', '--quiet', 'origin', `HEAD:${branch}`]);
@@ -182,6 +206,7 @@ async function rebaseOnto(dir, branch) {
 
 // Gives one job the working tree. While it runs, refresh() leaves the clone alone.
 export async function withWriter(name, fn) {
+  if (!vaultWritable()) throw new Error('No writable vault is connected.');
   if (writer) throw new Error(`"${writer}" is already writing the brain`);
   writer = name;
   try {
@@ -201,6 +226,7 @@ export async function takeWriter(name, { onWait } = {}) {
     if (!told) { told = true; onWait?.(writer); }
     await new Promise((r) => setTimeout(r, 300));
   }
+  if (!vaultWritable()) throw new Error('No writable vault is connected.');
   writer = name;
   return () => {
     if (writer !== name) return;
@@ -314,15 +340,19 @@ function insideVault(rel) {
   const full = path.resolve(config.brainDir, rel);
   const root = path.resolve(config.brainDir) + path.sep;
   if (!full.startsWith(root)) return null;
-  if (full.split(path.sep).includes('.git')) return null;
-  return full;
+  if (full.toLowerCase().split(path.sep).includes('.git')) return null;
+  try {
+    const realRoot = fs.realpathSync(config.brainDir) + path.sep;
+    const real = fs.realpathSync(full);
+    return real.startsWith(realRoot) && !real.toLowerCase().split(path.sep).includes('.git') ? real : null;
+  } catch { return null; }
 }
 
 export function readVaultFile(rel) {
   if (!vaultEnabled()) return null;
   const full = insideVault(rel);
   if (!full || !fs.existsSync(full) || !fs.statSync(full).isFile()) return null;
-  return { path: path.relative(config.brainDir, full).split(path.sep).join('/'), full };
+  return { path: path.relative(config.brainDir, path.resolve(config.brainDir, rel)).split(path.sep).join('/'), full };
 }
 
 // A thread's file by the thread's id ([[Threads/<id>|title]]): the id stays when the thread
@@ -394,7 +424,7 @@ export function resolveWikilink(target) {
     full = noteIndex.byName.get(base);
   }
   if (!full) return null;
-  return { path: path.relative(config.brainDir, full).split(path.sep).join('/'), full };
+  return readVaultFile(path.relative(config.brainDir, full));
 }
 
 // The vault files that go into every thread's instructions.
@@ -402,7 +432,7 @@ export function readPreload() {
   if (!vaultEnabled()) return [];
   const out = [];
   for (const rel of config.preload || []) {
-    const current = rel.replace(/^(?:Claude|Agent)\//, () => vaultRulesFolder(config.brainDir) + '/');
+    const current = config.vaultReadOnly ? rel : rel.replace(/^(?:Claude|Agent)\//, () => vaultRulesFolder(config.brainDir) + '/');
     const file = readVaultFile(current);
     if (!file) continue;
     out.push({ path: file.path, text: fs.readFileSync(file.full, 'utf8') });

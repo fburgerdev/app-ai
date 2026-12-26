@@ -51,8 +51,11 @@ import { ROOT } from './util.js';
 import { MAX_OWN_PINS, isOwnPin } from './pings.js';
 import { mountPlugins } from './plugins.js';
 import { libraryCheckouts } from './plugin-libraries.js';
+import { VAULT_PLUGIN, legacyVault, vaultProfile } from './vault-context.js';
 
 const config = loadConfig();
+config.vaultReadOnly = false;
+const configuredVault = legacyVault(config);
 const wantsOpen = process.argv.includes('--open');
 const url = `http://localhost:${config.port}`;
 // Record the running revision before startup waits for any data sync.
@@ -402,14 +405,44 @@ const smallJson = express.json({ limit: '5mb' });
 const BIG = new Set(['/api/uploads', '/api/speech/hear']);
 const uploadJson = express.json({ limit: '36mb' });
 app.use((req, res, next) => (BIG.has(req.path) ? uploadJson : smallJson)(req, res, next));
+let vaultRetry;
+async function syncVault({ warm = true } = {}) {
+  clearTimeout(vaultRetry);
+  const result = await brain.changeVault(() => {
+    const installed = plugins.catalog().entries.some(entry => entry.id === VAULT_PLUGIN);
+    const saved = getState().plugins;
+    if (installed && configuredVault.brainRepo && !Object.hasOwn(saved, VAULT_PLUGIN)) {
+      setState({ plugins: { ...saved, [VAULT_PLUGIN]: { enabled: true, data: { preload: configuredVault.preload } } } });
+    }
+    return vaultProfile(configuredVault, getState().plugins[VAULT_PLUGIN], installed);
+  }, isBusy, () => {
+    secrets.initSecrets(brain.vaultWritable() ? config : { ...config, brainDir: '', secretsKey: '' });
+    store.events.emit('brain', extraction.extractionStatus());
+  });
+  if (result === 'busy') vaultRetry = setTimeout(() => syncVault().catch(error => log(`vault: ${error.message}`)), 1000).unref();
+  if (result === 'changed' && warm) void refreshVault();
+}
+
+async function refreshVault() {
+  await brain.ensureClone();
+  await brain.refresh({ force: true });
+  store.events.emit('brain', extraction.extractionStatus());
+  await recountStats().catch(() => {});
+}
+
 const plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'plugins'), log, {
   checkout: libraryCheckouts(path.join(DATA_DIR, 'plugin-checkouts')),
-  changed: (catalog) => {
+  changed: async (catalog) => {
+    await syncVault();
     store.events.emit('plugin-catalog', catalog);
     if (!link.isRemote()) void refreshCompanions();
   },
+  settingsChanged: (id) => id === VAULT_PLUGIN ? syncVault() : undefined,
 });
 datasync.onReload(plugins.reconcile);
+// A pinned plugin may still be downloading. Apply the saved switch immediately
+// so the legacy connection cannot be used while an explicitly disabled plugin loads.
+await syncVault({ warm: false });
 void plugins.reconcile();
 
 // ---------- the interface and its libraries ----------
@@ -433,7 +466,8 @@ app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'], setHea
 // `local` says whether the browser runs on the same computer as the app. Opening a file
 // in another program only makes sense there.
 function publicConfig(req) {
-  return { threadShell: config.threadShell, fake: config.fake, dataDir: DATA_DIR, brainRepo: config.brainRepo, vaultEnabled: brain.vaultEnabled(), local: isLocal(req) };
+  const vault = brain.brainStatus();
+  return { threadShell: config.threadShell, fake: config.fake, dataDir: DATA_DIR, brainRepo: vault.repo, vaultEnabled: vault.enabled, vaultWritable: vault.writable, local: isLocal(req) };
 }
 
 function connections(req) {
@@ -817,7 +851,7 @@ store.events.on('thread-deleted', ({ id }) => { try { drafts.dropDraft(id); } ca
 // Defer: not now, but it is his. The thread sleeps; the next brain update turns it into
 // a line in Next Actions.md and deletes it. Text sent along is kept as where he left off.
 app.post('/api/threads/:id/defer', (req, res) => {
-  if (!brain.vaultEnabled()) return res.status(409).json({ error: 'Defer needs a vault with a Next Actions list.' });
+  if (!brain.vaultWritable()) return res.status(409).json({ error: 'Defer needs a writable vault with a Next Actions list.' });
   const thread = need(req, res);
   if (!thread) return;
   try {
@@ -1220,7 +1254,7 @@ async function attachedFiles(threadId, names = []) {
     let file = null;
     let doc = null;
     if (/^Files\//i.test(name)) {
-      if (!brain.vaultEnabled()) throw new Error(`The attachment "${name}" needs a connected vault.`);
+      if (!brain.vaultWritable()) throw new Error(`The attachment "${name}" needs the existing Brain connection.`);
       const root = path.join(config.brainDir, 'Files');
       const full = path.resolve(root, name.slice(6));
       const rel = path.relative(root, full);
@@ -1377,7 +1411,7 @@ app.post('/api/threads/:id/card', (req, res) => {
 });
 
 app.post('/api/cards/make', (req, res) => {
-  if (!brain.vaultEnabled()) return res.status(409).json({ error: 'Opportunity cards need a connected vault.' });
+  if (!brain.vaultWritable()) return res.status(409).json({ error: 'Opportunity cards need a writable vault.' });
   if (!brain.brainStatus().ready) return res.status(409).json({ error: 'The brain is not cloned yet.' });
   cards.makeCards().catch(() => {});
   res.json(cards.cardsStatus());
@@ -1392,6 +1426,7 @@ app.post('/api/brain/extract', (req, res) => {
 // The night prune. The Pi's timer starts it with a POST from the Pi itself.
 app.post('/api/prune/start', (req, res) => {
   if (!brain.vaultEnabled()) return res.json({ started: false, reason: 'No vault is configured.' });
+  if (!brain.vaultWritable()) return res.json({ started: false, reason: 'This vault provides read-only context.' });
   if (!brain.brainStatus().ready) return res.json({ started: false, reason: brain.brainStatus().error || 'The brain is not cloned yet.' });
   res.json(pruner.start({ deadline: req.body?.deadline }));
 });
@@ -1435,9 +1470,7 @@ function openBrowser() {
 const server = app.listen(config.port, '127.0.0.1', () => {
   log(`app-ai is running at ${url}  (data: ${DATA_DIR}${config.fake ? ', stand-in assistant' : ''})`);
   if (wantsOpen) openBrowser();
-  brain.ensureClone().then(() => brain.refresh({ force: true })).then(() => store.events.emit('brain', extraction.extractionStatus()))
-    // The stats are counted once at the start, so the first look at them is instant.
-    .then(() => recountStats().catch(() => {}));
+  void refreshVault();
 });
 
 attachVoice(server, config, allowedHosts, {
@@ -1523,7 +1556,7 @@ async function purgeWhenQuiet() {
 }
 setTimeout(() => purgeWhenQuiet().catch((err) => log(`app data: cleaning the saved history failed: ${err.message}`)), 90_000).unref?.();
 // A night prune cut off by a restart (an update, a crash) carries on once the vault is ready.
-setTimeout(() => { if (brain.brainStatus().ready) pruner.resume(); }, 45_000).unref?.();
+setTimeout(() => { if (brain.vaultWritable() && brain.brainStatus().ready) pruner.resume(); }, 45_000).unref?.();
 store.events.on('connections-changed', () => store.events.emit('connections', {}));
 
 server.on('error', (err) => {

@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { cleanup, freePort, until } from './helpers.mjs';
+
+test('an installed Brain connection survives upgrade and can be turned off and on', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-vault-context-'));
+  const data = path.join(dir, 'data');
+  const libraries = path.join(dir, 'libraries');
+  const source = path.join(dir, 'source');
+  const checkout = path.join(data, 'brain');
+  const plugin = path.join(libraries, 'test', 'vault-context');
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'ignore' });
+  fs.mkdirSync(source, { recursive: true });
+  fs.mkdirSync(plugin, { recursive: true });
+  fs.mkdirSync(data, { recursive: true });
+  git(source, 'init', '-b', 'main');
+  fs.writeFileSync(path.join(source, 'Reference.md'), 'Notes from outside the app');
+  git(source, 'add', '.');
+  git(source, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'Add note');
+  git(data, 'clone', source, checkout);
+  fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ cards: { auto: false }, report: { auto: false }, readLog: true, selfUpdate: false }));
+  fs.writeFileSync(path.join(plugin, 'plugin.json'), JSON.stringify({ id: 'vault-context', name: 'Vault context', apiVersion: 1 }));
+  fs.writeFileSync(path.join(plugin, 'browser.js'), 'export function mount() {}');
+  fs.writeFileSync(path.join(plugin, 'server.mjs'), 'export function update(data, action, value) { if (action === "save") return value; }');
+
+  const port = await freePort();
+  const url = `http://localhost:${port}`;
+  const env = { ...process.env, APP_AI_FAKE: '1', APP_AI_DATA: data, APP_AI_PLUGINS_DIR: libraries, APP_AI_PORT: String(port), APP_AI_DATA_REPO: '',
+    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${source}.insteadOf`, GIT_CONFIG_VALUE_0: 'https://github.com/example/vault.git' };
+  delete env.APP_AI_BRAIN_REPO;
+  const proc = spawn(process.execPath, [fileURLToPath(new URL('../server/index.js', import.meta.url))], { env, stdio: 'ignore' });
+  t.after(() => cleanup(dir, [proc]));
+  const get = (route) => fetch(url + route);
+  const state = () => get('/api/state').then(r => r.json());
+  const note = () => get('/api/vault?link=Reference');
+  const put = async body => {
+    const result = await fetch(url + '/api/plugins/vault-context', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    assert.equal(result.status, 200);
+  };
+  await until(async () => (await state()).brain.brain.ready, 'existing clone recovered');
+  assert.equal((await state()).settings.plugins['vault-context'].enabled, true);
+  assert.equal((await state()).config.vaultWritable, true);
+  assert.equal((await (await note()).json()).text, 'Notes from outside the app');
+
+  await put({ enabled: false });
+  assert.equal((await state()).config.vaultEnabled, false);
+  assert.equal((await note()).status, 404);
+  await put({ enabled: true });
+  await until(async () => (await state()).brain.brain.ready, 'existing clone re-enabled');
+
+  await put({ action: 'save', value: { repo: 'example/vault', branch: 'main', preload: ['Reference.md'] } });
+  await until(async () => (await state()).brain.brain.ready, 'plugin clone ready');
+  assert.equal((await state()).config.vaultWritable, false);
+  assert.equal((await (await note()).json()).text, 'Notes from outside the app');
+  const post = (route, value) => fetch(url + route, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
+  });
+  const { thread } = await (await post('/api/threads', { text: 'Read my vault context', tier: 'cheap' })).json();
+  await until(async () => {
+    const data = await (await get(`/api/threads/${thread.id}`)).json();
+    return data.thread.state === 'ready';
+  }, 'thread reply with context');
+  const reads = fs.readFileSync(path.join(data, 'reads.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.ok(reads.some(read => read.threadId === thread.id && read.by === 'preload' && read.path === 'Reference.md'));
+  const extract = await post('/api/brain/extract', {});
+  assert.equal((await extract.json()).started, false);
+  assert.ok(fs.existsSync(path.join(checkout, 'Reference.md')));
+});

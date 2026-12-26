@@ -107,7 +107,9 @@ Only the first row is required. Everything else adds one feature and can be left
 
 ### With your own vault
 
-The inbox starts with local storage and an optional vault. To connect a vault, run `npm start` once to create `config.json` in the data folder (`%LOCALAPPDATA%\app-ai` on Windows, `~/.local/share/app-ai` on Linux). Set your repo and restart the app:
+For read-only thread context, connect a Markdown repository in Settings → Plugins → Vault context. See [plugin setup](docs/plugins.md#vault-context).
+
+The existing Brain and Update brain workflow uses a vault with a specific layout. Run `npm start` once to create `config.json` in the data folder (`%LOCALAPPDATA%\app-ai` on Windows, `~/.local/share/app-ai` on Linux). Set your repo and restart the app:
 
 ```json
 "brainRepo": "https://github.com/you/your-vault.git",

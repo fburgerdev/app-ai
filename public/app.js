@@ -90,6 +90,7 @@ let arranging = false; // "Pick on the page": click a part to hide or show it
 const hiddenParts = () => new Set(S.settings?.hidden || []);
 const partHidden = (key) => hiddenParts().has(key);
 const hasVault = () => S.config.vaultEnabled !== false;
+const canUpdateBrain = () => hasVault() && S.config.vaultWritable !== false;
 const partStyle = document.createElement('style');
 partStyle.id = 'parts';
 document.head.append(partStyle);
@@ -530,7 +531,7 @@ function railItem(t) {
   // Cut off by a restart of the app: no error of the turn, and it carries on by itself.
   else if (t.state === 'ready' && t.interrupted) sub = 'Restarted mid-turn · carries on by itself';
   else if (t.state === 'ready') sub = t.error ? 'Stopped with an error' : `waiting ${ago(t.queuedAt)}`;
-  else sub = !hasVault() ? 'closed' : isUnfiled(t) ? 'not in the brain yet' : 'in the brain, archived with the next update';
+  else sub = !canUpdateBrain() ? 'closed' : isUnfiled(t) ? 'not in the brain yet' : 'in the brain, archived with the next update';
   const label = kindLabel(t);
   // A lead with a stack in the works shows as a stack of cards, with how far it is.
   const stack = t.stack && t.stack.state !== 'merged' ? stackCount(t) : null;
@@ -595,7 +596,7 @@ function queueLists() {
     note ? h('p', { class: 'group-note' }, note) : null,
     laterLine,
     ...(ready.length ? withDeepLabels(ready) : [h('p', { class: 'group-empty' }, busy.length ? 'Nothing yet. The assistant is still working.' : 'Nothing is waiting.')]),
-    hasVault() ? h('p', { class: 'group-foot' }, S.cards.running
+    canUpdateBrain() ? h('p', { class: 'group-foot' }, S.cards.running
       ? h('span', { class: 'looking' }, h('span', { class: 'pulse' }), 'Looking for opportunities')
       : h('button', { class: 'link', type: 'button', onclick: () => api('POST', '/api/cards/make', {}).catch((e) => toast(e.message)) }, 'Look for opportunities')) : null,
   ], null, 'queue'));
@@ -912,6 +913,11 @@ function bulkButton(which, label, count, title) {
 }
 
 function treeNodes() {
+  if (!canUpdateBrain()) {
+    const notes = S.brain?.brain?.notes || [];
+    return notes.length ? notes.map(link => h('button', { type: 'button', class: 'link', onclick: () => openPanel({ kind: 'note', link }) }, link))
+      : [h('p', { class: 'tree-note' }, 'Choose notes to include in Settings → Plugins → Vault context.')];
+  }
   const t = S.projects;
   if (!t) return [h('p', { class: 'tree-note' }, 'Reading the vault…')];
   if (t.missing) return [h('p', { class: 'tree-note' }, 'The vault has no Projects Index yet.')];
@@ -1109,8 +1115,8 @@ function renderTree(force = false) {
 // are drawn all the time, so a sideways swipe shows the other one at once and it snaps.
 function drawerTree() {
   const n = treeNodes();
-  if (Array.isArray(n)) return n;
   const link = brainRepoLink(true);
+  if (Array.isArray(n)) return [...(link ? [h('div', { class: 'brain-top is-drawer' }, link)] : []), ...n];
   return [...(link ? [h('div', { class: 'brain-top is-drawer' }, link)] : []),
     ...n.first,
     ...(partHidden('tree-people') ? [] : n.second),
@@ -1407,9 +1413,11 @@ document.addEventListener('touchmove', (e) => { if (drag?.active) e.preventDefau
 document.addEventListener('contextmenu', (e) => { if (drag) e.preventDefault(); });
 
 const loadProjects = debounce(async () => {
-  if (!hasVault()) return;
+  if (!canUpdateBrain()) return;
   try {
-    [S.projects, S.next] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/next-actions').catch(() => null)]);
+    const [projects, next] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/next-actions').catch(() => null)]);
+    if (!canUpdateBrain()) return;
+    [S.projects, S.next] = [projects, next];
     renderTree();
     renderRail();
     if (S.current && !S.pad) renderHead();
@@ -1440,6 +1448,10 @@ function renderBrain() {
   if (!b.brain.ready) {
     rows.push(h('p', { class: 'brain-line is-error' }, b.brain.error || 'Cloning the brain…'));
     if (b.brain.error) rows.push(h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => api('POST', '/api/brain/refresh', {}).then(setBrain).catch((e) => toast(e.message)) }, 'Try again'));
+  } else if (!canUpdateBrain()) {
+    els.brain.replaceChildren();
+    els.brain.hidden = true;
+    return;
   } else if (b.running) {
     // It runs in a thread of its own: a click opens it.
     const label = [h('span', { class: 'mark-live' }, svg(MARK)), b.mailOnly ? 'Taking in new mail' : 'Updating the brain'];
@@ -1481,7 +1493,23 @@ function renderBrain() {
 
 function setBrain(status) {
   const wasRunning = S.brain?.running;
+  const wasReady = S.brain?.brain?.ready;
+  const vault = status.brain;
+  const changed = vault && (S.config.vaultEnabled !== vault.enabled || S.config.vaultWritable !== vault.writable || S.config.brainRepo !== vault.repo);
+  const notesChanged = JSON.stringify(S.brain?.brain?.notes) !== JSON.stringify(vault?.notes);
   S.brain = status;
+  if (changed) {
+    Object.assign(S.config, { vaultEnabled: vault.enabled, vaultWritable: vault.writable, brainRepo: vault.repo });
+    S.projects = null;
+    S.next = null;
+    if (S.panel?.kind === 'note') closePanel();
+    applyParts();
+    renderTree();
+    renderRail();
+    renderComposer();
+  }
+  if (!changed && notesChanged && !canUpdateBrain()) renderTree();
+  if (vault?.ready && (changed || !wasReady)) loadProjects();
   renderBrain();
   if (wasRunning && !status.running && status.last) {
     const last = status.last;
@@ -1496,7 +1524,7 @@ function setBrain(status) {
 }
 
 async function updateBrain(only = '') {
-  if (!hasVault()) return;
+  if (!canUpdateBrain()) return;
   try {
     const provider = chatProvider();
     const out = await api('POST', '/api/brain/extract', { only, provider: S.settings.followChat ? provider : undefined });
@@ -2111,7 +2139,7 @@ function renderComposer() {
   els.send.dataset.verb = verb;
   els.send.textContent = verb;
   renderSettings();
-  els.defer.hidden = !hasVault() || !t || t.state === 'done';
+  els.defer.hidden = !canUpdateBrain() || !t || t.state === 'done';
   if (armedDefer && armedDefer !== t?.id) disarmDefer();
   renderDoneButton();
   renderAttached();
@@ -4055,7 +4083,7 @@ function paletteCommands() {
     { title: 'New thread', hint: keyHint('new'), run: () => openNew() },
     t?.state === 'ready' ? { title: 'Requeue this thread', hint: keyHint('requeue'), run: requeue } : null,
     t?.state === 'ready' && t.kind !== 'card' ? { title: 'Done: close this thread', hint: keyHint('done'), run: markDone } : null,
-    hasVault() ? { title: 'Update the brain', hint: keyHint('brain'), run: () => updateBrain() } : null,
+    canUpdateBrain() ? { title: 'Update the brain', hint: keyHint('brain'), run: () => updateBrain() } : null,
     { title: 'Daily reports', run: () => $('open-reports').click() },
     { title: 'Catch-up or Focus', run: () => $('focus-toggle').click() },
     { title: 'Show or hide the inbox', hint: keyHint('inbox'), run: () => setRail(!els.app.classList.contains('rail-open')) },

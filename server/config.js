@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 function defaultDataDir() {
   if (process.env.APP_AI_DATA) return path.resolve(process.env.APP_AI_DATA);
@@ -218,6 +219,17 @@ function ensureDirs() {
 
 let activeBrainDir = path.join(DATA_DIR, 'brain');
 
+// Older installations sometimes relied on built-in remotes. Recover them
+// from their existing checkouts, respecting an explicitly empty setting.
+function installedRemote(dir) {
+  if (!fs.existsSync(path.join(dir, '.git'))) return '';
+  try {
+    return execFileSync('git', ['config', '--local', '--get', 'remote.origin.url'], {
+      cwd: dir, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch { return ''; }
+}
+
 export function vaultRulesFolder(dir = activeBrainDir) {
   return !fs.existsSync(path.join(dir, 'Agent')) && fs.existsSync(path.join(dir, 'Claude')) ? 'Claude' : 'Agent';
 }
@@ -239,13 +251,13 @@ export function loadConfig() {
   const piper = stored.voice?.piper || {};
   config.voice.piper = { ...DEFAULTS.voice.piper, ...piper, voices: { ...DEFAULTS.voice.piper.voices, ...(piper.voices || {}) } };
   if (process.env.APP_AI_PORT) config.port = Number(process.env.APP_AI_PORT);
-  config.brainRepo = String(process.env.APP_AI_BRAIN_REPO ?? config.brainRepo ?? '').trim();
-  if (process.env.APP_AI_DATA_REPO !== undefined) config.dataRepo = process.env.APP_AI_DATA_REPO;
   if (process.env.APP_AI_REPO_BASE) config.repoBase = process.env.APP_AI_REPO_BASE;
   config.remote = String(config.remote || '').trim().replace(/\/+$/, '');
   if (!config.brainDir) config.brainDir = path.join(DATA_DIR, 'brain');
   config.brainDir = path.resolve(config.brainDir);
-  if (config.brainRepo && stored.brainRepo) {
+  config.brainRepo = String(process.env.APP_AI_BRAIN_REPO ?? stored.brainRepo ?? installedRemote(config.brainDir)).trim();
+  config.dataRepo = String(process.env.APP_AI_DATA_REPO ?? stored.dataRepo ?? installedRemote(DATA_DIR)).trim();
+  if (config.brainRepo && (stored.brainRepo || process.env.APP_AI_BRAIN_REPO === undefined)) {
     // Older configured installations can omit these previously enabled defaults.
     config.repair.auto = stored.repair?.auto ?? true;
     config.report.auto = stored.report?.auto ?? true;

@@ -27,7 +27,7 @@ function file(dir, name) {
   return fs.lstatSync(filename, { throwIfNoEntry: false })?.isFile() ? filename : null;
 }
 
-export function mountPlugins(app, root, log, { checkout, changed = () => {} } = {}) {
+export function mountPlugins(app, root, log, { checkout, changed = () => {}, settingsChanged = () => {} } = {}) {
   const plugins = new Map();
   let catalog;
   let chain = Promise.resolve();
@@ -90,7 +90,7 @@ export function mountPlugins(app, root, log, { checkout, changed = () => {} } = 
     }));
     catalog = discover(installed.map(({ repo, revision, error }) => ({ repo, revision, error })),
       installed.filter(entry => entry.dir));
-    changed(catalog);
+    await changed(catalog);
     return catalog;
   }
 
@@ -156,9 +156,11 @@ export function mountPlugins(app, root, log, { checkout, changed = () => {} } = 
       }
       const next = { ...current, enabled: toggle ? enabled : current.enabled, data };
       setState({ plugins: { ...getState().plugins, [id]: next } });
+      await settingsChanged(id);
       res.json({ plugin: next });
     } catch (error) {
       log(`${id}: ${error.message}`);
+      if (error.code === 'PLUGIN_INPUT') return res.status(400).json({ error: error.message });
       res.status(500).json({ error: 'Plugin could not complete the request' });
     }
   });

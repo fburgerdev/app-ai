@@ -179,7 +179,7 @@ let mayRun = () => true; // false on the computer that is not doing the work rig
 export const setMayRun = (fn) => { mayRun = fn; };
 
 export function maybeMakeCards() {
-  if (!config.cards.auto || running || !brain.brainStatus().ready || !mayRun() || automaticJobLimited('thread')) return false;
+  if (!config.cards.auto || running || !brain.vaultWritable() || !brain.brainStatus().ready || !mayRun() || automaticJobLimited('thread')) return false;
   // After a run that found no opportunity, wait much longer before looking again.
   const seeking = getState().seekOpportunities;
   const pause = (!seeking || lastOpp === 0 ? 6 * 60 : Number(config.cards.pauseMinutes) || 45) * 60_000;
