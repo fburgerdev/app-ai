@@ -1059,7 +1059,8 @@ const shownSlides = () => SLIDES.filter((s) => !s.part || arranging || !partHidd
 const slideIndex = () => Math.max(0, shownSlides().findIndex((s) => s.key === (tree.slide || 'projects')));
 function slideNodes() {
   const nodes = treeNodes();
-  if (Array.isArray(nodes)) return nodes;
+  const top = h('div', { class: 'brain-top' }, brainRepoLink(true) || h('span', { class: 'brain-title' }, 'Brain'));
+  if (Array.isArray(nodes)) return [top, ...nodes];
   const slides = shownSlides();
   if (!slides.some((s) => s.key === tree.slide)) tree.slide = 'projects';
   const content = { projects: nodes.first, people: nodes.second, next: nextNodes(nodes.unassignedActions), someday: nodes.third };
@@ -1079,7 +1080,6 @@ function slideNodes() {
   // On top: its name, which is the way to the vault on GitHub.
   // One row across the whole width, starting at the left like the entries below it
   // (Florian, 01-12-2026: the icon alone at the right looked stuck on).
-  const top = h('div', { class: 'brain-top' }, brainRepoLink(true) || h('span', { class: 'brain-title' }, 'Brain'));
   const box = h('div', { class: 'slides' }, ...slides.map((s) => h('div', { class: 'slide' }, ...content[s.key])));
   box.addEventListener('scroll', () => {
     if (heading) {

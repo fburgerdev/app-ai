@@ -244,7 +244,12 @@ export function loadConfig() {
       throw new Error(`config.json is not valid JSON (${CONFIG_FILE}): ${err.message}`);
     }
   } else {
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify(DEFAULTS, null, 2) + '\n');
+    const defaults = { ...DEFAULTS };
+    // Keep an omitted setting omitted if there is an existing checkout to
+    // recover on this and subsequent starts.
+    if (installedRemote(path.join(DATA_DIR, 'brain'))) delete defaults.brainRepo;
+    if (installedRemote(DATA_DIR)) delete defaults.dataRepo;
+    fs.writeFileSync(CONFIG_FILE, JSON.stringify(defaults, null, 2) + '\n');
   }
   const config = { ...DEFAULTS, ...stored };
   for (const key of ['google', 'voice', 'queue', 'cards', 'report', 'github', 'repair', 'limits', 'leftOver', 'autoRetry', 'ci']) config[key] = { ...DEFAULTS[key], ...(stored[key] || {}) };
