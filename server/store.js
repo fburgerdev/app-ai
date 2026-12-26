@@ -226,10 +226,10 @@ export function copyThread(sourceId, { title }) {
   return updateThread(copy.id, { messageCount: count, extractedCount: count, spunFrom: sourceId, spunTitle: source.title, spunAt: count });
 }
 
-export function createThread({ title, kind = 'chat', sessionId = null, project = '', card = null }) {
+function newThreadMeta({ title, kind = 'chat', sessionId = null, project = '', card = null }) {
   const id = newId();
   const now = Date.now();
-  const meta = {
+  return {
     id,
     title: title || 'New thread',
     kind,
@@ -251,10 +251,46 @@ export function createThread({ title, kind = 'chat', sessionId = null, project =
     requeuedAt: 0,
     gist: '', // one line of what is waiting, for the queue
   };
-  fs.mkdirSync(artifactsDir(id), { recursive: true });
-  fs.mkdirSync(versionsDir(id), { recursive: true });
-  writeJson(metaFile(id), meta);
-  threads.set(id, meta);
+}
+
+export function createThread(fields) {
+  const meta = newThreadMeta(fields);
+  fs.mkdirSync(artifactsDir(meta.id), { recursive: true });
+  fs.mkdirSync(versionsDir(meta.id), { recursive: true });
+  writeJson(metaFile(meta.id), meta);
+  threads.set(meta.id, meta);
+  events.emit('thread', meta);
+  return meta;
+}
+
+// Publish only after the conversation and every file have been written.
+export function importHandoff({ title, project, repo, repoBranch, messages, uploads, artifacts, handoff }) {
+  const meta = newThreadMeta({ title, project });
+  Object.assign(meta, { handoff, messageCount: messages.length, extractedCount: messages.length });
+  if (repo) Object.assign(meta, { repo, repoSet: true, repoBranch });
+  const stage = path.join(THREADS_DIR, `${meta.id}.tmp`);
+  fs.mkdirSync(THREADS_DIR, { recursive: true });
+  fs.mkdirSync(stage);
+  try {
+    for (const dir of ['uploads', 'artifacts', 'versions']) fs.mkdirSync(path.join(stage, dir));
+    for (const { name, bytes } of uploads) fs.writeFileSync(path.join(stage, 'uploads', name), bytes);
+    const index = Object.fromEntries(artifacts.map(({ name, bytes }) => {
+      const live = path.join(stage, 'artifacts', ...name.split('/'));
+      fs.mkdirSync(path.dirname(live), { recursive: true });
+      fs.writeFileSync(live, bytes);
+      fs.writeFileSync(path.join(stage, 'versions', `v1__${name.replaceAll('/', '__')}`), bytes);
+      const hash = crypto.createHash('sha1').update(bytes).digest('hex');
+      return [name, { versions: [{ v: 1, ts: meta.createdAt, hash, size: bytes.length, by: 'app' }] }];
+    }));
+    writeJson(path.join(stage, 'artifacts.json'), index);
+    fs.writeFileSync(path.join(stage, 'messages.jsonl'), messages.map(message => JSON.stringify(message) + '\n').join(''));
+    writeJson(path.join(stage, 'thread.json'), meta);
+    fs.renameSync(stage, threadDir(meta.id));
+  } catch (error) {
+    fs.rmSync(stage, { recursive: true, force: true });
+    throw error;
+  }
+  threads.set(meta.id, meta);
   events.emit('thread', meta);
   return meta;
 }

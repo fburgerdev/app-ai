@@ -48,6 +48,7 @@ import { dateDMY, dateTimeDMY, readPrompt, todayLine } from './util.js';
 import { ROOT } from './util.js';
 import { MAX_OWN_PINS, isOwnPin } from './pings.js';
 import { mountPlugins } from './plugins.js';
+import { createHandoff, HANDOFF_PLUGIN, PEER_ROUTE, WIRE_LIMIT } from './handoff.js';
 import { libraryCheckouts } from './plugin-libraries.js';
 import { VAULT_PLUGIN, legacyVault, vaultProfile } from './vault-context.js';
 import { OUTLINE_PLUGIN, initOutline, outline, selectOutline } from './brain-outline.js';
@@ -511,6 +512,41 @@ app.post('/api/sync/push', async (req, res) => {
   if (unsaved) return res.status(502).json({ error: unsaved });
   res.json({ ok: true });
 });
+const handoff = createHandoff({
+  port: config.port,
+  name: os.hostname() + ' · ' + config.port,
+  knownProject: projects.isKnownProject,
+  checkThread: async (thread) => {
+    if (isShipping(thread.id) || (thread.repoBranch && (await repos.unpushed()).some(item => item.id === thread.id))) {
+      throw Object.assign(new Error('Push or finish the repo work before handing off this thread.'), { status: 409 });
+    }
+  },
+  closeThread: (thread, handedTo) => {
+    queue.recordDecision('done', thread);
+    const closed = store.updateThread(thread.id, { state: 'done', doneAt: Date.now(), error: '', handedTo });
+    runner.sign(thread.id, { again: true }).catch(() => {});
+    cards.maybeMakeCards();
+    return closed;
+  },
+});
+const handoffEnabled = () => getState().plugins[HANDOFF_PLUGIN]?.enabled === true &&
+  plugins.catalog().entries.some(entry => entry.id === HANDOFF_PLUGIN);
+const handoffError = (res, error) => {
+  if (!error.status) log('Handoff: ' + (error.code || error.name));
+  res.status(error.status || 500).json({ error: error.status ? error.message : 'Handoff could not be saved.' });
+};
+app.post(PEER_ROUTE, (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!handoffEnabled() || link.isRemote()) return res.sendStatus(503);
+  if (req.headers.origin || !/^Bearer [a-f0-9]{64}$/.test(req.headers.authorization || '')) return res.sendStatus(403);
+  try {
+    if (!handoff.permits(req.headers.authorization)) return res.sendStatus(403);
+    next();
+  } catch (error) { handoffError(res, error); }
+}, express.json({ limit: WIRE_LIMIT, inflate: false }), (req, res) => {
+  try { res.json(handoff.receive(req.body, req.headers.authorization)); }
+  catch (error) { handoffError(res, error); }
+});
 app.use((req, res, next) => link.isRemote() ? link.passOn(req, res) : next());
 app.get('/api/companion-apps/configuration', (req, res) => res.json({ entries: configuredCompanions() }));
 
@@ -518,6 +554,12 @@ app.get('/api/companion-apps/configuration', (req, res) => res.json({ entries: c
 const smallJson = express.json({ limit: '5mb' });
 const uploadJson = express.json({ limit: '36mb' });
 app.use((req, res, next) => (req.path === '/api/uploads' ? uploadJson : smallJson)(req, res, next));
+app.post('/api/handoff', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!handoffEnabled()) return res.status(404).json({ error: 'Enable Handoff in Settings → Plugins.' });
+  try { res.json(await handoff.control(req.body)); }
+  catch (error) { handoffError(res, error); }
+});
 let vaultRetry;
 async function syncVault({ warm = true } = {}) {
   clearTimeout(vaultRetry);

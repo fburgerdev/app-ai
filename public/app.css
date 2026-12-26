@@ -33,6 +33,7 @@
   --s-event: #c3a6ff;   /* an event from the calendar */
   --s-sleep: #6b7192;   /* a next action, asleep */
   --s-gated: #5fd0d6;   /* queued for an update or a handover: starts once that is through */
+  --s-handoff: #f0a8c9; /* received from another instance */
   --soft-quote: #b9a7e0; /* purple, quiet enough to read next to text */
 
   /* Your own messages in a thread. */
@@ -79,6 +80,7 @@
   --s-event: #7a52c4;
   --s-sleep: #a39883;
   --s-gated: #1d7d84;
+  --s-handoff: #9a386a;
   --soft-quote: #7860a6;
 
   --bubble: linear-gradient(170deg, #fffbf3 0%, #f8f0e1 100%);
@@ -419,6 +421,8 @@ body.is-dragging .group-drop { display: block; }
 .item.has-error .item-mark { background: var(--bad); }
 .item.is-gated .item-mark { background: var(--s-gated); }
 .item.is-gated .item-sub { color: var(--s-gated); }
+.item-ready.is-handoff:not(.has-error) .item-mark { background: var(--s-handoff); }
+.handoff-source, .item-sub.handoff-source { color: var(--s-handoff); }
 .item-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 .item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .item-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: 12.5px; }
@@ -530,6 +534,20 @@ body.is-dragging .group-drop { display: block; }
   border-radius: 6px;
 }
 input.thread-title:hover { background: var(--panel); }
+.handoff-badge {
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--s-handoff) 46%, var(--line));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--s-handoff) 10%, var(--ground));
+  color: var(--s-handoff);
+  font: 600 12px var(--sans);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.handoff-badge:hover:is(a, button) { text-decoration: underline; }
 .status { display: inline-flex; align-items: center; font-size: 13px; white-space: nowrap; }
 .status-ready { color: var(--s-ready); }
 .status-working { color: var(--s-working); }

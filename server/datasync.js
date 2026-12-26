@@ -51,6 +51,7 @@ export const IGNORE = [
   '/threads/*/work/',
   '/purge-history.json',
   '/link.json',
+  '/handoff.json',
   '/prune-run.json',
   '/usage-sessions.json',
   '',

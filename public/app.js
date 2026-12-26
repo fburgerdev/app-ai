@@ -539,7 +539,7 @@ function railItem(t) {
   // A lead with a stack in the works shows as a stack of cards, with how far it is.
   const stack = t.stack && t.stack.state !== 'merged' ? stackCount(t) : null;
   return h('button', {
-    class: `item item-${t.state}${stack?.tasks.length ? ' is-stack' : ''}${t.id === S.current ? ' is-current' : ''}${t.error && !t.interrupted ? ' has-error' : ''}${t.kind === 'card' ? ' is-card' : ''}${t.later === true ? ' is-later' : ''}${gated ? ' is-gated' : ''}`,
+    class: `item item-${t.state}${t.handoff ? ' is-handoff' : ''}${stack?.tasks.length ? ' is-stack' : ''}${t.id === S.current ? ' is-current' : ''}${t.error && !t.interrupted ? ' has-error' : ''}${t.kind === 'card' ? ' is-card' : ''}${t.later === true ? ' is-later' : ''}${gated ? ' is-gated' : ''}`,
     type: 'button',
     title: t.title,
     dataset: { id: t.id },
@@ -548,6 +548,7 @@ function railItem(t) {
     h('span', { class: 'item-mark', 'aria-hidden': 'true' }),
     h('span', { class: 'item-text' },
       h('span', { class: 'item-title' }, t.title),
+      t.handoff ? h('span', { class: 'item-sub handoff-source' }, `Handed off from ${t.handoff.sourceName}`) : null,
       h('span', { class: 'item-sub' }, label ? h('span', { class: 'tag' }, label) : null, stack?.tasks.length ? h('span', { class: 'tag tag-stack', title: 'A stack: this thread leads subthreads that build in parallel' }, `Stack ${stack.done}/${stack.tasks.length}`) : null, t.kind === 'mail-reply' && t.pressing && t.state !== 'done' ? h('span', { class: 'tag tag-today', title: `Has to go out today${t.pressingWhy ? `: ${t.pressingWhy}` : ''}. Reaches you in Focus too.` }, 'Today') : null, t.project ? `${t.project}, ` : '', sub),
     ),
   );
@@ -1767,7 +1768,7 @@ function artifactCard(threadId, part) {
   );
 }
 
-function partNodes(threadId, parts, { live = false } = {}) {
+function partNodes(threadId, parts, { live = false, historical = false } = {}) {
   const out = [];
   let tools = [];
   const flush = (isLast) => {
@@ -1783,6 +1784,9 @@ function partNodes(threadId, parts, { live = false } = {}) {
     } else if (part.type === 'artifact') out.push(artifactCard(threadId, part));
   });
   flush(true);
+  if (historical) for (const node of out) {
+    for (const button of node.querySelectorAll('.confirm-btn')) button.disabled = true;
+  }
   return out;
 }
 
@@ -1837,6 +1841,9 @@ function shortNote(text) {
 }
 
 function messageEl(threadId, m) {
+  if (m.handoffNote) {
+    return h('article', { class: 'msg handoff-note' }, h('p', { class: 'handoff-source' }, 'Handoff note'), h('div', { class: 'msg-body' }, renderMarkdown(m.text)));
+  }
   // A Yes or No shows on its line, not as a note of its own.
   if (m.role === 'user' && m.event && m.confirm) return h('span', { class: 'msg-hidden', hidden: true });
   // What the app did by itself: the supervisor's own bubble, in its own colour, with what
@@ -1870,7 +1877,8 @@ function messageEl(threadId, m) {
     );
   }
   const body = h('div', { class: 'msg-body' });
-  partsInto(body, threadId, m.parts || []);
+  if (m.handoffContext) body.append(...partNodes(threadId, m.parts || [], { historical: true }));
+  else partsInto(body, threadId, m.parts || []);
   const el = h('article', { class: 'msg msg-claude', dataset: { mid: m.id || '' } }, body);
   markLines(el);
   const tier = tierText(m.tier || (isLastAnswer(threadId, m) ? S.threads.get(threadId)?.lastTier : ''));
@@ -1923,7 +1931,8 @@ function placeLevel() {
   const upTo = Math.min(t.extractedCount, msgs.length);
   if (!upTo) return;
   const everything = upTo >= msgs.length && t.state !== 'working';
-  const line = h('div', { class: 'level' }, h('span', {}, everything
+  const copied = t.handoff?.count === t.extractedCount;
+  const line = h('div', { class: 'level' }, h('span', {}, copied ? 'Copied from the sending thread' : everything
     ? `In the brain, all of it${t.extractedAt ? `, since ${stamp(t.extractedAt)}` : ''}`
     : `In the brain up to here${t.extractedAt ? `, since ${stamp(t.extractedAt)}` : ''}`));
   msgs[upTo - 1].after(line);
@@ -2030,6 +2039,19 @@ function deleteButton(t) {
     } catch (err) { toast(err.message); }
   });
   return button;
+}
+
+function handoffLabel(t) {
+  if (!t.handoff) return t.handedTo ? h('span', { class: 'handoff-badge' }, 'Handed off to ' + t.handedTo.name) : null;
+  const label = 'Handed off from ' + t.handoff.sourceName;
+  if (S.threads.has(t.handoff.sourceThread)) {
+    return h('button', { type: 'button', class: 'handoff-badge', onclick: () => openThread(t.handoff.sourceThread) }, label);
+  }
+  let address;
+  try { address = new URL(t.handoff.sourceAddress); } catch { return h('span', { class: 'handoff-badge' }, label); }
+  if (!['https:', 'http:'].includes(address.protocol)) return h('span', { class: 'handoff-badge' }, label);
+  address.searchParams.set('thread', t.handoff.sourceThread);
+  return h('a', { class: 'handoff-badge', href: address.href, target: '_blank', rel: 'noopener noreferrer', title: 'Open the sending thread' }, label);
 }
 
 function renderHead() {
@@ -2158,7 +2180,7 @@ function renderHead() {
   if (t.state !== 'working') actions.push('delete', deleteButton(t));
   const place = rowOrder('head');
   const sorted = keyed.sort((a, b) => place.indexOf(a[0]) - place.indexOf(b[0])).map(([, el]) => el);
-  els.head.replaceChildren(...[title, status, h('div', { class: 'head-actions' }, sorted), t.kind === 'card' ? null : pathEl(t.project), t.stack ? stackStrip(t, t.id) : null].filter(Boolean));
+  els.head.replaceChildren(...[title, handoffLabel(t), status, h('div', { class: 'head-actions' }, sorted), t.kind === 'card' ? null : pathEl(t.project), t.stack ? stackStrip(t, t.id) : null].filter(Boolean));
   markGated(t);
 }
 
@@ -4936,7 +4958,7 @@ function renderPicks() {
   // An answer picked in an empty box can close the thread with Done, kept for the brain update.
   if (list.length && t.state === 'ready') els.sendDone.disabled = false;
   const last = ready ? S.view.messages.filter((m) => !m.event).at(-1) : null;
-  const lastEl = last?.role === 'assistant' ? els.messages.querySelector(`.msg-claude[data-mid="${CSS.escape(last.id || '')}"]`) : null;
+  const lastEl = last?.role === 'assistant' && !last.handoffContext ? els.messages.querySelector(`.msg-claude[data-mid="${CSS.escape(last.id || '')}"]`) : null;
   els.agree.hidden = !(lastEl && !last.error && !last.stopped && t.state === 'ready' && !list.length && !text && !attachedNow().length && !lastEl.querySelector('.ask-line, .confirm-line'));
 }
 
@@ -5370,9 +5392,11 @@ function connect(started = false) {
       if (updated !== null) toast(updated ? `Updated · ${versionTitle(updated)}` : 'Updated to the new version.');
       if (S.config.fake) document.body.classList.add('is-fake');
       loadProjects();
-      const first = inbox()[0];
+      const requested = new URLSearchParams(location.search).get('thread');
+      const first = S.threads.get(requested) || inbox()[0];
       if (first) openThread(first.id, { byQueue: true });
       else openNew();
+      if (requested && !S.threads.has(requested)) toast('The sending thread is unavailable on this instance.');
       usageReady = true;
       checkUsage(true);
       setInterval(renderRail, 30_000);
@@ -5521,7 +5545,18 @@ async function changePlugin(id, patch) {
 const pluginHost = createPluginHost({
   context: { h, svg, clock, toast, closePickers, canCover: () => !document.querySelector('.sleep-night:not([hidden])'),
     arrangeToolbar: applyOrder, setToolbarLinks: setPluginToolbarLinks,
-    readLocal: (route) => api('GET', route), openSettings },
+    readLocal: (route) => api('GET', route),
+    openSettings,
+    handoff: {
+      request: (data) => api('POST', '/api/handoff', data),
+      current: () => !S.pad && S.threads.get(S.current),
+      settings: () => openSettings('plugins'),
+      delivered: (thread) => {
+        S.threads.set(thread.id, thread);
+        if (S.current === thread.id) advance(thread.id);
+        else renderRail();
+      },
+    } },
   request: changePlugin,
   reportError: (error) => toast(error.message),
   sleepSchedule,
