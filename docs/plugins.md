@@ -10,6 +10,14 @@ For development, you can still put a local checkout under `plugins/` (or `APP_AI
 
 Move the entire plugin directory and keep the `id` in its `plugin.json`. Update both registered repositories in Settings, or restart app-ai if you use local checkouts. app-ai stores the enabled switch and data by plugin ID, including while its library is absent. If both libraries declare the same ID, the plugin is unavailable until only one copy remains.
 
+## Companion apps
+
+Update the shared plugin library, enable **Companion apps**, then select **Add Video Kit** or **Add Code Kit**. Each entry has its own switch and keeps the familiar icon in the top bar. You can also add a GitHub repository by entering a name, local port and icon. The custom app needs a standalone Node `server.mjs` that uses `HOST` and `PORT`. Pick a free port on the laptop.
+
+The repo, port, icon and switches follow app-ai-data. The actual apps run on the laptop in their own local checkouts and update from the default branch. The inbox can be handed to the hub while those apps stay open. Turning off an entry or the plugin stops the processes app-ai started. Code Kit's review data and Video Kit's existing working copies are reused.
+
+The controls in **Settings → Plugins** take over from the old Kit switches in `config.json`. If you used a custom port, use the app form with the same repository and port. Existing `codeKit.dir` and `videoKit.dir` checkout locations are still used by their respective Kit entries.
+
 ## Plugin files
 
 - `plugin.json` declares a stable `id`, a `name`, `apiVersion: 1` and an optional `description`. An optional `toolbar` object declares its button's `id`, `label` and the existing button ID to place it `after`. Use stable IDs for both the plugin and its button.

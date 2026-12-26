@@ -249,11 +249,11 @@ The brain keeps high-risk data only encrypted with age: `Core/Secrets.md.age` (o
 
 ## Video Kit
 
-Video Kit, the player for your videos' scripts, versions and comments (repo `app-ytvideo-kit`), starts with the app on http://localhost:4400 and starts again if it stops; **Video Kit** in the top bar opens it. It runs from a copy of its own that always follows GitHub's main: every three minutes the app looks for a new version and, if there is one, starts Video Kit again on it, so a change merged into `app-ytvideo-kit` is live within minutes without restarting the app. It shows every `ytvideo-*` repo of yours: the app clones the ones not here yet, and keeps the copies no thread is working in on main and up to date (every ten minutes, and when Video Kit opens a video). What you type there (scripts, comments) is saved through the app: committed onto main and pushed, after the thread working in that repo, if any, is done. Renders and recordings are not in git; they stay in the copy on this computer. Turned off with `"videoKit": { "enabled": false }` in config.json; another port with `"port"`.
+Add Video Kit through **Settings → Plugins → Companion apps**. It normally runs on port 4400 and keeps its existing top-bar icon. It shows the `ytvideo-*` repos the laptop knows about. The app refreshes copies whose threads are idle and helps hand over script edits before a local thread starts working in the same repo. Renders and recordings stay in the local video checkout.
 
 ## Code Kit
 
-Code Kit (repo `app-code-kit`) starts with the app on http://localhost:4600 and is kept on GitHub's main the same way as Video Kit; **Code Kit** in the top bar opens it. It shows every repo of yours with an architecture folder (`docs/architecture/` or `architecture/`) in two views: **Architecture**, the documents in order, and **Game**, where **Play** copies the version you picked (main, or any branch a thread pushed), installs, builds and runs it in the window. **Comment** or F8 pauses the game and writes your comment into the session's log; every comment is also collected in `codekit-data/logs/<repo>/comments.md` in the app's folder, which a thread reads when you say "look at the comments". What a repo has to do for this is in Code Kit's README. Turned off with `"codeKit": { "enabled": false }` in config.json; another port with `"port"`.
+Add Code Kit through **Settings → Plugins → Companion apps**. It normally runs on port 4600, where it can open architecture documents and run a selected Git revision. Comments are kept in `codekit-data/logs/<repo>/comments.md`. [Companion app setup](plugins.md#companion-apps)
 
 ## Talk: the host
 
@@ -431,8 +431,6 @@ A computer that starts with an empty data folder takes over the saved state. Two
 | `leftOver` | every minute, messages 1 min to 6 h old | Looking for a message of yours that no turn took up. |
 | `voice` | off | `groqKey`, `speak`, `piper`, `openaiKey`: the Talk page's ear and voice ([voice.md](voice.md)). Calling through Twilio ([calling.md](calling.md)). Also `hostModel` (`haiku`) and `thinkModel` (`sonnet`). |
 | `pi` | on, SSH host `pi` | Claude's `pi_shell` tool; `"host"` names another SSH host, `"enabled": false` turns it off ([pi.md](pi.md)). |
-| `videoKit` | on | `"enabled": false` turns Video Kit off; `"port"` moves it. |
-| `codeKit` | on | `"enabled": false` turns Code Kit off; `"port"` moves it. |
 | `readLog` | `false` | Recording what is read from the vault (`reads.jsonl`, `npm run reads`). |
 
 ## Tests

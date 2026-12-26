@@ -10,7 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cleanup, freePort, until } from './helpers.mjs';
-import { isVideoRepo, updateKit, _configure } from '../server/videokit.js';
+import { isVideoRepo } from '../server/videokit.js';
+import { updateCompanionCheckout } from '../server/companion-apps.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-videokit-'));
@@ -59,9 +60,16 @@ const kitServer = http.createServer((req, res) => {
 await new Promise((r) => kitServer.listen(0, '127.0.0.1', r));
 
 fs.mkdirSync(data, { recursive: true });
-fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRepo: vault, dataRepo: '', repoBase: hub, cards: { auto: false }, autoMerge: false, videoKit: { port: kitServer.address().port } }));
+fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRepo: vault, dataRepo: '', repoBase: hub, cards: { auto: false }, autoMerge: false }));
+const videoEntry = { id: 'video-kit', name: 'Video Kit', repo: 'fburgerdev/app-ytvideo-kit', port: kitServer.address().port, icon: 'video' };
+fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ plugins: { 'companion-apps': { enabled: true, data: { apps: [videoEntry] } } } }));
+const libraries = path.join(dir, 'plugins');
+const companion = path.join(libraries, 'test', 'companion-apps');
+fs.mkdirSync(companion, { recursive: true });
+fs.writeFileSync(path.join(companion, 'plugin.json'), JSON.stringify({ id: 'companion-apps', name: 'Companion apps', apiVersion: 1 }));
+fs.writeFileSync(path.join(companion, 'browser.js'), 'export function mount() {}');
 const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
-  env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data, APP_AI_FAKE_GITHUB: '1' },
+  env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data, APP_AI_FAKE_GITHUB: '1', APP_AI_PLUGINS_DIR: libraries },
   stdio: ['ignore', fs.openSync(path.join(dir, 'server.log'), 'w'), fs.openSync(path.join(dir, 'server.log'), 'a')],
 });
 test.after(() => { kitServer.close(); return cleanup(dir, [server]); });
@@ -148,18 +156,16 @@ test('Video Kit runs from its own copy of main, which follows GitHub', async () 
   const seed = path.join(dir, 'seed-app-ytvideo-kit');
   const run = path.join(dir, 'kit-run');
   const kitFile = () => fs.readFileSync(path.join(run, 'server.mjs'), 'utf8').trim();   // git on Windows may check out CRLF
-  _configure({ repoBase: hub, github: { owner: 'fburgerdev' }, videoKit: { dir: run } });
-  assert.equal(await updateKit(), true);
+  assert.equal(await updateCompanionCheckout(run, remote), true);
   assert.equal(kitFile(), '// v1');
-  assert.equal(await updateKit(), false);
+  assert.equal(await updateCompanionCheckout(run, remote), false);
   fs.writeFileSync(path.join(seed, 'server.mjs'), '// v2\n');
   git(seed, 'commit', '-qam', 'v2');
   git(seed, 'push', '-q', 'origin', 'main');
   fs.writeFileSync(path.join(run, 'stray.txt'), 'left behind');
-  assert.equal(await updateKit(), true);
+  assert.equal(await updateCompanionCheckout(run, remote), true);
   assert.equal(kitFile(), '// v2');
-  assert.equal(fs.existsSync(path.join(run, 'stray.txt')), false);
-  assert.ok(remote);
+  assert.equal(fs.existsSync(path.join(run, 'stray.txt')), true);
 });
 
 // Florian, 20-11-2026: "when i edit dont save every single time i do a change, only, the moment

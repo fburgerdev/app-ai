@@ -40,23 +40,29 @@ export async function updateCompanionCheckout(dir, url) {
   const branch = (await git(dir, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']).catch(() => 'origin/main')).trim();
   const want = (await git(dir, ['rev-parse', branch])).trim();
   if ((await git(dir, ['rev-parse', 'HEAD'])).trim() === want) return false;
-  await git(dir, ['checkout', '--quiet', '--detach', want]);
+  await git(dir, ['checkout', '--quiet', '--no-recurse-submodules', '--detach', want]);
   return true;
 }
 
 export function createCompanionRuntime({ resolve, log, fake = false, intervalMs = 180_000 }) {
   const running = new Map();
+  const checkouts = new Map();
   let definitions = [];
   let chain = Promise.resolve();
+
+  function terminate(child) {
+    return new Promise(resolve => {
+      const deadline = setTimeout(() => child.kill('SIGKILL'), 5000);
+      deadline.unref();
+      child.once('close', () => { clearTimeout(deadline); resolve(); });
+      child.kill();
+    });
+  }
 
   function stop(record) {
     record.active = false;
     clearTimeout(record.retry);
-    if (!record.child) return Promise.resolve();
-    return new Promise(resolve => {
-      record.child.once('close', resolve);
-      record.child.kill();
-    });
+    return record.child ? terminate(record.child) : Promise.resolve();
   }
 
   function retry(record, update = false, delay = intervalMs) {
@@ -72,14 +78,15 @@ export function createCompanionRuntime({ resolve, log, fake = false, intervalMs 
     const app = record.app;
     try {
       if (update) {
-        const changed = await updateCompanionCheckout(app.dir, app.url).catch(error => {
+        const previous = checkouts.get(app.dir) || Promise.resolve();
+        const checkout = previous.catch(() => {}).then(() => record.active && updateCompanionCheckout(app.dir, app.url));
+        checkouts.set(app.dir, checkout);
+        const changed = await checkout.catch(error => {
           log(`${app.name}: ${error.message}`);
           return false;
         });
-        if (changed && record.child) {
-          const child = record.child;
-          await new Promise(resolve => { child.once('close', resolve); child.kill(); });
-        }
+        if (checkouts.get(app.dir) === checkout) checkouts.delete(app.dir);
+        if (record.active && changed && record.child) await terminate(record.child);
       }
       if (!record.active) return;
       if (record.child) { retry(record, true); return; }

@@ -1443,7 +1443,7 @@ if (!dedicatedHub) {
   videokit.initVideoKit();
   store.events.on('state', () => { if (!link.isRemote()) void refreshCompanions(); });
   store.events.on('link-switched', () => { void refreshCompanions(); });
-  setInterval(() => { if (link.isRemote()) void refreshCompanions(); }, 15_000).unref();
+  setInterval(() => { void refreshCompanions(); }, 15_000).unref();
   setInterval(() => {
     if (!config.fake && runtime.list().some(videoApp)) void videokit.syncVideoRepos().catch(error => log(`Video Kit: ${error.message}`));
   }, 10 * 60_000).unref();
