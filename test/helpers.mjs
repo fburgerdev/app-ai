@@ -13,6 +13,9 @@ export function installFilingPlugin(libraries) {
 export function filingPluginEnv(data) {
   const libraries = path.join(path.dirname(data), 'filing-test-plugins');
   installFilingPlugin(libraries);
+  if (process.env.APP_AI_TEST_OUTLINE_PLUGIN) {
+    fs.cpSync(process.env.APP_AI_TEST_OUTLINE_PLUGIN, path.join(libraries, 'filing', 'brain-outline'), { recursive: true });
+  }
   fs.mkdirSync(data, { recursive: true });
   fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ plugins: { 'brain-filing': { enabled: true } } }));
   return { APP_AI_PLUGINS_DIR: libraries };

@@ -224,7 +224,7 @@ export async function makeCards({ cards: wantCards = true } = {}) {
     const profile = (readPad('profile') || '').trim();
     const state = getState();
     const count = wantCards && state.seekOpportunities ? Math.max(1, Number(config.cards.perRun) || 3) : 0;
-    const gmail = !config.fake && google.googleConnected();
+    const gmail = !config.fake && google.gmailConnected();
     const result = await runAgent({
       prompt: readPrompt('cards.md', {
         today: todayLine(),
@@ -250,7 +250,7 @@ export async function makeCards({ cards: wantCards = true } = {}) {
       shell: false,
       title: `Cards ${id}`,
       fake: config.fake,
-      mcpServers: gmail ? { google: await google.buildGoogleServer() } : undefined,
+      mcpServers: !config.fake && google.googleConnected() ? { google: await google.buildGoogleServer() } : undefined,
     });
     if (result.error) throw new Error(result.error);
     const known = new Set([...readCardLog().filter((e) => !oldPrep(e)).map((e) => e.key), ...openCards().map((t) => t.card.key), ...store.listThreads().filter((t) => t.event?.key).map((t) => t.event.key)]);

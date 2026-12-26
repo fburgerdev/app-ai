@@ -3,10 +3,18 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getProvider, providerNames, DEFAULT_PROVIDER } from '../server/providers/index.js';
-import { toSdkServers } from '../server/providers/claude.js';
-import { buildAppServer } from '../server/apptools.js';
-import * as google from '../server/google.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const data = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-provider-tools-'));
+process.env.APP_AI_DATA = data;
+test.after(() => fs.rmSync(data, { recursive: true, force: true }));
+
+const { getProvider, providerNames, DEFAULT_PROVIDER } = await import('../server/providers/index.js');
+const { toSdkServers } = await import('../server/providers/claude.js');
+const { buildAppServer } = await import('../server/apptools.js');
+const google = await import('../server/google.js');
 
 test('Claude is the default provider, ChatGPT the second, and an unknown one is refused by name', () => {
   assert.equal(DEFAULT_PROVIDER, 'claude');
@@ -19,6 +27,11 @@ test('Claude is the default provider, ChatGPT the second, and an unknown one is 
 });
 
 test('the app\'s tools carry no SDK and turn into SDK servers with the same tools', async () => {
+  google.initGoogle({ google: { clientId: 'test-client', clientSecret: 'test-secret' } });
+  fs.writeFileSync(path.join(data, 'google-token.json'), JSON.stringify({
+    refresh_token: 'test-grant',
+    scope: 'https://www.googleapis.com/auth/gmail.readonly',
+  }));
   const app = await buildAppServer({ spinOff: async () => 'started', showFile: async () => 'shown' });
   const mail = await google.buildGoogleServer({ saveAttachment: async () => ({}) });
   assert.equal(app.kind, 'app-tools');

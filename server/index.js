@@ -52,6 +52,8 @@ import { MAX_OWN_PINS, isOwnPin } from './pings.js';
 import { mountPlugins } from './plugins.js';
 import { libraryCheckouts } from './plugin-libraries.js';
 import { VAULT_PLUGIN, legacyVault, vaultProfile } from './vault-context.js';
+import { OUTLINE_PLUGIN, initOutline, outline, selectOutline } from './brain-outline.js';
+import { GMAIL_PLUGIN, legacyGmail } from './gmail-policy.js';
 
 const config = loadConfig();
 let plugins;
@@ -76,7 +78,12 @@ secrets.initSecrets(brain.vaultEnabled() ? config : { ...config, brainDir: '', s
 repos.initRepos(config);
 runner.initRunner(config);
 extraction.initExtraction(config, () => plugins?.backend(extraction.FILING_PLUGIN)?.filing);
-google.initGoogle(config);
+initOutline(() => selectOutline(getState().plugins[OUTLINE_PLUGIN], plugins?.backend(OUTLINE_PLUGIN)?.outline));
+google.initGoogle(config, () => {
+  const saved = getState().plugins[GMAIL_PLUGIN];
+  if (saved) return saved.enabled ? plugins?.backend(GMAIL_PLUGIN)?.gmail || null : null;
+  return config.fake || google.hasGmailGrant() ? legacyGmail : null;
+});
 initReads(config);
 speech.initSpeech(config);
 queue.initQueue(config);
@@ -436,17 +443,42 @@ async function syncFiling() {
   store.events.emit('brain', extraction.extractionStatus());
 }
 
+async function syncOutline() {
+  const saved = getState().plugins;
+  const installed = plugins.catalog().entries.some(entry => entry.id === OUTLINE_PLUGIN);
+  if (installed && configuredVault.brainRepo && !Object.hasOwn(saved, OUTLINE_PLUGIN)) {
+    setState({ plugins: { ...saved, [OUTLINE_PLUGIN]: { enabled: true } } });
+  }
+  await plugins.prepareBackend(OUTLINE_PLUGIN);
+  store.events.emit('brain', extraction.extractionStatus());
+}
+
+async function syncGmail() {
+  const saved = getState().plugins;
+  const installed = plugins.catalog().entries.some(entry => entry.id === GMAIL_PLUGIN);
+  if (installed && google.hasGmailGrant() && !Object.hasOwn(saved, GMAIL_PLUGIN)) {
+    setState({ plugins: { ...saved, [GMAIL_PLUGIN]: { enabled: true } } });
+  }
+  await plugins.prepareBackend(GMAIL_PLUGIN);
+  store.events.emit('brain', extraction.extractionStatus());
+  store.events.emit('connections', {});
+}
+
 plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'plugins'), log, {
   checkout: libraryCheckouts(path.join(DATA_DIR, 'plugin-checkouts')),
   changed: async (catalog) => {
     await syncVault();
+    await syncOutline();
     await syncFiling();
+    await syncGmail();
     store.events.emit('plugin-catalog', catalog);
     if (!link.isRemote()) void refreshCompanions();
   },
   settingsChanged: (id) => {
     if (id === VAULT_PLUGIN) return syncVault();
     if (id === extraction.FILING_PLUGIN) return syncFiling();
+    if (id === OUTLINE_PLUGIN) return syncOutline();
+    if (id === GMAIL_PLUGIN) return syncGmail();
   },
 });
 datasync.onReload(plugins.reconcile);
@@ -561,7 +593,9 @@ app.put('/api/settings', (req, res) => {
     } catch { /* the project alone */ }
     focus = { scope: 'project', project: name, members, until: Number(focus.until) || 0 };
   }
-  res.json(setState({ mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, focus, hidden, order, keys, replies, look, alt, background, followChat: req.body?.followChat, seekOpportunities: req.body?.seekOpportunities }));
+  const settings = setState({ mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, focus, hidden, order, keys, replies, look, alt, background, followChat: req.body?.followChat, seekOpportunities: req.body?.seekOpportunities, includeGmail: req.body?.includeGmail });
+  if (typeof req.body?.includeGmail === 'boolean') store.events.emit('brain', extraction.extractionStatus());
+  res.json(settings);
 });
 
 // Whether ChatGPT (Codex) is signed in on this computer, for the switch in Settings → General.
@@ -637,6 +671,7 @@ app.get('/auth/google/callback', async (req, res) => {
   try {
     const email = await google.finishAuth({ code: String(req.query.code || ''), state: String(req.query.state || '') });
     store.events.emit('connections', connections(req));
+    store.events.emit('brain', extraction.extractionStatus());
     if (google.googleStatus().shared) datasync.saveNow('Google connection').catch(() => {});
     log(`google: connected${email ? ` as ${email}` : ''}`);
     res.redirect('/?google=connected');
@@ -649,6 +684,7 @@ app.post('/api/google/disconnect', async (req, res) => {
   await google.disconnect();
   if (google.googleStatus().shared) datasync.saveNow('Google connection').catch(() => {});
   store.events.emit('connections', connections(req));
+  store.events.emit('brain', extraction.extractionStatus());
   res.json(connections(req));
 });
 
@@ -862,6 +898,7 @@ store.events.on('thread-deleted', ({ id }) => { try { drafts.dropDraft(id); } ca
 // a line in Next Actions.md and deletes it. Text sent along is kept as where he left off.
 app.post('/api/threads/:id/defer', (req, res) => {
   if (!brain.vaultWritable()) return res.status(409).json({ error: 'Defer needs a writable vault with a Next Actions list.' });
+  if (!outline()) return res.status(409).json({ error: 'Enable Brain outline before deferring a thread.' });
   if (!extraction.filingAvailable()) return res.status(409).json({ error: 'Enable Brain filing before deferring a thread.' });
   const thread = need(req, res);
   if (!thread) return;
@@ -940,6 +977,7 @@ app.post('/api/events/:id/open', (req, res) => {
   try { res.json({ thread: events.openNow(req.params.id) }); } catch (err) { res.status(404).json({ error: err.message }); }
 });
 app.post('/api/next-actions/wake', (req, res) => {
+  if (!outline()) return res.status(409).json({ error: 'Enable Brain outline before waking a Next Action.' });
   if (!extraction.filingAvailable()) return res.status(409).json({ error: 'Enable Brain filing before waking a Next Action.' });
   try { res.json({ thread: nextActions.wake({ project: String(req.body?.project || ''), text: String(req.body?.text || '') }) }); } catch (err) { res.status(409).json({ error: err.message }); }
 });
@@ -1302,7 +1340,8 @@ async function mailFor(req, res) {
     return null;
   }
   if (info.mail?.sentAt) { res.status(409).json({ error: 'This mail has already been sent.' }); return null; }
-  if (!config.fake && !google.googleConnected()) { res.status(409).json({ error: 'Gmail is not connected. Connect it under Connections.' }); return null; }
+  if (!google.gmailEnabled()) { res.status(409).json({ error: 'Enable Gmail in Settings → Plugins.' }); return null; }
+  if (!config.fake && !google.gmailConnected()) { res.status(409).json({ error: 'Gmail is not connected. Reconnect Google under Connections.' }); return null; }
   mailBusy.add(key);
   const release = () => mailBusy.delete(key);
   let attachments;

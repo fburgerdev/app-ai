@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,6 +50,10 @@ fs.writeFileSync(path.join(seed, 'Core', 'Projects', 'Projects Index.md'), '# Pr
 git(seed, 'checkout', '-B', 'main'); git(seed, 'add', '-A'); git(seed, 'commit', '-m', 'seed'); git(seed, 'push', 'origin', 'main');
 fs.mkdirSync(data, { recursive: true });
 fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRepo: vault, dataRepo: '', cards: { auto: false } }));
+// An earlier app could cache non-English labels even for English source lines.
+const oldKey = (text) => createHash('sha1').update(text).digest('hex').slice(0, 16);
+fs.writeFileSync(path.join(data, 'next-action-labels.json'), JSON.stringify({ [oldKey('Call the Campaign office, 0221 1234')]: 'Kampagnenbüro anrufen' }));
+fs.writeFileSync(path.join(data, 'someday-labels.json'), JSON.stringify({ [oldKey('Look into investing.')]: 'Geldanlage' }));
 const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], { env: { ...process.env, ...filingPluginEnv(data), APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data }, stdio: ['ignore', fs.openSync(path.join(dir, 'log'), 'w'), 'inherit'] });
 test.after(() => { if (process.env.KEEP) console.log(fs.readFileSync(path.join(dir, 'log'), 'utf8')); });
 test.after(() => cleanup(dir, [server]));

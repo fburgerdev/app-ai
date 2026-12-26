@@ -40,7 +40,7 @@ export function brainStatus() {
   const github = githubRepoFromRemote(config?.brainRepo);
   return {
     ...status, enabled: vaultEnabled(), writable: vaultWritable(), repo: github ? `https://github.com/${github}` : '',
-    notes: config?.vaultReadOnly && vaultEnabled() ? config.preload : [],
+    notes: vaultEnabled() ? config?.preload || [] : [],
     writing: Boolean(writer),
   };
 }

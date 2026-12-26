@@ -91,7 +91,9 @@ const hiddenParts = () => new Set(S.settings?.hidden || []);
 const partHidden = (key) => hiddenParts().has(key);
 const hasVault = () => S.config.vaultEnabled !== false;
 const hasWritableVault = () => hasVault() && S.config.vaultWritable !== false;
+const hasBrainOutline = () => hasVault() && S.brain?.outline === true;
 const canUpdateBrain = () => hasWritableVault() && S.brain?.available === true;
+const canMoveNextActions = () => hasBrainOutline() && canUpdateBrain();
 const partStyle = document.createElement('style');
 partStyle.id = 'parts';
 document.head.append(partStyle);
@@ -750,9 +752,9 @@ function nextActionRow(a, nested = false) {
   const armed = armedWake === actionKey(a);
   const sub = armed ? 'Click + again to start it' : nested ? '' : a.project;
   return h('div', { class: `out${armed ? ' is-armed' : ''}`, dataset: { brainRow: `action:${actionKey(a)}` } },
-    h('button', { class: 'out-row', type: 'button', title: `${a.show}\n${a.project || 'No project'}\nAsleep in Next Actions. Click to read it; + wakes it into a thread that opens with a brief.`, onclick: () => openPanel({ kind: 'note', link: 'Next Actions' }) },
+    h('button', { class: 'out-row', type: 'button', title: `${a.show}\n${a.project || 'No project'}\nAsleep in Next Actions. Click to read it; + wakes it into a thread that opens with a brief.`, onclick: () => openPanel({ kind: 'note', link: a.path || 'Next Actions' }) },
       h('span', { class: 'out-main' }, h('span', { class: 'out-name' }, a.label), sub ? h('span', { class: 'out-sub' }, sub) : null)),
-    canUpdateBrain() ? h('button', { class: 'out-plus', type: 'button', title: armed ? 'Click again to start it' : 'Wake it: a thread in the inbox, opening with a brief', 'aria-label': armed ? `Start ${a.label}` : `Wake ${a.label}`, onclick: (e) => wakeAction(a, e.currentTarget) }, armed ? '→' : '+') : null);
+    canMoveNextActions() ? h('button', { class: 'out-plus', type: 'button', title: armed ? 'Click again to start it' : 'Wake it: a thread in the inbox, opening with a brief', 'aria-label': armed ? `Start ${a.label}` : `Wake ${a.label}`, onclick: (e) => wakeAction(a, e.currentTarget) }, armed ? '→' : '+') : null);
 }
 
 function nextNodes(asleep, withHead = false) {
@@ -914,7 +916,7 @@ function bulkButton(which, label, count, title) {
 }
 
 function treeNodes() {
-  if (!hasWritableVault()) {
+  if (!hasBrainOutline()) {
     const notes = S.brain?.brain?.notes || [];
     return notes.length ? notes.map(link => h('button', { type: 'button', class: 'link', onclick: () => openPanel({ kind: 'note', link }) }, link))
       : [h('p', { class: 'tree-note' }, 'Choose notes to include in Settings → Plugins → Vault context.')];
@@ -1453,10 +1455,10 @@ document.addEventListener('touchmove', (e) => { if (drag?.active) e.preventDefau
 document.addEventListener('contextmenu', (e) => { if (drag) e.preventDefault(); });
 
 const loadProjects = debounce(async () => {
-  if (!hasWritableVault()) return;
+  if (!hasBrainOutline()) return;
   try {
     const [projects, next] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/next-actions').catch(() => null)]);
-    if (!hasWritableVault()) return;
+    if (!hasBrainOutline()) return;
     [S.projects, S.next] = [projects, next];
     renderTree();
     renderRail();
@@ -1509,11 +1511,25 @@ function renderBrain() {
     const clean = done().filter((t) => !isUnfiled(t)).length;
     if (clean) rows.push(h('p', { class: 'brain-sub' }, `${clean} closed ${clean === 1 ? 'thread is' : 'threads are'} already in the brain and leave Done with the next update.`));
     rows.push(h('div', { class: 'brain-btns' },
-      h('button', { class: 'brain-go', type: 'button', disabled: !bits.length && !b.mail && !clean, title: 'Files what is new in the threads, the cards you decided and new mail, and clears Done of what is already in the brain (Alt U)', onclick: () => updateBrain() },
+      h('button', { class: 'brain-go', type: 'button', disabled: !bits.length && !(b.mail && b.includeGmail) && !clean, title: 'File new threads and decided cards, and include Gmail when selected (Alt U)', onclick: () => updateBrain() },
         svg(MARK), h('span', { class: 'brain-go-text' }, 'Update brain')),
-      h('button', { class: 'btn brain-gmail', type: 'button', disabled: !b.mail, title: b.mail ? 'Takes in the mail that arrived and went out since the last time, and nothing else' : 'Connect Gmail in the settings first', onclick: () => updateBrain('mail') }, 'Update Gmail'),
+      b.mail ? h('button', { class: 'btn brain-gmail', type: 'button', title: 'File new Gmail without running a full Brain update', onclick: () => updateBrain('mail') }, 'Update Gmail') : null,
     ));
-    if (b.mail) rows.push(h('p', { class: 'brain-sub is-mail' }, b.mailLevel ? `Mail is taken in up to ${stamp(b.mailLevel)}` : 'No mail taken in yet; the first time looks back one day'));
+    if (b.mail) {
+      const box = h('input', { type: 'checkbox', checked: b.includeGmail, onchange: async () => {
+        box.disabled = true;
+        const run = els.brain.querySelector('.brain-go');
+        if (run) run.disabled = true;
+        try {
+          const settings = await api('PUT', '/api/settings', { includeGmail: box.checked });
+          if (S.brain === b) setBrain({ ...b, includeGmail: settings.includeGmail });
+        }
+        catch (err) { toast(err.message); box.checked = b.includeGmail; }
+        finally { if (box.isConnected) renderBrain(); }
+      } });
+      rows.push(h('label', { class: 'brain-sub is-mail' }, box, ' Include Gmail in Brain updates'));
+      rows.push(h('p', { class: 'brain-sub is-mail' }, b.mailLevel ? `Mail is taken in up to ${stamp(b.mailLevel)}` : 'No mail taken in yet; the first time looks back one day'));
+    }
     if (b.brain.error) rows.push(h('p', { class: 'brain-sub is-error' }, b.brain.error));
   }
   // Pressed while the app was locked for an update or a handover: it runs once that is through.
@@ -1535,11 +1551,12 @@ function setBrain(status) {
   const wasRunning = S.brain?.running;
   const wasReady = S.brain?.brain?.ready;
   const filingChanged = S.brain?.available !== status.available;
+  const outlineChanged = S.brain?.outline !== status.outline;
   const vault = status.brain;
   const changed = vault && (S.config.vaultEnabled !== vault.enabled || S.config.vaultWritable !== vault.writable || S.config.brainRepo !== vault.repo);
   const notesChanged = JSON.stringify(S.brain?.brain?.notes) !== JSON.stringify(vault?.notes);
   S.brain = status;
-  if (changed) {
+  if (changed || outlineChanged) {
     Object.assign(S.config, { vaultEnabled: vault.enabled, vaultWritable: vault.writable, brainRepo: vault.repo });
     S.projects = null;
     S.next = null;
@@ -1549,12 +1566,12 @@ function setBrain(status) {
     renderRail();
     renderComposer();
   }
-  if (!changed && (filingChanged || (notesChanged && !hasWritableVault()))) renderTree();
-  if (filingChanged && !changed) {
+  if (!changed && !outlineChanged && (filingChanged || (notesChanged && !hasBrainOutline()))) renderTree();
+  if (filingChanged && !changed && !outlineChanged) {
     renderRail();
     renderComposer();
   }
-  if (vault?.ready && (changed || !wasReady)) loadProjects();
+  if (vault?.ready && (changed || outlineChanged || !wasReady)) loadProjects();
   renderBrain();
   if (wasRunning && !status.running && status.last) {
     const last = status.last;
@@ -1583,7 +1600,7 @@ async function updateBrain(only = '') {
 
 // ---------- a mail, as a card you can edit and send ----------
 
-const googleOn = () => S.config.fake || S.connections?.google?.connected;
+const googleOn = () => Boolean(S.connections?.google?.gmailEnabled && (S.config.fake || S.connections.google.gmailConnected));
 
 // `onDecided` is set for opportunity and chase cards, where putting the mail in Gmail or
 // sending it is the same as accepting the card.
@@ -2184,7 +2201,7 @@ function renderComposer() {
   els.send.dataset.verb = verb;
   els.send.textContent = verb;
   renderSettings();
-  els.defer.hidden = !canUpdateBrain() || !t || t.state === 'done';
+  els.defer.hidden = !canMoveNextActions() || !t || t.state === 'done';
   if (armedDefer && armedDefer !== t?.id) disarmDefer();
   renderDoneButton();
   renderAttached();
@@ -3633,11 +3650,11 @@ async function fillConnections(body, token) {
     body.append(block('Gmail and Calendar', { bad: true, text: 'shared sign-in unavailable' }, note(g.sharingError)));
   } else if (g.connected) {
     body.append(block('Gmail and Calendar', { on: true, text: 'connected' },
-      note(`Signed in${g.email ? ` as ${g.email}` : ''}. Threads can search and read your mail, read your calendar and add entries. Only the buttons on a mail put it into Gmail or send it, and only when you press them.`),
+      note(`Signed in${g.email ? ` as ${g.email}` : ''}. Calendar is connected. ${g.gmailConnected ? 'Gmail can be searched and read. Use the buttons on a draft to put it in Gmail or send it.' : g.gmailEnabled ? 'Connect Google again to grant Gmail access.' : 'Enable Gmail under Plugins to use it here.'}`),
       g.shared ? note('This sign-in is shared between the laptop and hub.') : g.canShare ? note('This sign-in can move with the next handover.') : null,
       ageSetup,
-      g.canArchive ? null : h('p', { class: 'panel-note is-error' }, 'Connect again to let Send archive a reply’s conversation in Gmail: press “Connect Google again” and allow all permissions.'),
-      g.canArchive ? null : h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google again'),
+      g.gmailConnected && !g.canArchive ? h('p', { class: 'panel-note is-error' }, 'Connect Google again to let Send archive a reply’s conversation in Gmail.') : null,
+      g.gmailEnabled && !g.canArchive ? h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google again') : null,
       h('button', { class: 'btn', type: 'button', onclick: async () => {
         try {
           await api('POST', '/api/google/disconnect', {});
@@ -3647,7 +3664,7 @@ async function fillConnections(body, token) {
       } }, 'Disconnect')));
   } else if (g.configured) {
     body.append(block('Gmail and Calendar', { text: 'not connected' },
-      note('Sign in with Google once. Threads can then read your mail and calendar, "Update Gmail" takes in new mail, and the buttons on a mail work.'),
+      note(g.gmailEnabled ? 'Sign in with Google to connect Calendar and Gmail.' : 'Sign in with Google to connect Calendar. Enable Gmail under Plugins to connect mail too.'),
       ageSetup,
       h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google')));
   } else {
@@ -5372,7 +5389,13 @@ function connect(started = false) {
   on('queue', (q) => { S.queue = q; renderRail(); renderComposer(); });
   on('cards', (c) => { const said = S.cards?.lastError; S.cards = c; renderRail(); if (c.lastError && c.lastError !== said) toast(`Looking for opportunities failed: ${c.lastError}`); });
   on('report', onReports);
-  on('connections', () => { if (els.settings.open && S.settingsTab === 'connections') openSettings('connections'); });
+  on('connections', async () => {
+    try {
+      S.connections = await api('GET', '/api/connections');
+      if (S.current && S.threads.has(S.current)) refreshThread();
+      if (els.settings.open && S.settingsTab === 'connections') openSettings('connections');
+    } catch { /* reconnect refreshes the state */ }
+  });
   // The event itself says "applying" a moment before the restart; the fetch may not get through.
   on('update', (u) => { updateNow = { ...updateNow, ...u }; renderUpdate(); checkUpdate(); });
   // The page listens first and reads the state second, so nothing that happens in

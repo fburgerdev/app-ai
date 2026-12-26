@@ -92,6 +92,7 @@ const DEFAULTS = {
   background: 'claude',
   followChat: true,
   seekOpportunities: true,
+  includeGmail: true,
   lastChatProvider: '',
   mood: '',
   model: 'opus',
@@ -268,6 +269,7 @@ export function setState(patch) {
   if (BACKGROUND_PROVIDERS.includes(patch.background)) next.background = patch.background;
   if (typeof patch.followChat === 'boolean') next.followChat = patch.followChat;
   if (typeof patch.seekOpportunities === 'boolean') next.seekOpportunities = patch.seekOpportunities;
+  if (typeof patch.includeGmail === 'boolean') next.includeGmail = patch.includeGmail;
   if (THREAD_PROVIDERS.includes(patch.lastChatProvider)) next.lastChatProvider = patch.lastChatProvider;
   if (Array.isArray(patch.quick)) next.quick = cleanQuick(patch.quick);
   if (typeof patch.quickByProvider === 'boolean') next.quickByProvider = patch.quickByProvider;
@@ -284,6 +286,7 @@ export function setState(patch) {
   if ('brainHeld' in patch) next.brainHeld = Number.isFinite(patch.brainHeld?.until) ? { until: patch.brainHeld.until, type: String(patch.brainHeld.type || ''), only: patch.brainHeld.only === 'mail' ? 'mail' : '', ...(['update', 'handover'].includes(patch.brainHeld.gate) ? { gate: patch.brainHeld.gate } : {}) } : null;
   if (next.brainHeld && patch.brainHeld?.threadId) next.brainHeld.threadId = patch.brainHeld.threadId;
   if (next.brainHeld && THREAD_PROVIDERS.includes(patch.brainHeld?.provider)) next.brainHeld.provider = patch.brainHeld.provider;
+  if (next.brainHeld && typeof patch.brainHeld?.includeGmail === 'boolean') next.brainHeld.includeGmail = patch.brainHeld.includeGmail;
   if (Array.isArray(patch.hidden)) next.hidden = [...new Set(patch.hidden.filter((k) => typeof k === 'string' && PART.test(k)))].slice(0, 100);
   if (patch.order && typeof patch.order === 'object') next.order = cleanOrder(patch.order);
   if (patch.keys && typeof patch.keys === 'object') next.keys = cleanKeys(patch.keys);

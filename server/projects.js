@@ -9,9 +9,12 @@ import { execFileSync } from 'node:child_process';
 import * as brain from './brain.js';
 import * as store from './store.js';
 import { labelOf, labelMissing } from './labels.js';
+import { directory, outline, outlinePath, schemaKey } from './brain-outline.js';
 
-const INDEX_REL = 'Projects/Projects Index.md';
-const indexFile = () => brain.readVaultFile(brain.corePath(INDEX_REL));
+const indexFile = () => {
+  const rel = outlinePath('projectIndex');
+  return rel ? brain.readVaultFile(rel) : null;
+};
 // The folder was called Brain/ until 17-11-2026: its history is read under both names.
 const OLD_CORE = 'Brain';
 const coreNames = () => [...new Set([brain.coreName(), OLD_CORE])];
@@ -52,13 +55,14 @@ function statusOf(name) {
 // When each note was last changed in the vault, from git. Read once per vault state.
 let noteTimes = { head: null, byPath: new Map() };
 function noteChanged(name) {
-  const head = brain.brainStatus().head;
+  const head = schemaKey();
   if (noteTimes.head !== head) {
     const byPath = new Map();
     try {
       // Only a note that was added or edited counts: one that was merely moved (the
       // whole folder was renamed once) was not dealt with that day.
-      const folders = coreNames().flatMap((c) => [`${c}/Projects`, `${c}/Areas`]);
+      const { projects, areas } = outline();
+      const folders = coreNames().flatMap((c) => [`${c}/${projects}`, `${c}/${areas}`]);
       const out = execFileSync('git', ['-c', 'core.quotepath=off', 'log', '-M', '--diff-filter=AM', '--format=@%ct', '--name-only', '--', ...folders],
         { cwd: brain.brainDir(), encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
       let ts = 0;
@@ -108,15 +112,16 @@ export function projectTree() {
   // Someday, each line with its short label (made in the background the first time).
   const someday = somedayList();
   labelMissing(someday.map((x) => x.text));
-  return { groups, people: peopleList(), someday: someday.map((x) => ({ ...x, label: labelOf(x.text) })) };
+  return { groups, people: peopleList(), someday: someday.map((x) => ({ ...x, label: labelOf(x.text) || 'View Someday item' })) };
 }
 
 // Every note in Core/Areas is an area, whether or not the Projects Index has a heading
 // for it: one that is missing there is added, without projects, so it is never hidden.
 function areaFiles() {
-  if (!brain.vaultEnabled()) return [];
+  const dir = directory('areas');
+  if (!dir) return [];
   try {
-    return fs.readdirSync(path.join(brain.brainDir() || '', brain.corePath('Areas'))).filter((n) => n.endsWith('.md')).map((n) => n.slice(0, -3));
+    return fs.readdirSync(dir).filter((n) => n.endsWith('.md')).map((n) => n.slice(0, -3));
   } catch { return []; }
 }
 function withAreaFiles(groups) {
@@ -130,21 +135,21 @@ function withAreaFiles(groups) {
 // So that they come back to Florian the way projects do: who has something open, when
 // he last dealt with them; and each Someday item with how long it has sat there.
 
-const NOT_PEOPLE = new Set(['People Index', 'PBU Community Members']);
 const ddmmyyyy = (s) => { const m = /(\d{2})-(\d{2})-(\d{4})/.exec(s || ''); return m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), 12).getTime() : 0; };
 
 let peopleCache = { head: null, list: [] };
 export function peopleList() {
-  if (!brain.vaultEnabled()) return [];
-  const head = brain.brainStatus().head;
+  const dir = directory('people');
+  if (!dir) return [];
+  const head = schemaKey();
   if (peopleCache.head === head && head) return peopleCache.list;
-  const dir = path.join(brain.brainDir() || '', brain.corePath('People'));
+  const excluded = new Set(outline().peopleExcluded);
   const list = [];
   let names = [];
   try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.md')); } catch { /* no people yet */ }
   for (const file of names) {
     const name = file.slice(0, -3);
-    if (NOT_PEOPLE.has(name)) continue;
+    if (excluded.has(name)) continue;
     let text = '';
     try { text = fs.readFileSync(path.join(dir, file), 'utf8'); } catch { continue; }
     const contacted = /^Last contacted:\s*(.*)$/im.exec(text)?.[1] || '';
@@ -167,9 +172,10 @@ export function peopleList() {
 
 let somedayCache = { head: null, list: [] };
 export function somedayList() {
-  const head = brain.brainStatus().head;
+  const SOMEDAY = outlinePath('someday');
+  if (!SOMEDAY) return [];
+  const head = schemaKey();
   if (somedayCache.head === head && head) return somedayCache.list;
-  const SOMEDAY = brain.corePath('Someday.md');
   const file = brain.readVaultFile(SOMEDAY);
   if (!file) return [];
   const lines = fs.readFileSync(file.full, 'utf8').split(/\r?\n/);
@@ -228,7 +234,8 @@ const noteName = (p) => (/\.md$/i.test(p) ? p.split('/').pop().replace(/\.md$/i,
 
 // Old note name -> the name it was renamed to, most recent rename of each name.
 function noteRenames() {
-  const head = brain.brainStatus().head;
+  if (!outline()) return new Map();
+  const head = schemaKey();
   if (renameCache.head === head && head) return renameCache.map;
   const map = new Map();
   try {
@@ -260,8 +267,9 @@ export function renamedTo(name) {
 // when nothing changed: it looks at the history once per vault state.
 let followedAt = null;
 export function followRenames() {
-  const head = brain.brainStatus().head;
-  if (!head || followedAt === head) return 0;
+  if (!outline() || !brain.brainStatus().head) return 0;
+  const head = schemaKey();
+  if (followedAt === head) return 0;
   followedAt = head;
   let moved = 0;
   for (const t of store.listThreads()) {
@@ -287,7 +295,7 @@ export function repoOf(name) {
 
 // A project or area from the index; also a person, or Someday, which threads can be on too.
 export function isKnownProject(name) {
-  if (!name || !brain.vaultEnabled()) return false;
+  if (!name || !outline()) return false;
   if (name === 'Someday' || peopleList().some((p) => p.name === name)) return true;
   const file = indexFile();
   if (!file) return false;
@@ -341,7 +349,8 @@ export function parseRanks(text) {
   return out;
 }
 export function areaRanks() {
-  const file = brain.readVaultFile(brain.corePath('Horizons/30,000 ft Goals.md'));
+  const rel = outlinePath('ranks');
+  const file = rel ? brain.readVaultFile(rel) : null;
   if (!file) return new Map();
   try { return parseRanks(fs.readFileSync(file.full, 'utf8')); } catch { return new Map(); }
 }

@@ -698,7 +698,8 @@ function threadInstructions(thread, usingVault) {
     today: todayLine(),
     artifactsDir: store.artifactsDir(thread.id),
     workDir: store.workDir(thread.id),
-    mail: google.googleConnected() ? 'Use the connected Google tools to read mail and calendar events. Prepare mail for the user to review and send.' : '',
+    mail: [google.googleConnected() ? 'Use the connected Google tools for calendar events.' : '',
+      google.gmailConnected() ? 'You can read Gmail and prepare drafts for the user to review and send.' : ''].filter(Boolean).join(' '),
   });
   const preloadText = preload.length
     ? [
@@ -731,7 +732,7 @@ function threadInstructions(thread, usingVault) {
     today: todayLine(),
     artifactsDir: store.artifactsDir(thread.id),
     workDir: store.workDir(thread.id),
-    mail: g.connected ? readPrompt('mail-connected.md', { email: g.email || 'his Gmail account' }) : readPrompt('mail-offline.md').trim(),
+    mail: g.gmailConnected ? readPrompt('mail-connected.md', { email: g.email || 'his Gmail account' }) : readPrompt('mail-offline.md').trim(),
     preload: [projectText, preloadText].filter(Boolean).join('\n\n'),
   });
 }
