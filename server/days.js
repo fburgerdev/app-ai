@@ -1,4 +1,4 @@
-// The daily report: what Florian did that day, the things with a result first.
+// The daily report: what the user did that day, with results first.
 //
 // His wish, 24-11-2026: with all the switching between threads he loses track of what he
 // did. What counts is what actually happened and resulted in something; thinking counts
@@ -15,11 +15,10 @@
 // picks, words and orders; and the app keeps only lines that rest on a recorded piece
 // (checkItems), so nothing is made up and a merge never counts as a result. A day runs from
 // 04:00 to 04:00, since he often works past midnight. The report is written in the evening
-// (config.report.at) and once more after the day has ended if he did something later.
+// (when scheduled) and once more after the day has ended if he did something later.
 //
-// Reports are Claude's selection, so they stay in the app (reports/ in the data folder) and
-// never go into the vault. What he adds to one ("what's missing?") are his own words: they
-// also go onto the notes for Claude, which the next brain update files.
+// Reports stay in the app's data folder. On a writable vault, the user's own additions
+// also go into the notes pad for the next brain update.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -34,8 +33,9 @@ import { readCardLog } from './cards.js';
 import { areaOfProject, areaRanks, repoOf } from './projects.js';
 import { gmailLink } from './mailhistory.js';
 import { redact } from './secrets.js';
+import { reportProfile } from './report-policy.js';
 import { readPad, writePad } from './state.js';
-import { dateDMY, dateTimeDMY, readPrompt, replaceFile } from './util.js';
+import { dateDMY, dateTimeDMY, replaceFile } from './util.js';
 
 const execFileP = promisify(execFile);
 const DIR = path.join(DATA_DIR, 'reports');
@@ -88,7 +88,8 @@ function savedDays() {
 
 // The app's note that a branch went into main.
 const MERGED = /merged .* into (\S+) of (\S+?) and pushed it/;
-const SENT = /^\[Florian sent the mail/;
+const USER_EVENT = /^\[(?:Florian|You|The user) /;
+const SENT = /^\[(?:Florian|You|The user) sent the mail/;
 
 // What Florian himself did in a thread in the window: his messages, his button clicks, the
 // mails he sent; plus the merges the app noted, and where Claude's last answer stood.
@@ -110,7 +111,7 @@ export function ofThread(thread, messages, { from, to }) {
     if (merged) { merges.push({ ts: m.ts, repo: merged[2], text }); continue; }
     if (m.auto || !text) continue;
     // A note of the app's: kept when it says what he did with a button.
-    if (m.event || SENT.test(text)) { if (/^\[Florian /.test(text)) did.push({ ts: m.ts, text }); continue; }
+    if (m.event || SENT.test(text)) { if (USER_EVENT.test(text)) did.push({ ts: m.ts, text }); continue; }
     if (/^(\[The (app|turn|five-hour|weekly)|The app started this thread)/.test(text)) continue;
     said.push({ ts: m.ts, text });
   }
@@ -139,8 +140,8 @@ async function vaultLines(day, from) {
   const dmy = `${pad(d)}-${pad(m)}-${y}`;
   let out = '';
   try {
-    out = (await execFileP('git', ['-c', 'core.quotepath=off', 'log', `--since=${new Date(from).toISOString()}`, '--no-merges', '--format=', '-p', '-U0', '--', brain.coreName()],
-      { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 })).stdout;
+    out = (await execFileP('git', ['-c', 'core.quotepath=off', 'log', `--since=${new Date(from).toISOString()}`, '--no-merges', '--format=', '-p', '-U0', '--', `:(glob)${brain.coreName()}/**/*.md`],
+      { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: 60_000 })).stdout;
   } catch { return []; }
   const byNote = new Map();
   const seen = new Set();
@@ -185,16 +186,18 @@ async function savedInRepos({ from, to }) {
 const cut = (s, n) => { const t = String(s).replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n)}…` : t; };
 const hm = (ts) => dateTimeDMY(ts).slice(11);
 
+const vaultSources = () => brain.vaultWritable() && brain.brainStatus().ready;
+
 // Everything recorded for the day: `text` for the model, `evidence` (id -> what it is and
-// where it opens), and `split`, where his messages went.
-export async function gather(day, { now = Date.now() } = {}) {
+// where it opens), and `split`, where the user's messages went.
+export async function gather(day, { now = Date.now(), withVault = vaultSources() } = {}) {
   const win = dayWindow(day);
   const evidence = new Map();
   const count = {};
   const add = (letter, e) => { count[letter] = (count[letter] || 0) + 1; const id = `${letter}${count[letter]}`; evidence.set(id, e); return id; };
   const sections = [];
 
-  const areas = areaOfProject();
+  const areas = withVault ? areaOfProject() : new Map();
   const repoProject = new Map();
   for (const name of areas.keys()) { const r = repoOf(name); if (r && !repoProject.has(r)) repoProject.set(r, name); }
   const projectOf = (t) => t.project || repoProject.get(t.repo || '') || '';
@@ -210,36 +213,39 @@ export async function gather(day, { now = Date.now() } = {}) {
     const project = projectOf(t);
     for (const m of o.merges) merges.push({ ...m, ref, project });
     if (!o.said.length && !o.did.length && !o.notes) continue;
-    if (o.said.length) { const key = t.kind === 'brain-update' ? 'Brain updates' : areaOf(project) || project || 'Other'; split.set(key, (split.get(key) || 0) + o.said.length); }
+    if (o.said.length) {
+      const key = t.kind === 'brain-update' ? 'Brain updates' : areaOf(project) || project || 'Other';
+      split.set(key, (split.get(key) || 0) + o.said.length);
+    }
     const lines = [`### ${t.title}${project ? ` — ${project}${areaOf(project) && areaOf(project) !== project ? `, area ${areaOf(project)}` : ''}` : ''}${t.kind === 'event' ? ' — the thread of a calendar entry' : ''}`];
     const all = [
       ...o.said.map((m) => ({ ...m, letter: 'M', kind: 'said' })),
       ...o.did.map((m) => ({ ...m, letter: 'M', kind: 'did' })),
-      ...(o.notes ? [{ ...o.notes, letter: 'M', kind: 'said', pre: 'his notes during the entry: ' }] : []),
+      ...(o.notes ? [{ ...o.notes, letter: 'M', kind: 'said', pre: 'notes during the entry: ' }] : []),
     ].sort((a, b) => a.ts - b.ts);
-    for (const m of all) lines.push(`[${add('M', { kind: m.kind, ref })}] ${hm(m.ts)} Florian: ${m.pre || ''}${cut(m.text, 1100)}`);
+    for (const m of all) lines.push(`[${add('M', { kind: m.kind, ref })}] ${hm(m.ts)} User: ${m.pre || ''}${cut(m.text, 1100)}`);
     if (o.answer) lines.push(`(The assistant's last answer that day, context only: ${cut(o.answer, 500)})`);
     threadText.push(lines.join('\n'));
   }
-  if (threadText.length) sections.push(`## His threads\n\n${threadText.join('\n\n')}`);
+  if (threadText.length) sections.push(`## The user's threads\n\n${threadText.join('\n\n')}`);
 
   const decided = readCardLog().filter((e) => e.type !== 'prep' && e.ts >= win.from && e.ts < win.to && e.outcome === 'accepted');
-  if (decided.length) sections.push(`## Finished messages the app offered and he took\n\n${decided.map((e) => `[${add('C', { kind: 'did', ref: e.thread && store.getThread(e.thread) ? { kind: 'thread', id: e.thread, title: e.title } : null })}] ${hm(e.ts)} ${e.title} (${e.channel}, ${e.how || 'accepted'}; to ${e.to || 'not named'}${e.project ? `; ${e.project}` : ''})`).join('\n')}`);
+  if (decided.length) sections.push(`## Cards the user accepted (acceptance alone does not establish that a message was sent)\n\n${decided.map((e) => `[${add('C', { kind: 'did', ref: e.thread && store.getThread(e.thread) ? { kind: 'thread', id: e.thread, title: e.title } : null })}] ${hm(e.ts)} ${e.title} (${e.channel}, ${e.how || 'accepted'}; to ${e.to || 'not named'}${e.project ? `; ${e.project}` : ''})`).join('\n')}`);
 
-  if (!config.fake && google.gmailConnected()) {
+  if (!config?.fake && google.gmailConnected()) {
     try {
       const sent = await google.gmailSearch({ query: `in:sent after:${Math.floor(win.from / 1000)} before:${Math.floor(win.to / 1000)}`, max: 25 });
-      if (sent.length) sections.push(`## Mails he sent (Gmail)\n\n${sent.map((m) => `[${add('S', { kind: 'did', ref: { kind: 'mail', href: gmailLink(m.threadId), title: m.subject } })}] to ${m.to}: "${m.subject}" — ${cut(m.snippet, 300)}`).join('\n')}`);
+      if (sent.length) sections.push(`## Mails the user sent (Gmail)\n\n${sent.map((m) => `[${add('S', { kind: 'did', ref: { kind: 'mail', href: gmailLink(m.threadId), title: m.subject } })}] to ${m.to}: "${m.subject}" — ${cut(m.snippet, 300)}`).join('\n')}`);
     } catch (err) { log(`daily report: Gmail left out (${err.message})`); }
   }
-  if (!config.fake && google.calendarConnected()) {
+  if (!config?.fake && google.calendarConnected()) {
     try {
       const entries = await google.calendarList({ from: new Date(win.from).toISOString(), to: new Date(Math.min(win.to, now)).toISOString(), max: 50 });
-      if (entries.length) sections.push(`## His calendar (context only: an entry alone does not show that it happened)\n\n${entries.map((e) => `- ${String(e.start).slice(11, 16) || 'all day'} ${e.title}`).join('\n')}`);
+      if (entries.length) sections.push(`## The user's calendar (context only: an entry alone does not show that it happened)\n\n${entries.map((e) => `- ${String(e.start).slice(11, 16) || 'all day'} ${e.title}`).join('\n')}`);
     } catch (err) { log(`daily report: the calendar left out (${err.message})`); }
   }
 
-  const notes = await vaultLines(day, win.from);
+  const notes = withVault ? await vaultLines(day, win.from) : [];
   if (notes.length) {
     let room = 45_000;
     const blocks = [];
@@ -249,15 +255,15 @@ export async function gather(day, { now = Date.now() } = {}) {
       room -= block.length;
       blocks.push(block);
     }
-    sections.push(`## Lines filed in his notes that carry the day's date (what happened, and also what others did: only his own doing counts)\n\n${blocks.join('\n\n')}`);
+    sections.push(`## Lines filed in the vault that carry the day's date (only the user's own activity counts)\n\n${blocks.join('\n\n')}`);
   }
 
   const saved = await savedInRepos(win);
-  if (saved.length) sections.push(`## Work of his that a repo recorded\n\n${saved.map((s) => `[${add('R', { kind: 'work', ref: null })}] ${hm(s.ts)} ${s.repo}: ${cut(s.text, 200)}`).join('\n')}`);
-  if (merges.length) sections.push(`## Changes merged into a repo (The assistant's work on his word; never a result by themselves)\n\n${merges.sort((a, b) => a.ts - b.ts).map((m) => `[${add('G', { kind: 'merge', ref: m.ref })}] ${hm(m.ts)} ${m.repo}, from the thread "${m.ref.title}"${m.project ? ` (${m.project})` : ''}`).join('\n')}`);
+  if (saved.length) sections.push(`## Work recorded by a repository\n\n${saved.map((s) => `[${add('R', { kind: 'work', ref: null })}] ${hm(s.ts)} ${s.repo}: ${cut(s.text, 200)}`).join('\n')}`);
+  if (merges.length) sections.push(`## Changes merged into a repo (assistant work requested by the user; a merge alone is never a result)\n\n${merges.sort((a, b) => a.ts - b.ts).map((m) => `[${add('G', { kind: 'merge', ref: m.ref })}] ${hm(m.ts)} ${m.repo}, from the thread "${m.ref.title}"${m.project ? ` (${m.project})` : ''}`).join('\n')}`);
 
   const added = readReport(day)?.added || [];
-  if (added.length) sections.unshift(`## What Florian added to this report himself (it happened; place it where it belongs)\n\n${added.map((a) => `[${add('A', { kind: 'said', ref: null })}] ${cut(a.text, 1500)}`).join('\n')}`);
+  if (added.length) sections.unshift(`## What the user added to this report\n\n${added.map((a) => `[${add('A', { kind: 'said', ref: null })}] ${cut(a.text, 1500)}`).join('\n')}`);
 
   // His own messages, most first.
   const total = [...split.values()].reduce((a, b) => a + b, 0);
@@ -306,27 +312,32 @@ export function parseAnswer(text) {
   try { const a = json ? JSON.parse(json[0]) : null; return a && Array.isArray(a.items) ? a : null; } catch { return null; }
 }
 
-async function make(day) {
+async function make(day, profile, signal) {
   const startedAt = Date.now();
   const win = dayWindow(day);
-  if (brain.brainStatus().ready) await brain.refresh().catch(() => {});
-  const g = await gather(day);
+  const withVault = vaultSources();
+  if (withVault) await brain.refresh().catch(() => {});
+  if (signal.aborted || !reportProfile()) return;
+  const g = await gather(day, { withVault });
+  if (signal.aborted || !reportProfile()) return;
   const base = () => { const r = readReport(day) || {}; return { day, added: r.added || [] }; };
   if (!g.evidence.size) {
     writeReport(day, { ...base(), madeAt: startedAt, upTo: Math.min(startedAt, win.to), headline: '', items: [], split: [], messages: 0 });
     return;
   }
   const [y, m, d] = parts(day);
-  const ranks = [...areaRanks()].map(([name, r]) => `${r.rank}. ${name}`).join('\n');
+  const ranks = withVault ? [...areaRanks()].map(([name, r]) => `${r.rank}. ${name}`).join('\n') : '';
   const result = await runAgent({
     prompt: `${g.text}\n\n---\n\nWrite the report of ${new Date(y, m - 1, d).toLocaleDateString('en-GB', { weekday: 'long' })}, ${pad(d)}-${pad(m)}-${y}.${startedAt < win.to ? ` The day is not over: this is what it holds so far, up to ${hm(startedAt)}.` : ''} Answer with the JSON object and nothing else.`,
     cwd: DATA_DIR,
-    systemAppend: readPrompt('day.md', { ranks: ranks || '(not set)' }),
+    systemAppend: profile.template.replace('{{ranks}}', () => ranks || '(not set)'),
     model: config.report?.model || 'opus',
     mode: 'plain',
     usageKind: 'report',
     fake: config.fake,
+    signal,
   });
+  if (signal.aborted || !reportProfile()) return;
   if (result.error) throw new Error(result.error);
   const answer = parseAnswer(result.finalText || result.text);
   if (!answer) throw new Error('The answer was not a report.');
@@ -347,6 +358,7 @@ const pending = [];
 const errors = new Map(); // day -> what went wrong the last time
 const tried = new Map(); // day -> when the app last tried by itself
 let running = '';
+let controller;
 
 export const reportsRunning = () => running;
 const emit = () => store.events.emit('report', status());
@@ -354,33 +366,58 @@ const emit = () => store.events.emit('report', status());
 async function pump() {
   if (running) return;
   while (pending.length) {
+    const profile = reportProfile();
+    if (!profile) {
+      pending.length = 0;
+      emit();
+      return;
+    }
     running = pending.shift();
     const day = running;
+    controller = new AbortController();
+    const { signal } = controller;
     emit();
-    try { await make(day); errors.delete(day); } catch (err) { errors.set(day, err.message); log(`daily report: ${day} failed: ${err.message}`); }
+    try {
+      await make(day, profile, signal);
+      if (!signal.aborted) errors.delete(day);
+    } catch (err) {
+      if (!signal.aborted) {
+        errors.set(day, err.message);
+        log(`daily report: ${day} failed: ${err.message}`);
+      }
+    }
+    controller = null;
     running = '';
     emit();
   }
 }
 
+function requireReportPolicy() {
+  if (!reportProfile()) throw Object.assign(new Error('Enable Daily reports in Settings → Plugins.'), { status: 409 });
+}
+
 export function request(day) {
   if (!isDay(day) || day > dayOf()) throw new Error('There is no such day yet.');
+  requireReportPolicy();
   if (!pending.includes(day) && running !== day) pending.push(day);
   pump();
   return status();
 }
 
-// His own line: kept with the report, and on the notes for Claude for the brain update.
+// Keep the user's line with the report and, on writable Brain, in the notes pad.
 export function addLine(day, text) {
   const t = String(text || '').replace(/\r\n/g, '\n').trim().slice(0, 4000);
   if (!t) throw new Error('Nothing to add.');
   if (!isDay(day) || day > dayOf()) throw new Error('There is no such day yet.');
+  requireReportPolicy();
   const report = readReport(day) || { day, items: [], madeAt: 0 };
   writeReport(day, { ...report, added: [...(report.added || []), { ts: Date.now(), text: redact(t) }] });
-  const [y, m, d] = parts(day);
-  const before = (readPad('notes') || '').trimEnd();
-  writePad('notes', `${before ? `${before}\n\n` : ''}What I did on ${pad(d)}-${pad(m)}-${y} (added to the daily report on ${dateDMY()}): ${t}\n`);
-  deps.notesChanged();
+  if (brain.vaultWritable()) {
+    const [y, m, d] = parts(day);
+    const before = (readPad('notes') || '').trimEnd();
+    writePad('notes', `${before ? `${before}\n\n` : ''}What I did on ${pad(d)}-${pad(m)}-${y} (added to the daily report on ${dateDMY()}): ${t}\n`);
+    deps.notesChanged();
+  }
   // A run already going has not seen it: another one follows.
   if (!pending.includes(day)) pending.push(day);
   pump();
@@ -389,12 +426,15 @@ export function addLine(day, text) {
 
 // The days he can page through: the last two weeks, and every older one with a report.
 export function status() {
+  const profile = reportProfile();
   const today = dayOf();
   const days = new Set(Array.from({ length: 14 }, (_, i) => shiftDay(today, -i)));
   for (const d of savedDays()) days.add(d);
   return {
     today,
-    at: config?.report?.at || '',
+    enabled: Boolean(profile),
+    at: profile?.at || '',
+    filesNotes: Boolean(profile && brain.vaultWritable()),
     running,
     pending: [...pending],
     days: [...days].sort().reverse().map((day) => {
@@ -411,9 +451,9 @@ export function eveningOf(day, at) {
   const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(at || ''));
   if (!m) return 0;
   const [y, mo, d] = parts(day);
-  const ts = new Date(y, mo - 1, d, Number(m[1]), Number(m[2])).getTime();
   // "00:30" belongs to the end of the day, not its start.
-  return Number(m[1]) < START_HOUR ? ts + 24 * 3600_000 : ts;
+  const hour = Number(m[1]);
+  return new Date(y, mo - 1, d + (hour < START_HOUR ? 1 : 0), hour, Number(m[2])).getTime();
 }
 
 // Which report is due now: today's once it is evening, yesterday's once the day is over if
@@ -430,28 +470,62 @@ export function dueDay({ now, at, madeAt, active }) {
   return '';
 }
 
-const settled = new Set(); // days over and done, not looked at again
-function tick() {
-  if (!config.report?.auto || running || pending.length || !deps.mayRun() || automaticJobLimited('plain') || !brain.brainStatus().ready) return;
-  const now = Date.now();
+let settled = ''; // the previous day, once there is nothing else to write
+let lastSchedule = '';
+function trackSchedule(at) {
+  if (at !== lastSchedule) {
+    settled = '';
+    tried.clear();
+    lastSchedule = at;
+  }
+}
+
+export function tick(now = Date.now()) {
+  const at = reportProfile()?.at || '';
+  trackSchedule(at);
+  if (!at || running || pending.length || !deps.mayRun() || automaticJobLimited('plain')) return;
   const before = shiftDay(dayOf(now), -1);
   const due = dueDay({
     now,
-    at: config.report.at,
-    madeAt: (d) => (d === before && settled.has(d) ? Infinity : readReport(d)?.madeAt || 0),
+    at,
+    madeAt: (d) => (d === before && settled === d ? Infinity : readReport(d)?.madeAt || 0),
     active: activeIn,
   });
-  if (!due) { settled.add(before); return; }
+  if (!due) { settled = before; return; }
   // A failed try waits half an hour before the next.
   if (now - (tried.get(due) || 0) < 30 * 60_000) return;
   tried.set(due, now);
   request(due);
 }
 
+let firstCheck;
+let checks;
+function scheduleChecks(at) {
+  trackSchedule(at);
+  if (!eveningOf(dayOf(), at)) {
+    clearTimeout(firstCheck);
+    clearInterval(checks);
+    checks = null;
+  } else if (config && !checks) {
+    firstCheck = setTimeout(tick, Number(config.report?.firstMs) || 60_000).unref?.();
+    checks = setInterval(tick, Number(config.report?.checkMs) || 2 * 60_000).unref?.();
+  }
+}
+
+// Call after a settings change or a library reconcile. The selector is also
+// checked at each entry point so temporarily unavailable plugins fail closed.
+export function policyChanged() {
+  const profile = reportProfile();
+  scheduleChecks(profile?.at || '');
+  if (!profile) {
+    pending.length = 0;
+    controller?.abort();
+  }
+  emit();
+}
+
 export function initDays(cfg, given = {}) {
   config = cfg;
   deps = { ...deps, ...given };
-  if (!config.report?.auto) return;
-  setTimeout(tick, Number(config.report.firstMs) || 60_000).unref?.();
-  setInterval(tick, Number(config.report.checkMs) || 2 * 60_000).unref?.();
+  scheduleChecks(reportProfile()?.at || '');
 }
