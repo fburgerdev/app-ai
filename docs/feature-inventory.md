@@ -7,8 +7,11 @@ Review proposal for making the standalone app reusable. The inventory covers the
 | **Everyone** | Part of the standard app because it serves the basic inbox workflow. |
 | **Optional** | Reusable by people who want a particular workflow, integration or deployment. Enable through configuration where that is enough, or package separately where it brings its own policy or dependencies. |
 | **Personal** | A particular user's rules, data layout, accounts, machine setup or companion-app wiring. Keep these in that user's profile or plugin. |
+| **Outside the personal setup** | Existing features outside the active personal setup and its routine testing. Daily reports remain available as a reusable option. Retirement candidates stay provisional. |
 
-The proposed default is a single-user inbox on one machine, with local state and one configured AI provider. A fresh install can open a thread, receive a reply, hand over a file and move through the inbox before the user connects a vault, Google or GitHub. Auto-running jobs and external writes each need their own enablement or user action.
+The core works with an optional vault. The proposed default is a single-user inbox on one machine, with local state and one configured AI provider. A fresh install can open a thread, receive a reply, hand over a file and move through the inbox before the user connects a vault, Google or GitHub. Auto-running jobs and external writes each need their own enablement or user action.
+
+Prioritize routine verification of the core and the plugins in active personal use. Keep the four retirement candidates outside that setup while deciding their status. The inventory records the proposed dispositions and the capabilities each depends on.
 
 ## 1. Inbox and threads
 
@@ -22,7 +25,7 @@ The proposed default is a single-user inbox on one machine, with local state and
 | Reply buttons and rendered blocks | Everyone | Keep structured replies, answer buttons, pending picks and Agree. Give generic replies a neutral vocabulary and let workflows register what a confirmation means. |
 | Decision blocks that file to named lists | Personal | Keep the current mapping from confirmation buttons to the four action files and the rules that decide which lines require confirmation. |
 | Layout and access | Everyone | Keep responsive browser and installable app views, keyboard shortcuts, custom reply buttons, button order, hide/show, appearance and text sizing. |
-| Learned queue ranking | Optional | Keep the editable learned profile, recorded triage choices, reasons and rank explanation. Start with a blank profile and use the thread kinds and signals enabled for that user. |
+| Learned queue ranking | Outside the personal setup | Retirement candidate. It learns a profile from triage choices and uses it to rank the inbox. Preserve the built-in queue order, manual ordering and Requeue. |
 | Pomodoro and sleep screen | Optional | Make the timer, break pattern, sleep hours and blocking behaviour user choices. |
 
 Present in `public/app.js`, `public/reply-blocks.js`, `server/queue.js`, `server/labels.js`, `server/pings.js`, `server/store.js` and `prompts/pick.md`.
@@ -43,6 +46,8 @@ Present in `public/app.js`, `public/reply-blocks.js`, `server/queue.js`, `server
 
 Present in `server/runner.js`, `server/providers/`, `server/retry.js`, `server/supervise.js`, `server/limits.js`, `server/plan.js` and `docs/providers.md`.
 
+**Proposed addition: scheduled tasks.** Let a user schedule a thread task or an enabled plugin job for a particular time or on a recurring basis. Persist the schedule across restarts, expose the next run and let the user pause or cancel it. The current app has job-specific timers and delayed continuation for a running thread. The night prune uses an external timer to trigger its own endpoint.
+
 ## 3. Files, reference material and memory
 
 | Feature | Category | For reuse |
@@ -50,12 +55,13 @@ Present in `server/runner.js`, `server/providers/`, `server/retry.js`, `server/s
 | Attachments and versioned artifacts | Everyone | Keep upload, drag and paste, previews, open or download, edits and version diffs. The thread owns its files and explicitly publishes deliverables. |
 | Workbench and file tools | Everyone | Keep per-thread script space and explicit file handover under configurable permissions. Allow an installation to run with script execution disabled. |
 | Shared project documents | Optional | Keep the live working copy across threads on a project. Let a vault connection choose whether and where to mirror those files. Current mirroring uses `Work/<Project>/`. |
-| Git-backed Markdown context | Optional | Keep read-only context for ordinary turns, note viewing, project context and rule preloading. Let the user select the repo, read/write branch, note paths and preload files. Make the vault connection independent of starting a thread. |
+| Read notes and instructions from a vault | Optional | Connect a Git repo of Markdown files. The app keeps a local copy, loads rules and relevant project notes into threads, and lets the user open notes beside the chat. Ordinary threads get read-only access. Configure the repo, branch, note paths and which files to load automatically. |
 | Update brain engine | Optional | Keep the manual run, per-thread water levels, transcript export, review questions and controlled commits. Let the vault profile supply the update rules, write targets and input sources. |
 | Project and task outline | Optional | Keep browsing notes, grouping threads, seeing actions below projects, and waking or deferring work. Offer a configurable mapping between the outline and vault records. |
 | Current GTD vault and filing policy | Personal | Keep Core and Horizons paths, project indexes, People statuses, Next Actions/Waiting For/Someday/Calendar, commit conventions, check-in prompts and the rules for when work is filed, woken or archived. |
 | Feedback capture and learning pools | Personal | Keep the current artifact categories, draft/sent pairs, thinking-session records, format pools and rules for when feedback becomes writing guidance. This is separate from the optional learned inbox ranking. |
-| Night prune and note limits | Personal | Keep the current prune order, stale-record rules, question handling, word limits and morning review as one vault-maintenance workflow. |
+| Note length limits during Update brain | Personal | Keep the current project and area word limits and shortening rules in the vault profile. Update brain applies these rules itself. |
+| Night prune | Outside the personal setup | Retirement candidate. A timer triggers a dedicated vault clean-up that archives or removes outdated notes in batches, updates indexes, commits each batch, and collects unresolved questions for the morning. Its schedule is one possible use of generic scheduled tasks. |
 | Secrets and encrypted documents | Optional | Keep named placeholders, explicit reveal or use, and tool-specific access. Configure the key, encrypted store and document paths independently of the current vault layout. |
 
 Present in `server/store.js`, `server/workfiles.js`, `server/brain.js`, `server/extract.js`, `server/threadexport.js`, `server/projects.js`, `server/checkins.js`, `server/nextactions.js`, `server/prune.js`, `server/notelimits.js`, `server/secrets.js` and `prompts/extract.md`.
@@ -71,7 +77,7 @@ Present in `server/store.js`, `server/workfiles.js`, `server/brain.js`, `server/
 | Inbox import and suggested replies | Optional | Keep incremental mail import, reply suggestions and mail-triggered threads. Let a workflow define eligibility, priority, and which details go to memory or tasks. |
 | Current mail policy | Personal | Keep sender aliases, rules for relevant contacts and topics, Waiting For filing, writing rules and the criteria for a “Today” reply. |
 | Calendar connection and event threads | Optional | Keep calendar read/create, guest invitations on request, preparation, email history, reminders and debrief. Configure calendar selection, importance, timing and briefing instructions. |
-| Daily reports | Optional | Keep summaries grounded in linked threads, mail, calendar and repo activity. Allow a user to pick sources, schedule, day boundary and what counts as a result. The current report rubric and hours can live in the personal profile. |
+| Daily reports | Outside the personal setup | Keep available as a reusable, opt-in feature. Allow a user to pick sources, schedule, day boundary and what counts as a result. |
 
 Present in `server/cards.js`, `server/mail.js`, `server/google.js`, `server/events.js`, `server/mailhistory.js`, `server/days.js`, `prompts/cards.md`, `prompts/cards-calendar.md` and `prompts/day.md`.
 
@@ -93,9 +99,9 @@ Present in `server/repos.js`, `server/ship.js`, `server/stack.js`, `server/repai
 
 | Feature | Category | For reuse |
 | --- | --- | --- |
-| Browser Talk | Optional | Keep reading the inbox, dictating a reply, routing to threads or commands, asking the host a question and handling brief disconnects. Configure languages, names and command vocabulary. |
-| Speech backends | Optional | Keep browser recognition and reading aloud, plus configurable transcription and synthesis backends. Supply credentials and installed voices through the user's setup. |
-| Phone-number access | Optional | Keep Twilio as a separate integration with its own call configuration. The calling guide records simulated testing. |
+| Browser Talk | Optional | Keep reading the inbox, dictating with the browser's built-in recognition, reading aloud with the device's voice, routing to threads or commands, asking the host a question and handling brief disconnects. Configure languages, names and command vocabulary. |
+| Extra speech backends | Outside the personal setup | Retirement candidate. Covers Groq transcription and Piper and OpenAI voices. Browser Talk has its own device-based speech path. |
+| Phone-number access | Outside the personal setup | Retirement candidate. Covers dialing the inbox through Twilio. The calling guide records simulated testing. |
 | Personal speech vocabulary | Personal | Keep the preferred languages, contact and project names, and recurring corrections in the user's profile. |
 
 Present in `public/walk.js`, `server/host.js`, `server/speech.js`, `server/voice.js`, `docs/voice.md` and `docs/calling.md`.
