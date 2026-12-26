@@ -92,8 +92,9 @@ Only the first row is required. Everything else adds one feature and can be left
 
 | You want | You need | Guide |
 |---|---|---|
-| **The app itself** (threads, queue, brain update) | Node 20+ and Git; a Claude subscription, signed in once with `npm run login`; a vault repo on GitHub you can push to, set as `brainRepo` in `config.json` | below |
-| Threads and state kept on GitHub, and taken over by another computer | A second, private repo as `dataRepo` (leave it empty to keep everything local) | [manual: state](docs/manual.md#where-things-are-and-how-the-state-is-saved) |
+| **The app itself** (threads, queue and files) | Node 20+ and Git. Sign in with `npm run login` for Claude or `npm run login -- codex` for ChatGPT, then run `npm start`. | [AI providers](docs/providers.md) |
+| Vault context and Update brain | A Git repository with your Markdown vault, set as `brainRepo` in `config.json` | [With your own vault](#with-your-own-vault) |
+| Threads and state kept on GitHub, and taken over by another computer | A private repo as `dataRepo` | [manual: state](docs/manual.md#where-things-are-and-how-the-state-is-saved) |
 | Start the app automatically on Windows or Linux | Run the installer in `deploy/windows` or `deploy/linux` | [laptop.md](docs/laptop.md#autostart) |
 | Gmail and Calendar (mail cards that send, events, mail threads) | Your own Google Cloud OAuth client, about 10 minutes, free | [google.md](docs/google.md) |
 | The app on your phone, and the Talk page with speech | Tailscale on both devices, plus `tailscale serve` and `allowedHosts` (speech needs https) | [pi.md](docs/pi.md#without-a-pi-reaching-the-laptop-from-the-phone) |
@@ -106,7 +107,7 @@ Only the first row is required. Everything else adds one feature and can be left
 
 ### With your own vault
 
-The defaults point to the author's private repos, so set your own before the first real start. Run `npm start` once to create `config.json` in the data folder (`%LOCALAPPDATA%\app-ai` on Windows, `~/.local/share/app-ai` on Linux). Then set:
+The inbox starts with local storage and an optional vault. To connect a vault, run `npm start` once to create `config.json` in the data folder (`%LOCALAPPDATA%\app-ai` on Windows, `~/.local/share/app-ai` on Linux). Set your repo and restart the app:
 
 ```json
 "brainRepo": "https://github.com/you/your-vault.git",

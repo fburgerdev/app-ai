@@ -371,6 +371,7 @@ When Claude's five-hour or weekly limit cuts a turn off, the thread does not com
   - otherwise a queued Next runs at once.
 - The supervisor also speaks for the app's other automatic starts: a retry after an error, the end of a `continue_later` wait, a merge fix, a usage limit that lifted. A turn whose line to Claude Code broke, or that showed no sign of life for 20 minutes, ends as an error and is tried again.
 - The brakes: at most **10** automatic runs since your last message, at most three errors in a row without work done, and nothing goes ahead by itself after a reply in which Claude did no work. When one is reached, the supervisor says so and the thread comes to you. They are in `config.json` under `autoRetry` (`maxRuns`, `errorTries`, `goaheadDelayMs`).
+- The supervisor's automatic go-ahead defaults to off when no vault is configured. Set `autoRetry.goAhead` in `config.json` to choose explicitly. Error retries and scheduled continuations are available in either mode.
 
 ## Usage
 
@@ -408,8 +409,8 @@ A computer that starts with an empty data folder takes over the saved state. Two
 | Setting | Default | Meaning |
 |---|---|---|
 | `port` | `4317` | The local address. |
-| `brainRepo`, `brainBranch` | `fburgerdev/brain`, `main` | The vault to clone. |
-| `dataRepo`, `dataSyncMinutes` | `fburgerdev/app-ai-data`, `2` | Where and how often the app's state is saved. Empty repo: not saved. |
+| `brainRepo`, `brainBranch` | empty, `main` | Connects a Markdown vault for thread context, the Brain outline and Update brain. An empty repo leaves those features off. |
+| `dataRepo`, `dataSyncMinutes` | empty, `2` | Where and how often the app's state is synced. An empty repo keeps the data on this computer. |
 | `preload` | Instructions, Thinking With Me | Vault files put into every thread's instructions. |
 | `protectedPaths`, `hiddenPaths` | Scratchpad, .obsidian, For Claude, For Florian | Never written by the app / never on its disk. All gone from the vault since 13-11-2026; harmless. |
 | `remote` | empty | On the laptop: the Pi's address, for handing over ([laptop.md](laptop.md)). Empty on the Pi. |

@@ -48,7 +48,7 @@ const DEFAULTS = {
   port: 4317,
 
   // The brain vault on GitHub and the branch that is its ground truth.
-  brainRepo: 'https://github.com/fburgerdev/brain.git',
+  brainRepo: '',
   brainBranch: 'main',
   // Where the app keeps its own clone. Never point this at the Obsidian folder.
   brainDir: '',
@@ -68,7 +68,7 @@ const DEFAULTS = {
   // Where the app's own state is saved: threads, water levels, pads, the queue's
   // learning. The data folder is a git repository that is committed and pushed to this
   // repo every few minutes. Empty: the state stays on this computer only.
-  dataRepo: 'https://github.com/fburgerdev/app-ai-data.git',
+  dataRepo: '',
   dataBranch: 'main',
   dataSyncMinutes: 2,
   // While the page is open, changes are saved ahead of that timer, this often (seconds);
@@ -101,7 +101,7 @@ const DEFAULTS = {
   // line and what it has learned from your choices.
   // The app repairs itself: a failure opens a thread in which Claude finds the cause and
   // fixes the app's own repo; a fix whose tests pass is merged and pushed by the app.
-  repair: { auto: true, autoMerge: true, repo: 'fburgerdev/app-ai' },
+  repair: { auto: false, autoMerge: true, repo: 'fburgerdev/app-ai' },
 
   // Which tier a message gets when the tier is "auto": a cheap model reads it and picks.
   routeModel: 'haiku',
@@ -124,7 +124,7 @@ const DEFAULTS = {
 
   // The daily report (days.js): written in the evening at `at`, and once more after the
   // day has ended (04:00) if something came later. `auto: false`: only on request.
-  report: { auto: true, at: '21:00', model: 'opus' },
+  report: { auto: false, at: '21:00', model: 'opus' },
 
   // Whether Claude may run shell commands inside threads. Off: threads can read the
   // vault, search the web and write artifacts, nothing else.
@@ -239,12 +239,17 @@ export function loadConfig() {
   const piper = stored.voice?.piper || {};
   config.voice.piper = { ...DEFAULTS.voice.piper, ...piper, voices: { ...DEFAULTS.voice.piper.voices, ...(piper.voices || {}) } };
   if (process.env.APP_AI_PORT) config.port = Number(process.env.APP_AI_PORT);
-  if (process.env.APP_AI_BRAIN_REPO) config.brainRepo = process.env.APP_AI_BRAIN_REPO;
+  config.brainRepo = String(process.env.APP_AI_BRAIN_REPO ?? config.brainRepo ?? '').trim();
   if (process.env.APP_AI_DATA_REPO !== undefined) config.dataRepo = process.env.APP_AI_DATA_REPO;
   if (process.env.APP_AI_REPO_BASE) config.repoBase = process.env.APP_AI_REPO_BASE;
   config.remote = String(config.remote || '').trim().replace(/\/+$/, '');
   if (!config.brainDir) config.brainDir = path.join(DATA_DIR, 'brain');
   config.brainDir = path.resolve(config.brainDir);
+  if (config.brainRepo && stored.brainRepo) {
+    // Older configured installations can omit these previously enabled defaults.
+    config.repair.auto = stored.repair?.auto ?? true;
+    config.report.auto = stored.report?.auto ?? true;
+  }
   activeBrainDir = config.brainDir;
   config.fake = process.env.APP_AI_FAKE === '1';
   return config;

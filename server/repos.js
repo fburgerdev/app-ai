@@ -62,6 +62,7 @@ export function repoName(input) {
 // are the name.
 export function vaultRepo(brainRepo) {
   const src = String(brainRepo || '');
+  if (!src) return null;
   return repoName(src) || src.replace(/\.git$/i, '').split(/[\\/]/).filter(Boolean).slice(-2).join('/') || null;
 }
 

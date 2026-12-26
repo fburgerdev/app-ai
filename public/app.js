@@ -89,6 +89,7 @@ const HIDDEN_SAVED = 'app-ai-hidden';
 let arranging = false; // "Pick on the page": click a part to hide or show it
 const hiddenParts = () => new Set(S.settings?.hidden || []);
 const partHidden = (key) => hiddenParts().has(key);
+const hasVault = () => S.config.vaultEnabled !== false;
 const partStyle = document.createElement('style');
 partStyle.id = 'parts';
 document.head.append(partStyle);
@@ -102,7 +103,8 @@ function applyParts() {
   const hidden = hiddenParts();
   partStyle.textContent = partCss(hidden);
   try { localStorage.setItem(HIDDEN_SAVED, JSON.stringify([...hidden])); } catch { /* private mode */ }
-  els.app.classList.toggle('no-tree', hidden.has('tree'));
+  els.app.classList.toggle('no-tree', !hasVault() || hidden.has('tree'));
+  els.app.classList.toggle('vault-off', !hasVault());
 }
 async function setPart(key, show) {
   const hidden = hiddenParts();
@@ -528,7 +530,7 @@ function railItem(t) {
   // Cut off by a restart of the app: no error of the turn, and it carries on by itself.
   else if (t.state === 'ready' && t.interrupted) sub = 'Restarted mid-turn · carries on by itself';
   else if (t.state === 'ready') sub = t.error ? 'Stopped with an error' : `waiting ${ago(t.queuedAt)}`;
-  else sub = isUnfiled(t) ? 'not in the brain yet' : 'in the brain, archived with the next update';
+  else sub = !hasVault() ? 'closed' : isUnfiled(t) ? 'not in the brain yet' : 'in the brain, archived with the next update';
   const label = kindLabel(t);
   // A lead with a stack in the works shows as a stack of cards, with how far it is.
   const stack = t.stack && t.stack.state !== 'merged' ? stackCount(t) : null;
@@ -593,9 +595,9 @@ function queueLists() {
     note ? h('p', { class: 'group-note' }, note) : null,
     laterLine,
     ...(ready.length ? withDeepLabels(ready) : [h('p', { class: 'group-empty' }, busy.length ? 'Nothing yet. The assistant is still working.' : 'Nothing is waiting.')]),
-    h('p', { class: 'group-foot' }, S.cards.running
+    hasVault() ? h('p', { class: 'group-foot' }, S.cards.running
       ? h('span', { class: 'looking' }, h('span', { class: 'pulse' }), 'Looking for opportunities')
-      : h('button', { class: 'link', type: 'button', onclick: () => api('POST', '/api/cards/make', {}).catch((e) => toast(e.message)) }, 'Look for opportunities')),
+      : h('button', { class: 'link', type: 'button', onclick: () => api('POST', '/api/cards/make', {}).catch((e) => toast(e.message)) }, 'Look for opportunities')) : null,
   ], null, 'queue'));
   if (busy.length) parts.push(section('Working', busy.length, busy.map(railItem)));
   const toggle = closed.length ? h('button', { class: 'link', type: 'button', onclick: () => { S.showDone = !S.showDone; renderRail(); } }, S.showDone ? 'Hide' : 'Show') : null;
@@ -1083,7 +1085,7 @@ function markSlide() { els.tree.querySelectorAll('.slide-tab').forEach((b, i) =>
 
 // The right bar is there on a wide window, unless he switched it off; then the outline
 // is under "Brain" in the inbox drawer, as on a narrower window.
-const treeShown = () => wide.matches && !partHidden('tree');
+const treeShown = () => hasVault() && wide.matches && !partHidden('tree');
 
 function renderTree(force = false) {
   if (drag?.active && !force) { drag.stale = true; return; }
@@ -1113,7 +1115,7 @@ function drawerTree() {
 }
 function renderFolders() {
   if (drag?.active) { drag.stale = true; return; }
-  const has = !treeShown();
+  const has = hasVault() && !treeShown();
   els.paneFolders.hidden = !has;
   if (!has) {
     els.paneFolders.replaceChildren();
@@ -1401,6 +1403,7 @@ document.addEventListener('touchmove', (e) => { if (drag?.active) e.preventDefau
 document.addEventListener('contextmenu', (e) => { if (drag) e.preventDefault(); });
 
 const loadProjects = debounce(async () => {
+  if (!hasVault()) return;
   try {
     [S.projects, S.next] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/next-actions').catch(() => null)]);
     renderTree();
@@ -1421,6 +1424,12 @@ function setTab(tab, smooth = true) {
 // ---------- the brain footer ----------
 
 function renderBrain() {
+  if (!hasVault()) {
+    els.brain.replaceChildren();
+    els.brain.hidden = true;
+    return;
+  }
+  els.brain.hidden = false;
   const b = S.brain;
   if (!b) return;
   const rows = [];
@@ -1483,6 +1492,7 @@ function setBrain(status) {
 }
 
 async function updateBrain(only = '') {
+  if (!hasVault()) return;
   try {
     const provider = chatProvider();
     const out = await api('POST', '/api/brain/extract', { only, provider: S.settings.followChat ? provider : undefined });
@@ -2085,7 +2095,7 @@ function renderComposer() {
   els.send.dataset.verb = verb;
   els.send.textContent = verb;
   renderSettings();
-  els.defer.hidden = !t || t.state === 'done';
+  els.defer.hidden = !hasVault() || !t || t.state === 'done';
   if (armedDefer && armedDefer !== t?.id) disarmDefer();
   renderDoneButton();
   renderAttached();
@@ -4000,7 +4010,7 @@ function paletteCommands() {
     { title: 'New thread', hint: keyHint('new'), run: () => openNew() },
     t?.state === 'ready' ? { title: 'Requeue this thread', hint: keyHint('requeue'), run: requeue } : null,
     t?.state === 'ready' && t.kind !== 'card' ? { title: 'Done: close this thread', hint: keyHint('done'), run: markDone } : null,
-    { title: 'Update the brain', hint: keyHint('brain'), run: () => updateBrain() },
+    hasVault() ? { title: 'Update the brain', hint: keyHint('brain'), run: () => updateBrain() } : null,
     { title: 'Daily reports', run: () => $('open-reports').click() },
     { title: 'Catch-up or Focus', run: () => $('focus-toggle').click() },
     { title: 'Show or hide the inbox', hint: keyHint('inbox'), run: () => setRail(!els.app.classList.contains('rail-open')) },
