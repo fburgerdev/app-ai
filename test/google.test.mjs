@@ -223,6 +223,22 @@ test('automated mail is told from the headers', () => {
   assert.equal(google.isAutomated(h({ From: 'noreply@x.org' }), ['SENT']), false);
 });
 
+test('turning Gmail off stops mail operations without disconnecting Calendar', async () => {
+  const cfg = { google: { clientId: 'id', clientSecret: 'secret' } };
+  google.initGoogle(cfg, () => null);
+  try {
+    assert.equal(google.googleStatus().connected, true);
+    assert.equal(google.gmailConnected(), false);
+    const scopes = new URL(google.authUrl('http://localhost/callback')).searchParams.get('scope');
+    assert.equal(scopes, 'https://www.googleapis.com/auth/calendar.events');
+    const tools = (await google.buildGoogleServer()).tools.map(tool => tool.name);
+    assert.deepEqual(tools, ['calendar_list', 'calendar_create']);
+    await assert.rejects(google.gmailSearch({ query: 'in:inbox' }), /Enable Gmail/);
+    await assert.rejects(google.gmailSince(Date.now() - 1000), /Enable Gmail/);
+  } finally { google.initGoogle(cfg); }
+  assert.equal(google.gmailConnected(), true);
+});
+
 test('a new shared sign-in encrypts only the durable grant and a late refresh cannot undo disconnect', { timeout: 5000 }, async (t) => {
   const { Decrypter, generateX25519Identity } = await import('age-encryption');
   const { initSecrets } = await import('../server/secrets.js');

@@ -226,11 +226,13 @@ export async function gather(day, { now = Date.now() } = {}) {
   const decided = readCardLog().filter((e) => e.type !== 'prep' && e.ts >= win.from && e.ts < win.to && e.outcome === 'accepted');
   if (decided.length) sections.push(`## Finished messages the app offered and he took\n\n${decided.map((e) => `[${add('C', { kind: 'did', ref: e.thread && store.getThread(e.thread) ? { kind: 'thread', id: e.thread, title: e.title } : null })}] ${hm(e.ts)} ${e.title} (${e.channel}, ${e.how || 'accepted'}; to ${e.to || 'not named'}${e.project ? `; ${e.project}` : ''})`).join('\n')}`);
 
-  if (!config.fake && google.googleConnected()) {
+  if (!config.fake && google.gmailConnected()) {
     try {
       const sent = await google.gmailSearch({ query: `in:sent after:${Math.floor(win.from / 1000)} before:${Math.floor(win.to / 1000)}`, max: 25 });
       if (sent.length) sections.push(`## Mails he sent (Gmail)\n\n${sent.map((m) => `[${add('S', { kind: 'did', ref: { kind: 'mail', href: gmailLink(m.threadId), title: m.subject } })}] to ${m.to}: "${m.subject}" — ${cut(m.snippet, 300)}`).join('\n')}`);
     } catch (err) { log(`daily report: Gmail left out (${err.message})`); }
+  }
+  if (!config.fake && google.googleConnected()) {
     try {
       const entries = await google.calendarList({ from: new Date(win.from).toISOString(), to: new Date(Math.min(win.to, now)).toISOString(), max: 50 });
       if (entries.length) sections.push(`## His calendar (context only: an entry alone does not show that it happened)\n\n${entries.map((e) => `- ${String(e.start).slice(11, 16) || 'all day'} ${e.title}`).join('\n')}`);

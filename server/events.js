@@ -60,7 +60,7 @@ function open(t, now = Date.now()) {
   // 23-11-2026): the app fetches them itself when the calendar run found them.
   const ids = t.event.mailThreads || [];
   let fetchable = false;
-  try { fetchable = ids.length > 0 && google.googleConnected(); } catch { /* Google not set up */ }
+  try { fetchable = ids.length > 0 && google.gmailConnected(); } catch { /* Google not set up */ }
   if (fetchable) {
     writeMailHistory(t.id, t.title, ids).then(
       (file) => brief(t, { file }),

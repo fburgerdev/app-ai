@@ -14,19 +14,16 @@ import path from 'node:path';
 import { DATA_DIR, GOOGLE_TOKEN_FILE, log } from './config.js';
 import { defineServer, defineTool } from './mcptools.js';
 import { decryptBytes, encryptToOwnKey, secretsEnabled } from './secrets.js';
+import { legacyGmail } from './gmail-policy.js';
 
-const SCOPES = [
-  'https://www.googleapis.com/auth/gmail.readonly',
-  'https://www.googleapis.com/auth/gmail.compose', // needed for drafts
-  'https://www.googleapis.com/auth/gmail.modify', // archiving a conversation once its reply is sent
-  'https://www.googleapis.com/auth/calendar.events',
-];
+const scopeUrl = (scope) => `https://www.googleapis.com/auth/${scope}`;
 const MODIFY = 'https://www.googleapis.com/auth/gmail.modify';
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const CALENDAR = 'https://www.googleapis.com/calendar/v3';
 const SHARED_FILE = path.join(DATA_DIR, 'google-connection.age');
 
 let config;
+let selectGmail = () => legacyGmail;
 let http = (...args) => fetch(...args);
 const pendingStates = new Map(); // state -> { redirectUri, expires }
 let sharedToken; // undefined: no shared record; null: disconnected or unavailable
@@ -35,8 +32,9 @@ let sharingError = '';
 let changingConnection = false;
 let storage = Promise.resolve();
 
-export function initGoogle(cfg) {
+export function initGoogle(cfg, gmail = () => legacyGmail) {
   config = cfg;
+  selectGmail = gmail;
 }
 
 // For tests: replace the network.
@@ -149,28 +147,44 @@ export function shareExistingConnection() {
 export function googleStatus() {
   const token = readToken();
   const connected = Boolean(configured() && token?.refresh_token);
+  const gmailEnabled = Boolean(selectGmail());
+  const gmailConnected = gmailEnabled && connected && hasGmailGrant(token);
   // A sign-in from before archiving existed holds no record of its permissions; it has
   // to be made again before Send can archive.
-  const canArchive = connected && String(token.scope || '').split(' ').includes(MODIFY);
+  const canArchive = gmailConnected && String(token.scope || '').split(' ').includes(MODIFY);
   return {
-    configured: configured(), connected, canArchive, email: token?.email || '',
+    configured: configured(), connected, gmailEnabled, gmailConnected, canArchive, email: token?.email || '',
     shared: sharedToken !== undefined && !sharingError, canShare: canShareConnection(), sharingError,
     needsAgeKey: usesSharedData() && !secretsEnabled(),
   };
 }
 
 export const googleConnected = () => googleStatus().connected;
+export const gmailConnected = () => googleStatus().gmailConnected;
+export const gmailEnabled = () => Boolean(selectGmail());
+
+// Old saved tokens didn't always keep the scope. New calendar-only sign-ins do.
+export function hasGmailGrant(token = readToken()) {
+  return Boolean(token?.refresh_token && (!token.scope || /\/auth\/gmail\.(readonly|modify|compose)\b/.test(token.scope)));
+}
+
+function requireGmail() {
+  const policy = selectGmail();
+  if (!policy) throw new Error('Enable Gmail in Settings → Plugins.');
+  return policy;
+}
 
 // ---------- signing in ----------
 
 export function authUrl(redirectUri) {
   const state = crypto.randomBytes(16).toString('hex');
-  pendingStates.set(state, { redirectUri, expires: Date.now() + 10 * 60_000 });
+  const scopes = [...(selectGmail()?.scopes || []), 'calendar.events'].map(scopeUrl).join(' ');
+  pendingStates.set(state, { redirectUri, scopes, expires: Date.now() + 10 * 60_000 });
   const params = new URLSearchParams({
     client_id: config.google.clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: SCOPES.join(' '),
+    scope: scopes,
     access_type: 'offline',
     prompt: 'consent',
     state,
@@ -201,10 +215,10 @@ export async function finishAuth({ code, state }) {
       refresh_token: data.refresh_token,
       access_token: data.access_token,
       expires: Date.now() + (data.expires_in || 3600) * 1000,
-      scope: data.scope || '',
+      scope: data.scope || pending.scopes,
       email: '',
     };
-    try {
+    if (hasGmailGrant(token) && gmailEnabled()) try {
       token.email = (await api(`${GMAIL}/profile`, { access: token.access_token })).emailAddress || '';
     } catch (err) {
       log(`google: connected, but the address could not be read: ${err.message}`);
@@ -357,6 +371,7 @@ function bodyText(payload) {
 }
 
 export async function gmailSearch({ query, max = 10 }) {
+  requireGmail();
   const n = Math.min(Math.max(Number(max) || 10, 1), 25);
   const list = await api(`${GMAIL}/messages?${new URLSearchParams({ q: query, maxResults: String(n) })}`);
   const out = [];
@@ -404,6 +419,7 @@ export function attachmentsOf(payload) {
 }
 
 export async function gmailReadThread({ threadId }) {
+  requireGmail();
   const thread = await api(`${GMAIL}/threads/${encodeURIComponent(threadId)}?format=full`);
   return (thread.messages || []).map((m) => {
     let text = bodyText(m.payload);
@@ -427,6 +443,7 @@ export async function gmailReadThread({ threadId }) {
 // the message and the part, so it can be fetched again later (on another computer, by
 // the brain update) without anything stored but those two.
 export async function gmailAttachment({ messageId, part }) {
+  requireGmail();
   const m = await api(`${GMAIL}/messages/${encodeURIComponent(messageId)}?format=full`);
   let found = null;
   walkParts(m.payload, (p) => { if (!found && p.filename && String(p.partId) === String(part)) found = p; });
@@ -446,6 +463,7 @@ export async function gmailAttachment({ messageId, part }) {
 
 // Creates a draft, or replaces one saved earlier (so a revised mail stays one draft).
 export async function gmailSaveDraft({ draftId, replyToThreadId, from, to, cc, bcc, subject, body, attachments }) {
+  requireGmail();
   let inReplyTo = '';
   let references = '';
   if (replyToThreadId) {
@@ -506,21 +524,22 @@ export function isAutomated(headers, labels = []) {
 // counts everything up to its start as read). Left out on purpose: drafts, spam, trash,
 // Gmail's Promotions and Social tabs, and automated mail (judged from the headers, so
 // skipping it costs one small request each). Returns the threads and what was skipped.
-export async function gmailSince(sinceMs) {
-  const q = `after:${Math.floor(sinceMs / 1000)} -in:drafts -in:spam -in:trash -category:promotions -category:social`;
+export async function gmailSince(sinceMs, untilMs = Date.now()) {
+  const q = requireGmail().query(sinceMs, untilMs);
   const ids = [];
   let pageToken = '';
   do {
     const list = await api(`${GMAIL}/messages?${new URLSearchParams({ q, maxResults: '500', ...(pageToken ? { pageToken } : {}) })}`);
     for (const m of list.messages || []) ids.push(m.id);
     pageToken = list.nextPageToken || '';
-  } while (pageToken && ids.length < 5000);
+    if (pageToken && ids.length >= 5000) throw new Error('Too much new Gmail to file in one update. No mail progress was saved.');
+  } while (pageToken);
   const threads = new Map();
   let skipped = 0;
   const kept = [];
   for (const id of ids.reverse()) {
     const meta = await api(`${GMAIL}/messages/${id}?${new URLSearchParams([['format', 'metadata'], ...['From', 'Auto-Submitted', 'Precedence', 'List-Unsubscribe', 'List-Id', 'Feedback-ID'].map((h) => ['metadataHeaders', h])])}`);
-    if (Number(meta.internalDate) <= sinceMs) continue;
+    if (Number(meta.internalDate) <= sinceMs || Number(meta.internalDate) > untilMs) continue;
     if (isAutomated(meta.payload?.headers || [], meta.labelIds || [])) { skipped += 1; continue; }
     kept.push(id);
   }
@@ -618,16 +637,17 @@ export async function buildGoogleServer({ onInvite, saveAttachment } = {}) {
       return { content: [{ type: 'text', text: err.message }], isError: true };
     }
   };
+  const mailTools = hasGmailGrant() ? selectGmail()?.tools || [] : [];
   return defineServer({
     name: 'google',
     version: '1.0.0',
-    instructions: 'Florian\'s Gmail and Google Calendar. Mail can be searched and read here. A mail to send is written as a file; Florian puts it into Gmail or sends it himself with the buttons on that file.',
+    instructions: mailTools.length ? 'Google Calendar and Gmail. Draft mail as a file for the user to review and send.' : 'Google Calendar.',
     tools: [
-      tool('gmail_search', 'Search Florian\'s mail with Gmail search syntax (from:, to:, subject:, newer_than:7d, in:sent, is:unread …). Returns the newest matching messages with their thread ids.',
-        { query: z.string(), max: z.number().int().min(1).max(25).optional() }, guarded(gmailSearch)),
-      tool('gmail_read_thread', 'Read every message of one mail thread, oldest first. A message with files lists them under `attachments` (part, name, type, size; `inline` for pictures inside the text, like a logo).',
-        { threadId: z.string() }, guarded(gmailReadThread)),
-      ...(saveAttachment ? [tool('gmail_download_attachment', 'Download one attachment of a mail onto this thread\'s workbench, to read it (PDFs and images with your file-reading tool, Word and Excel with a script), run a script on it, or hand it to Florian with show_file. The messageId and part come from gmail_read_thread. Download only what the task needs.',
+      ...(mailTools.includes('search') ? [tool('gmail_search', 'Search mail with Gmail search syntax (from:, to:, subject:, newer_than:7d, in:sent, is:unread …). Returns the newest matching messages with their thread ids.',
+        { query: z.string(), max: z.number().int().min(1).max(25).optional() }, guarded(gmailSearch))] : []),
+      ...(mailTools.includes('read') ? [tool('gmail_read_thread', 'Read every message of one mail thread, oldest first. A message with files lists them under `attachments` (part, name, type, size; `inline` for pictures inside the text, like a logo).',
+        { threadId: z.string() }, guarded(gmailReadThread))] : []),
+      ...(saveAttachment && mailTools.includes('attachment') ? [tool('gmail_download_attachment', 'Download one attachment of a mail onto this thread\'s workbench. The messageId and part come from gmail_read_thread. Download only what the task needs.',
         { messageId: z.string(), part: z.string() }, guarded(async ({ messageId, part }) => saveAttachment(await gmailAttachment({ messageId, part }), { messageId, part })))] : []),
       tool('calendar_list', 'List the entries in Florian\'s calendar between two moments (ISO 8601).',
         { from: z.string(), to: z.string(), query: z.string().optional(), max: z.number().int().min(1).max(100).optional() }, guarded(calendarList)),

@@ -31,7 +31,10 @@ test('an installed Brain connection survives upgrade and can be turned off and o
   git(source, 'branch', 'context');
   git(data, 'clone', source, checkout);
   git(checkout, 'remote', 'set-url', 'origin', 'git@github.com:Example/Vault.git');
-  fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ cards: { auto: false }, report: { auto: false }, readLog: true, selfUpdate: false }));
+  fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ cards: { auto: false }, report: { auto: false }, readLog: true, selfUpdate: false,
+    google: { clientId: 'test-client', clientSecret: 'test-secret' } }));
+  fs.writeFileSync(path.join(data, 'google-token.json'), JSON.stringify({ refresh_token: 'test-grant', scope: 'https://www.googleapis.com/auth/gmail.readonly' }));
+  fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ includeGmail: false, mailLevel: 42 }));
   fs.writeFileSync(path.join(plugin, 'plugin.json'), JSON.stringify({ id: 'vault-context', name: 'Vault context', apiVersion: 1 }));
   fs.writeFileSync(path.join(plugin, 'browser.js'), 'export function mount() {}');
   fs.writeFileSync(path.join(plugin, 'server.mjs'), 'export function update(data, action, value) { if (action === "save") return value; }');
@@ -76,6 +79,8 @@ test('an installed Brain connection survives upgrade and can be turned off and o
   assert.match((await start()).reason, /Enable Brain filing/);
   await put({ enabled: true }, 'brain-filing');
   assert.equal((await state()).brain.available, true);
+  assert.equal((await state()).brain.mail, true);
+  assert.equal((await state()).brain.includeGmail, false);
   assert.match((await start()).reason, /Nothing new to file/);
   await put({ enabled: false }, 'brain-filing');
   assert.equal((await state()).brain.available, false);
@@ -109,6 +114,29 @@ test('an installed Brain connection survives upgrade and can be turned off and o
   await put({ enabled: true }, 'brain-outline');
   assert.equal((await state()).brain.outline, true);
   assert.equal((await actions())[0].show, 'Call the office');
+
+  const gmailDir = path.join(libraries, 'test', 'gmail');
+  fs.mkdirSync(gmailDir, { recursive: true });
+  fs.writeFileSync(path.join(gmailDir, 'plugin.json'), JSON.stringify({ id: 'gmail', name: 'Gmail', apiVersion: 1 }));
+  fs.writeFileSync(path.join(gmailDir, 'browser.js'), 'export function mount() {}');
+  // A run with mail unchecked must not call even the plugin's import query.
+  fs.writeFileSync(path.join(gmailDir, 'server.mjs'), 'export const gmail = { scopes: ["gmail.readonly"], tools: ["search"], query() { throw new Error("Unexpected Gmail import"); } };');
+  assert.equal((await rescan()).status, 200);
+  assert.equal((await state()).settings.plugins.gmail.enabled, true);
+  const saveNotes = await fetch(url + '/api/pads/notes', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'A note to file without Gmail' }),
+  });
+  assert.equal(saveNotes.status, 200);
+  assert.equal((await start()).started, true);
+  const run = await until(async () => (await state()).brain.last, 'Brain update without Gmail');
+  assert.equal(run.status, 'updated');
+  assert.equal(run.mailError, '');
+  assert.equal((await state()).brain.mailLevel, 42);
+  await put({ enabled: false }, 'gmail');
+  assert.equal((await state()).brain.mail, false);
+  assert.equal((await state()).connections.google.connected, true);
+  await put({ enabled: true }, 'gmail');
+  assert.equal((await state()).brain.mail, true);
 
   await put({ action: 'save', value: { repo: 'example/vault', branch: 'context', preload: ['Reference.md'] } });
   await until(async () => (await state()).brain.brain.ready, 'plugin clone ready');

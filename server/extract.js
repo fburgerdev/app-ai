@@ -62,7 +62,7 @@ export function initExtraction(cfg, policy) {
   // "Retry" in an update's thread: Claude asks for the update to run again, in that thread.
   runner.onRerunBrain((threadId) => {
     const t = store.getThread(threadId);
-    const out = startExtraction({ only: t?.brainOnly === 'mail' ? 'mail' : '', threadId });
+    const out = startExtraction({ only: t?.brainOnly === 'mail' ? 'mail' : '', threadId, includeGmail: t?.brainIncludeGmail });
     if (!out.started) store.appendMessage(threadId, { role: 'assistant', parts: [{ type: 'text', text: out.reason }] });
     return out;
   });
@@ -95,8 +95,9 @@ export function watchHold(mayRun = () => true) {
       const held = getState().brainHeld;
       if (!held || current || !filingAvailable() || !brain.brainStatus().ready
         || Date.now() < held.until || !mayRun() || gate.isLocked()) return;
+      if (held.only === 'mail' && !google.gmailConnected()) return;
       setState({ brainHeld: null });
-      const out = startExtraction({ only: held.only === 'mail' ? 'mail' : '', threadId: held.threadId || '', provider: held.provider });
+      const out = startExtraction({ only: held.only === 'mail' ? 'mail' : '', threadId: held.threadId || '', provider: held.provider, includeGmail: held.includeGmail });
       log(`brain update: ${held.gate ? 'the lock is over' : `the ${limitLabel(held.type)} lifted`}, ${out.started ? 'running again' : `not run again (${out.reason})`}`);
     } catch (err) { log(`held brain update: ${err.stack || err.message}`); }
   }, config.limits?.checkMs || 20_000);
@@ -166,7 +167,8 @@ export function extractionStatus() {
     clean: filedDone().length, // closed threads already in the brain, archived by the next update
     notes: Boolean((readPad('notes') || '').trim()),
     cards: readCardLog().filter((e) => e.ts > state.cardsLevel && e.type !== 'prep').length,
-    mail: google.googleConnected(),
+    mail: google.gmailConnected(),
+    includeGmail: state.includeGmail !== false,
     mailLevel: state.mailLevel,
     held: state.brainHeld || null, // cut off by the usage limit; runs again by itself at held.until
     last: lastRuns(1)[0] || null,
@@ -210,7 +212,7 @@ export async function mailFileLines(thread, filesDir) {
       fs.mkdirSync(filesDir, { recursive: true });
       const src = store.mailFilePath(thread.id, f.name);
       if (src) fs.copyFileSync(src, dest);
-      else if (google.googleConnected()) fs.writeFileSync(dest, (await google.gmailAttachment({ messageId: f.messageId, part: f.part })).data);
+      else if (google.gmailConnected()) fs.writeFileSync(dest, (await google.gmailAttachment({ messageId: f.messageId, part: f.part })).data);
       else throw new Error('not on this computer, and Gmail is not connected');
       lines.push(`${said}: \`${dest}\``);
     } catch (err) {
@@ -415,7 +417,7 @@ function finishThread(threadId, record, parts) {
   runner.runPending(threadId);
 }
 
-export function startExtraction({ only = '', threadId = '', provider } = {}) {
+export function startExtraction({ only = '', threadId = '', provider, includeGmail } = {}) {
   const previous = threadId && store.getThread(threadId);
   provider = provider || previous?.sessionProvider || previous?.brainProvider || getState().automaticProvider;
   if (current) return { started: false, reason: 'A brain update is already running.', threadId: current.threadId };
@@ -427,17 +429,18 @@ export function startExtraction({ only = '', threadId = '', provider } = {}) {
   const status = extractionStatus();
   const mailOnly = only === 'mail';
   if (mailOnly && !status.mail) return { started: false, reason: 'Gmail is not connected. Connect it in the settings.' };
+  const importMail = status.mail && (mailOnly || (includeGmail ?? status.includeGmail));
   // Locked for an update or a handover (gate.js): it runs once that is through, on the
   // computer that works then (watchHold).
   if (gate.isLocked()) {
     const why = gate.reason() === 'handover' ? 'handover' : 'update';
-    setState({ brainHeld: { until: 0, type: '', only: mailOnly ? 'mail' : '', gate: why, threadId, provider } });
+    setState({ brainHeld: { until: 0, type: '', only: mailOnly ? 'mail' : '', gate: why, threadId, provider, includeGmail: importMail } });
     store.events.emit('brain', extractionStatus());
     return { started: false, queued: true, reason: `Queued for the ${why}: the ${mailOnly ? 'Gmail update' : 'brain update'} runs once ${why === 'handover' ? 'the Pi has taken over' : 'the app has restarted'}.` };
   }
   // What is closed and already filed is archived at once; it needs no run.
   const cleared = mailOnly ? 0 : archiveFiled();
-  if (!mailOnly && !status.waiting && !status.notes && !status.cards && !status.mail) {
+  if (!mailOnly && !status.waiting && !status.notes && !status.cards && !importMail) {
     return { started: false, cleared, reason: cleared
       ? `Nothing new to file. Archived ${cleared} closed ${cleared === 1 ? 'thread' : 'threads'} already in the brain.`
       : 'Nothing new to file: everything is already in the brain.' };
@@ -453,15 +456,15 @@ export function startExtraction({ only = '', threadId = '', provider } = {}) {
     return { thread: { ...thread }, messages, count: messages.length };
   });
   const ownThread = threadFor(threadId, mailOnly, pressedAt);
-  store.updateThread(ownThread, { brainProvider: provider });
+  store.updateThread(ownThread, { brainProvider: provider, brainIncludeGmail: importMail });
   current = { id, startedAt: pressedAt, step: 'Starting', threads: changed.map((c) => c.thread.title), mailOnly, threadId: ownThread, parts: [] };
-  runExtraction(id, changed, pressedAt, mailOnly, provider, policy)
+  runExtraction(id, changed, pressedAt, { mailOnly, importMail, provider, policy })
     .catch((err) => {
       if (err.limit) {
         // Cut off by the usage limit: nothing is filed, and the update runs again by
         // itself when the limit lifts (watchHold), on the computer that works then.
         const until = resumeAt(err.limit, { marginMs: config.limits?.marginMs, fallbackMs: config.limits?.fallbackMs });
-        setState({ brainHeld: { until, type: err.limit.type || '', only: mailOnly ? 'mail' : '', threadId: ownThread, provider } });
+        setState({ brainHeld: { until, type: err.limit.type || '', only: mailOnly ? 'mail' : '', threadId: ownThread, provider, includeGmail: importMail } });
         log(`brain update: held by the ${limitLabel(err.limit.type)} until ${new Date(until).toISOString()}`);
         const ai = err.provider === 'codex' ? 'ChatGPT' : 'Claude';
         return { id, startedAt: pressedAt, finishedAt: Date.now(), status: 'held', until, pushed: true, error: `${ai}'s ${limitLabel(err.limit.type)} was reached. Nothing was filed; the update runs again by itself at ${clock(until)}.`, threads: current.threads, mailOnly };
@@ -490,7 +493,7 @@ export function startExtraction({ only = '', threadId = '', provider } = {}) {
   return { started: true, threads: current.threads, threadId: ownThread };
 }
 
-async function runExtraction(id, changed, pressedAt, mailOnly, background, policy) {
+async function runExtraction(id, changed, pressedAt, options) {
   const runDir = path.join(EXTRACTIONS_DIR, id);
   const dir = path.join(runDir, 'transcripts');
   fs.mkdirSync(dir, { recursive: true });
@@ -506,23 +509,23 @@ async function runExtraction(id, changed, pressedAt, mailOnly, background, polic
     await repos.acquire(vault, job);
   }
   try {
-    return await writeBrain(id, changed, pressedAt, mailOnly, dir, state, background, policy);
+    return await writeBrain(id, changed, pressedAt, dir, state, options);
   } finally {
     if (vault) repos.release(vault, job);
   }
 }
 
-async function writeBrain(id, changed, pressedAt, mailOnly, dir, state, background, policy) {
+async function writeBrain(id, changed, pressedAt, dir, state, options) {
   // A turn of an update's thread may be filing his answers right now: wait for it.
   const giveBack = await brain.takeWriter('the brain update', { onWait: (who) => setStep(`Waiting for ${who}, which is filing into the brain`) });
   try {
-    return await fileAll(id, changed, pressedAt, mailOnly, dir, state, background, policy);
+    return await fileAll(id, changed, pressedAt, dir, state, options);
   } finally {
     giveBack();
   }
 }
 
-async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background, policy) {
+async function fileAll(id, changed, pressedAt, dir, state, { mailOnly, importMail, provider: background, policy }) {
   {
     setStep('Getting the vault up to date');
     await brain.pullForWriting();
@@ -549,12 +552,12 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
     let mailThreads = [];
     let mailError = '';
     let mailRead = false;
-    if (google.googleConnected()) {
+    if (importMail) {
       setStep('Reading new mail');
       // The first time, look back one day.
       const since = state.mailLevel || pressedAt - 24 * 3600_000;
       try {
-        mailThreads = await google.gmailSince(since);
+        mailThreads = await google.gmailSince(since, pressedAt);
         mailRead = true;
         log(`brain update: read ${mailThreads.read ?? '?'} mail(s) since ${new Date(since).toISOString()}, skipped ${mailThreads.skipped ?? 0} automated`);
         if (mailThreads.length) {

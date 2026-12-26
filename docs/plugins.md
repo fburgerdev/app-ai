@@ -38,6 +38,12 @@ Update the personal library to get **Brain outline**. It supplies the existing B
 
 The Next Actions and Someday labels are generated in English, with up to four words. The underlying text stays available in the vault.
 
+## Gmail
+
+Update the shared library to get **Gmail**. Turn it on and connect Google under **Settings → Connections**. An existing Gmail sign-in adopts the plugin automatically. Turning the plugin off leaves Calendar connected and keeps the sign-in for later.
+
+With **Brain filing** and Gmail enabled and connected, use **Include Gmail in Brain updates** to choose whether regular updates should import new mail. That preference follows handover. **Update Gmail** can still file mail by itself. A Brain update that skips Gmail leaves the mailbox's filing progress in place.
+
 ## Plugin files
 
 - `plugin.json` declares a stable `id`, a `name`, `apiVersion: 1` and an optional `description`. An optional `toolbar` object declares its button's `id`, `label` and the existing button ID to place it `after`. Use stable IDs for both the plugin and its button.

@@ -1511,11 +1511,20 @@ function renderBrain() {
     const clean = done().filter((t) => !isUnfiled(t)).length;
     if (clean) rows.push(h('p', { class: 'brain-sub' }, `${clean} closed ${clean === 1 ? 'thread is' : 'threads are'} already in the brain and leave Done with the next update.`));
     rows.push(h('div', { class: 'brain-btns' },
-      h('button', { class: 'brain-go', type: 'button', disabled: !bits.length && !b.mail && !clean, title: 'Files what is new in the threads, the cards you decided and new mail, and clears Done of what is already in the brain (Alt U)', onclick: () => updateBrain() },
+      h('button', { class: 'brain-go', type: 'button', disabled: !bits.length && !(b.mail && b.includeGmail) && !clean, title: 'File new threads and decided cards, and include Gmail when selected (Alt U)', onclick: () => updateBrain() },
         svg(MARK), h('span', { class: 'brain-go-text' }, 'Update brain')),
-      h('button', { class: 'btn brain-gmail', type: 'button', disabled: !b.mail, title: b.mail ? 'Takes in the mail that arrived and went out since the last time, and nothing else' : 'Connect Gmail in the settings first', onclick: () => updateBrain('mail') }, 'Update Gmail'),
+      b.mail ? h('button', { class: 'btn brain-gmail', type: 'button', title: 'File new Gmail without running a full Brain update', onclick: () => updateBrain('mail') }, 'Update Gmail') : null,
     ));
-    if (b.mail) rows.push(h('p', { class: 'brain-sub is-mail' }, b.mailLevel ? `Mail is taken in up to ${stamp(b.mailLevel)}` : 'No mail taken in yet; the first time looks back one day'));
+    if (b.mail) {
+      const box = h('input', { type: 'checkbox', checked: b.includeGmail, onchange: async () => {
+        box.disabled = true;
+        try { await api('PUT', '/api/settings', { includeGmail: box.checked }); }
+        catch (err) { toast(err.message); box.checked = b.includeGmail; }
+        finally { box.disabled = false; }
+      } });
+      rows.push(h('label', { class: 'brain-sub is-mail' }, box, ' Include Gmail in Brain updates'));
+      rows.push(h('p', { class: 'brain-sub is-mail' }, b.mailLevel ? `Mail is taken in up to ${stamp(b.mailLevel)}` : 'No mail taken in yet; the first time looks back one day'));
+    }
     if (b.brain.error) rows.push(h('p', { class: 'brain-sub is-error' }, b.brain.error));
   }
   // Pressed while the app was locked for an update or a handover: it runs once that is through.
@@ -1586,7 +1595,7 @@ async function updateBrain(only = '') {
 
 // ---------- a mail, as a card you can edit and send ----------
 
-const googleOn = () => S.config.fake || S.connections?.google?.connected;
+const googleOn = () => Boolean(S.connections?.google?.gmailEnabled && (S.config.fake || S.connections.google.gmailConnected));
 
 // `onDecided` is set for opportunity and chase cards, where putting the mail in Gmail or
 // sending it is the same as accepting the card.
@@ -3636,11 +3645,11 @@ async function fillConnections(body, token) {
     body.append(block('Gmail and Calendar', { bad: true, text: 'shared sign-in unavailable' }, note(g.sharingError)));
   } else if (g.connected) {
     body.append(block('Gmail and Calendar', { on: true, text: 'connected' },
-      note(`Signed in${g.email ? ` as ${g.email}` : ''}. Threads can search and read your mail, read your calendar and add entries. Only the buttons on a mail put it into Gmail or send it, and only when you press them.`),
+      note(`Signed in${g.email ? ` as ${g.email}` : ''}. Calendar is connected. ${g.gmailConnected ? 'Gmail can be searched and read. Use the buttons on a draft to put it in Gmail or send it.' : g.gmailEnabled ? 'Connect Google again to grant Gmail access.' : 'Enable Gmail under Plugins to use it here.'}`),
       g.shared ? note('This sign-in is shared between the laptop and hub.') : g.canShare ? note('This sign-in can move with the next handover.') : null,
       ageSetup,
-      g.canArchive ? null : h('p', { class: 'panel-note is-error' }, 'Connect again to let Send archive a reply’s conversation in Gmail: press “Connect Google again” and allow all permissions.'),
-      g.canArchive ? null : h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google again'),
+      g.gmailConnected && !g.canArchive ? h('p', { class: 'panel-note is-error' }, 'Connect Google again to let Send archive a reply’s conversation in Gmail.') : null,
+      g.gmailEnabled && !g.canArchive ? h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google again') : null,
       h('button', { class: 'btn', type: 'button', onclick: async () => {
         try {
           await api('POST', '/api/google/disconnect', {});
@@ -3650,7 +3659,7 @@ async function fillConnections(body, token) {
       } }, 'Disconnect')));
   } else if (g.configured) {
     body.append(block('Gmail and Calendar', { text: 'not connected' },
-      note('Sign in with Google once. Threads can then read your mail and calendar, "Update Gmail" takes in new mail, and the buttons on a mail work.'),
+      note(g.gmailEnabled ? 'Sign in with Google to connect Calendar and Gmail.' : 'Sign in with Google to connect Calendar. Enable Gmail under Plugins to connect mail too.'),
       ageSetup,
       h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google')));
   } else {
@@ -5375,7 +5384,13 @@ function connect(started = false) {
   on('queue', (q) => { S.queue = q; renderRail(); renderComposer(); });
   on('cards', (c) => { const said = S.cards?.lastError; S.cards = c; renderRail(); if (c.lastError && c.lastError !== said) toast(`Looking for opportunities failed: ${c.lastError}`); });
   on('report', onReports);
-  on('connections', () => { if (els.settings.open && S.settingsTab === 'connections') openSettings('connections'); });
+  on('connections', async () => {
+    try {
+      S.connections = await api('GET', '/api/connections');
+      if (S.current && S.threads.has(S.current)) refreshThread();
+      if (els.settings.open && S.settingsTab === 'connections') openSettings('connections');
+    } catch { /* reconnect refreshes the state */ }
+  });
   // The event itself says "applying" a moment before the restart; the fetch may not get through.
   on('update', (u) => { updateNow = { ...updateNow, ...u }; renderUpdate(); checkUpdate(); });
   // The page listens first and reads the state second, so nothing that happens in
