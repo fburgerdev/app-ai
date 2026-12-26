@@ -33,6 +33,7 @@ export const IGNORE = [
   'google-token.json',
   '*.agekey',
   '/brain/',
+  '/vault-checkouts/',
   'log.txt',
   'reads.jsonl',
   '*.tmp',

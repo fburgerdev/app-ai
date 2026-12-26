@@ -403,6 +403,7 @@ export function startExtraction({ only = '', threadId = '', provider } = {}) {
   provider = provider || previous?.sessionProvider || previous?.brainProvider || getState().automaticProvider;
   if (current) return { started: false, reason: 'A brain update is already running.', threadId: current.threadId };
   if (!brain.vaultEnabled()) return { started: false, reason: 'No vault is configured.' };
+  if (!brain.vaultWritable()) return { started: false, reason: 'This vault provides read-only context.' };
   if (!brain.brainStatus().ready) return { started: false, reason: brain.brainStatus().error || 'The brain is not cloned yet.' };
   const status = extractionStatus();
   const mailOnly = only === 'mail';

@@ -153,7 +153,7 @@ export function titleFrom(text) {
 function promptFor(threadId, text, files) {
   if (!files?.length) return text;
   const lines = files.map((f) => `- ${path.join(store.uploadsDir(threadId), f.name)}`);
-  const author = brain.vaultEnabled() ? 'Florian' : 'The user';
+  const author = brain.vaultWritable() ? 'Florian' : 'The user';
   return `${text || '(no text, only the files)'}\n\n[${author} attached ${files.length === 1 ? 'this file' : 'these files'}. Read the attachments before answering:\n${lines.join('\n')}\n]`;
 }
 
@@ -688,14 +688,16 @@ function lastThreadNote(thread) {
 }
 
 function threadInstructions(thread, usingVault) {
-  if (!usingVault) return readPrompt('thread-standalone.md', {
+  const preload = usingVault ? brain.readPreload() : [];
+  for (const f of preload) logRead({ by: 'preload', threadId: thread.id, path: f.path });
+  const standalone = () => readPrompt('thread-standalone.md', {
+    vault: usingVault ? 'The configured Markdown vault provides the notes included below.' : 'This turn has no connected vault.',
     repo: thread.repo ? `This thread is assigned to ${thread.repo}.` : '',
     today: todayLine(),
     artifactsDir: store.artifactsDir(thread.id),
     workDir: store.workDir(thread.id),
     mail: google.googleConnected() ? 'Use the connected Google tools to read mail and calendar events. Prepare mail for the user to review and send.' : '',
   });
-  const preload = brain.readPreload();
   const preloadText = preload.length
     ? [
         '## Vault rules, current as of this turn',
@@ -705,7 +707,7 @@ function threadInstructions(thread, usingVault) {
         ...preload.map((f) => `<vault-file path="${f.path}">\n${f.text.trim()}\n</vault-file>`),
       ].join('\n')
     : '';
-  for (const f of preload) logRead({ by: 'preload', threadId: thread.id, path: f.path });
+  if (!usingVault || !brain.vaultWritable()) return [standalone(), preloadText].filter(Boolean).join('\n\n');
   const project = projectContext(thread.project);
   const projectText = project.length
     ? [
@@ -789,9 +791,10 @@ async function runTurn(threadId, prompt) {
   // Which AI this turn runs on: a session belongs to the one that made it.
   let turnProvider = 'claude';
   let usingVault = false;
+  let sessionVault = '';
   const onEvent = (ev) => {
     if (ev.type === 'session') {
-      store.updateThread(threadId, { sessionId: ev.sessionId, sessionProvider: turnProvider, sessionWithVault: usingVault, codexWorkbenchTool: Boolean(ev.codexWorkbenchTool) });
+      store.updateThread(threadId, { sessionId: ev.sessionId, sessionProvider: turnProvider, sessionWithVault: usingVault, sessionVault, codexWorkbenchTool: Boolean(ev.codexWorkbenchTool) });
     } else if (ev.type === 'text-start') {
       run.parts.push({ type: 'text', text: '' });
       activity('Writing');
@@ -810,7 +813,7 @@ async function runTurn(threadId, prompt) {
       emitLive({ op: 'parts', parts: run.parts });
       activity(nowDoing(ev.summary));
     } else if (ev.type === 'tool-input') {
-      if (usingVault) logToolRead({ vaultDir: brain.brainDir(), by: 'thread', threadId, tool: ev.name, input: ev.input });
+      if (usingVault && brain.vaultWritable()) logToolRead({ vaultDir: brain.brainDir(), by: 'thread', threadId, tool: ev.name, input: ev.input });
       if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(ev.name)) serveName(ev.input?.file_path || ev.input?.notebook_path);
     } else if (ev.type === 'tool-result') {
       recordArtifacts();
@@ -992,14 +995,15 @@ async function runTurn(threadId, prompt) {
     if (brain.vaultEnabled()) {
       activity('Getting the vault up to date');
       usingVault = (await brain.refresh()).ready;
-      if (usingVault) {
+      if (usingVault && !brain.vaultWritable()) sessionVault = path.basename(brain.brainDir());
+      if (usingVault && brain.vaultWritable()) {
         await secrets.refreshSecrets();
         // A project renamed in the vault keeps its threads, this one included.
         try { followRenames(); } catch { /* the thread runs without it */ }
       }
     }
     // The project's repo, once: after that the thread's own choice counts.
-    if (!thread.repoSet && thread.project) {
+    if (brain.vaultWritable() && !thread.repoSet && thread.project) {
       const r = repos.repoName(repoOf(thread.project));
       store.updateThread(threadId, { repoSet: true, ...(r ? { repo: r } : {}) });
     }
@@ -1008,13 +1012,13 @@ async function runTurn(threadId, prompt) {
     run.tier = tier.name;
     store.updateThread(threadId, { lastTier: tier.name }, { quiet: true });
     if (thread.filesItself) {
-      if (!usingVault) throw new Error('The filing thread needs a ready vault.');
+      if (!usingVault || !brain.vaultWritable()) throw new Error('The filing thread needs a ready writable vault.');
       filing = await beginFiling(threadId, thread, activity);
     }
 
     const instructions = threadInstructions(store.getThread(threadId), usingVault);
     const base = {
-      cwd: usingVault ? brain.brainDir() : workDir,
+      cwd: usingVault && brain.vaultWritable() ? brain.brainDir() : workDir,
       systemAppend: thread.filesItself ? `${instructions}\n\n${FILING_SYSTEM}`
         : stack.isPart(thread) ? `${instructions}\n\n${readPrompt(thread.kind === stack.MERGE ? 'stack-merge.md' : 'stack-task.md', { lead: thread.lead || '', branch: thread.stackBase || thread.repoBranch || '', repo: thread.repo || '' })}`
           : instructions,
@@ -1038,7 +1042,7 @@ async function runTurn(threadId, prompt) {
       shell: config.threadShell,
       artifactsShell: config.artifactsShell !== false,
       repoShared,
-      piShell: (config.pi?.enabled ?? usingVault) ? piShell : undefined,
+      piShell: (config.pi?.enabled ?? (usingVault && brain.vaultWritable())) ? piShell : undefined,
       moveEvent: (args) => moveEvent({ ref: args.event, start: args.start, end: args.end, where: args.where, fromThreadId: threadId }),
       signal: abort.signal,
       title: thread.title,
@@ -1079,7 +1083,8 @@ async function runTurn(threadId, prompt) {
     // the thread's text. ChatGPT when he sent it with a ChatGPT button (Florian's yes,
     // 01-12-2026), or when Auto picks a ChatGPT tier.
     const ask = filing ? `${FILING_PROMPT}\n\n${prompt}` : prompt;
-    const sessionOf = (p) => ((thread.sessionProvider || 'claude') === p && (thread.sessionWithVault ?? true) === usingVault ? thread.sessionId || undefined : undefined);
+    const sessionOf = (p) => ((thread.sessionProvider || 'claude') === p && (thread.sessionWithVault ?? true) === usingVault
+      && (thread.sessionVault || '') === sessionVault ? thread.sessionId || undefined : undefined);
     const turnOn = async (p) => {
       turnProvider = p;
       base.effort = p === 'claude' && !['low', 'medium', 'high'].includes(tier.effort) ? 'high' : tier.effort;
@@ -1190,7 +1195,7 @@ async function runTurn(threadId, prompt) {
     const queued = latest?.queued || [];
     const didWork = run.didWork;
     const clean = latest && !limited && !result.aborted && !result.error && !run.carryOn;
-    const autoGoAhead = config.autoRetry?.goAhead ?? brain.vaultEnabled();
+    const autoGoAhead = config.autoRetry?.goAhead ?? brain.vaultWritable();
     let verdict = null;
     if (clean && (queued.length || (autoGoAhead && didWork && !latest.doneAfter && latest.kind !== 'card'))) {
       activity('The supervisor looks at the reply');
