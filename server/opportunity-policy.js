@@ -9,7 +9,7 @@ export const legacyOpportunity = {
   opportunities: {
     perRun: 3,
     maxProposals: 2,
-    reply: `Search Gmail for in:inbox, with up to 25 recent results and searches by project or contact for older mail. Include read and unread mail. Read the whole conversation before drafting and consult the relevant vault notes. Draft only when the latest message is incoming, remains in the inbox and calls for the user's answer. Skip notifications, newsletters, courtesy acknowledgements, conversations already handled in the app or elsewhere, threads with a Gmail draft and answers that need a decision first. Prioritize urgent and overdue replies that move current work.`,
+    reply: `Search Gmail for in:inbox, with up to 25 recent results and searches by project or contact for older mail. Include read and unread mail. Read the whole conversation before drafting. Draft only when the latest message is incoming, remains in the inbox and calls for the user's answer. Skip notifications, newsletters, courtesy acknowledgements, conversations already handled in the app or elsewhere, threads with a Gmail draft and answers that need a decision first. Prioritize urgent and overdue replies that move current work.`,
     proposals: `Propose a piece of work the assistant can do in a new thread, such as research, a draft, a timeline or preparation for a decision. Give it a title of at most seven words, a reason of at most fifteen words, and a brief of at most 50 words. Start the brief with a bold sentence naming the work followed by a "You get" bullet with the deliverable and an optional "From" bullet with the inputs. Avoid work already under way or previously declined.`,
   },
   opportunityRules: {

@@ -54,6 +54,8 @@ import { libraryCheckouts } from './plugin-libraries.js';
 import { VAULT_PLUGIN, legacyVault, vaultProfile } from './vault-context.js';
 import { OUTLINE_PLUGIN, initOutline, outline, selectOutline } from './brain-outline.js';
 import { GMAIL_PLUGIN, legacyGmail } from './gmail-policy.js';
+import { CALENDAR_PLUGIN, initCalendar, legacyCalendar } from './calendar-policy.js';
+import { OPPORTUNITIES_PLUGIN, OPPORTUNITY_RULES_PLUGIN, initOpportunities, legacyOpportunity } from './opportunity-policy.js';
 
 const config = loadConfig();
 let plugins;
@@ -84,6 +86,28 @@ google.initGoogle(config, () => {
   if (saved) return saved.enabled ? plugins?.backend(GMAIL_PLUGIN)?.gmail || null : null;
   return config.fake || google.hasGmailGrant() ? legacyGmail : null;
 });
+initCalendar(() => {
+  const saved = getState().plugins[CALENDAR_PLUGIN];
+  if (saved) return plugins?.backend(CALENDAR_PLUGIN)?.calendar;
+  return config.fake || google.hasCalendarGrant() ? legacyCalendar : null;
+});
+initOpportunities(() => {
+  const saved = getState().plugins;
+  const shared = saved[OPPORTUNITIES_PLUGIN];
+  const compatible = brain.vaultWritable() && brain.brainStatus().ready;
+  const opportunities = shared ? plugins?.backend(OPPORTUNITIES_PLUGIN)?.opportunities
+    : compatible ? legacyOpportunity.opportunities : null;
+  if (!opportunities) return null;
+  const personal = saved[OPPORTUNITY_RULES_PLUGIN];
+  const opportunityRules = !compatible ? null : personal ? plugins?.backend(OPPORTUNITY_RULES_PLUGIN)?.opportunityRules
+    : legacyOpportunityEligible(shared) ? legacyOpportunity.opportunityRules : null;
+  return { opportunities, opportunityRules };
+});
+
+// Keep the personal fallback through a staggered library update on an existing Brain.
+function legacyOpportunityEligible(shared) {
+  return !shared || shared.enabled === true && shared.data?.legacyBrain === true;
+}
 initReads(config);
 speech.initSpeech(config);
 queue.initQueue(config);
@@ -429,12 +453,14 @@ async function syncVault({ warm = true } = {}) {
   });
   if (result === 'busy') vaultRetry = setTimeout(() => syncVault().catch(error => log(`vault: ${error.message}`)), 1000).unref();
   if (result === 'changed' && warm) void refreshVault();
+  await syncOpportunities();
 }
 
 async function refreshVault() {
   await brain.ensureClone();
   await brain.refresh({ force: true });
   store.events.emit('brain', extraction.extractionStatus());
+  store.events.emit('cards', cards.cardsStatus());
   await recountStats().catch(() => {});
 }
 
@@ -464,6 +490,34 @@ async function syncGmail() {
   store.events.emit('connections', {});
 }
 
+async function syncCalendar() {
+  const saved = getState().plugins;
+  const installed = plugins.catalog().entries.some(entry => entry.id === CALENDAR_PLUGIN);
+  if (installed && google.hasCalendarGrant() && !Object.hasOwn(saved, CALENDAR_PLUGIN)) {
+    setState({ plugins: { ...saved, [CALENDAR_PLUGIN]: { enabled: true } } });
+  }
+  await plugins.prepareBackend(CALENDAR_PLUGIN);
+  store.events.emit('connections', {});
+}
+
+async function syncOpportunities() {
+  const saved = getState().plugins;
+  const next = { ...saved };
+  if (brain.vaultWritable()) {
+    const installed = id => plugins.catalog().entries.some(entry => entry.id === id);
+    if (installed(OPPORTUNITIES_PLUGIN) && !Object.hasOwn(saved, OPPORTUNITIES_PLUGIN)) {
+      next[OPPORTUNITIES_PLUGIN] = { enabled: true, data: { legacyBrain: true } };
+    }
+    if (installed(OPPORTUNITY_RULES_PLUGIN) && !Object.hasOwn(saved, OPPORTUNITY_RULES_PLUGIN)
+      && legacyOpportunityEligible(next[OPPORTUNITIES_PLUGIN])) {
+      next[OPPORTUNITY_RULES_PLUGIN] = { enabled: true };
+    }
+  }
+  if (Object.keys(next).length !== Object.keys(saved).length) setState({ plugins: next });
+  await Promise.all([plugins.prepareBackend(OPPORTUNITIES_PLUGIN), plugins.prepareBackend(OPPORTUNITY_RULES_PLUGIN)]);
+  store.events.emit('cards', cards.cardsStatus());
+}
+
 plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'plugins'), log, {
   checkout: libraryCheckouts(path.join(DATA_DIR, 'plugin-checkouts')),
   changed: async (catalog) => {
@@ -471,6 +525,7 @@ plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'p
     await syncOutline();
     await syncFiling();
     await syncGmail();
+    await syncCalendar();
     store.events.emit('plugin-catalog', catalog);
     if (!link.isRemote()) void refreshCompanions();
   },
@@ -479,6 +534,8 @@ plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'p
     if (id === extraction.FILING_PLUGIN) return syncFiling();
     if (id === OUTLINE_PLUGIN) return syncOutline();
     if (id === GMAIL_PLUGIN) return syncGmail();
+    if (id === CALENDAR_PLUGIN) return syncCalendar();
+    if (id === OPPORTUNITIES_PLUGIN || id === OPPORTUNITY_RULES_PLUGIN) return syncOpportunities();
   },
 });
 datasync.onReload(plugins.reconcile);
@@ -652,6 +709,9 @@ app.get('/api/connections', (req, res) => res.json(connections(req)));
 app.get('/auth/google', (req, res) => {
   const status = google.googleStatus();
   if (status.sharingError) return res.status(409).type('text').send(status.sharingError);
+  if (!status.gmailEnabled && !status.calendarEnabled) {
+    return res.status(409).type('text').send('Enable Calendar or Gmail in Settings → Plugins before connecting Google.');
+  }
   if (!status.configured) return res.status(400).send('Add your Google client id and secret to config.json first. See docs/google.md.');
   // The token exchange belongs to this process, but the browser must return through
   // its controller. Use the configured browser address, never a forwarded URL header.
@@ -662,7 +722,8 @@ app.get('/auth/google', (req, res) => {
   if (!browser || !['http:', 'https:'].includes(browser.protocol) || browser.origin !== origin) {
     return res.status(400).send('Set google.bridgeOrigin to the browser’s app address in config.json. See docs/google.md.');
   }
-  res.redirect(google.authUrl(`${browser.origin}/auth/google/callback`));
+  try { res.redirect(google.authUrl(`${browser.origin}/auth/google/callback`)); }
+  catch (err) { res.status(409).type('text').send(err.message); }
 });
 
 app.get('/auth/google/callback', async (req, res) => {
@@ -1462,8 +1523,10 @@ app.post('/api/threads/:id/card', (req, res) => {
 });
 
 app.post('/api/cards/make', (req, res) => {
-  if (!brain.vaultWritable()) return res.status(409).json({ error: 'Opportunity cards need a writable vault.' });
-  if (!brain.brainStatus().ready) return res.status(409).json({ error: 'The brain is not cloned yet.' });
+  const { opportunities, chases } = cards.cardsStatus();
+  if (!(opportunities && getState().seekOpportunities) && !chases) {
+    return res.status(409).json({ error: 'No opportunity or chase workflow is available. Check Settings → Plugins and General.' });
+  }
   cards.makeCards().catch(() => {});
   res.json(cards.cardsStatus());
 });
@@ -1562,7 +1625,7 @@ runner.watchLeftOver(link.mayRunBackground);
 // The last line of what Claude runs in the background, for the thread's status line.
 runner.watchBackground();
 days.initDays(config, { mayRun: link.mayRunBackground, notesChanged: () => store.events.emit('brain', extraction.extractionStatus()) });
-events.initEvents({ mayRunHere: link.mayRunBackground, mailConnected: () => config.fake || google.googleConnected() });
+events.initEvents({ mayRunHere: link.mayRunBackground, mailConnected: () => config.fake ? google.gmailEnabled() : google.gmailConnected() });
 // Threads from before the app named and sorted them by itself get their name, project and
 // type now, in the background.
 setTimeout(() => { if (link.mayRunBackground() && brain.brainStatus().ready) runner.backfillSignatures().catch(() => {}); }, 20_000).unref?.();
