@@ -4,6 +4,7 @@
 import { renderMarkdown, highlightPlain } from '/markdown.js';
 import { renderDiff } from '/diff.js';
 import { parseMail, serializeMail } from '/mail.js';
+import { createPluginHost } from '/plugins.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -55,7 +56,6 @@ let armedDeferTimer = 0;
 // in this browser hides them before the page has loaded.
 const PARTS = [
   { group: 'Top bar', key: 'focus', label: 'Focus switch (Catch-up / Focus)', sel: '#focus-toggle' },
-  { group: 'Top bar', key: 'pomodoro', label: 'Pomodoro timer', sel: '#pomodoro' },
   { group: 'Top bar', key: 'reports', label: 'Daily reports', sel: '#open-reports' },
   { group: 'Top bar', key: 'computer', label: 'Which computer works (Laptop / Pi)', sel: '.laptop-wrap' },
   { group: 'Top bar', key: 'usage', label: 'Plan usage', sel: '#usage' },
@@ -127,7 +127,7 @@ applyParts();
 // The rows of buttons whose order is his. [key, name in the settings, where it is on the page].
 const ROWS = {
   topbar: { label: 'Top bar', box: '.topbar', items: [
-    ['inbox', 'Inbox', '#open-inbox'], ['gap', '↔ gap', '.top-space'], ['focus', 'Focus', '.focus-wrap'], ['pomodoro', 'Pomodoro', '#pomodoro'], ['reports', 'Reports', '#open-reports'],
+    ['inbox', 'Inbox', '#open-inbox'], ['gap', '↔ gap', '.top-space'], ['focus', 'Focus', '.focus-wrap'], ['reports', 'Reports', '#open-reports'],
     ['computer', 'Laptop / Pi', '.laptop-wrap'], ['usage', 'Usage', '#usage'], ['videokit', 'Video Kit', '#videokit-link'], ['codekit', 'Code Kit', '#codekit-link'], ['talk', 'Talk', '#talk-link'],
     ['search', 'Search', '#open-search'], ['settings', 'Settings', '#open-settings']] },
   composer: { label: 'Reply box', box: '.composer-foot', items: [
@@ -3229,6 +3229,7 @@ function openSettings(tab = S.settingsTab) {
   if (tab === 'keys') return fillKeys(els.settingsBody);
   if (tab === 'stats') return fillStats(els.settingsBody, token);
   if (tab === 'layout') return fillLayout(els.settingsBody);
+  if (tab === 'plugins') return fillPlugins(els.settingsBody);
   if (tab === 'system') return fillSystem(els.settingsBody, token);
   return fillConnections(els.settingsBody, token);
 }
@@ -4007,7 +4008,7 @@ function paletteCommands() {
     { title: 'Show or hide the inbox', hint: keyHint('inbox'), run: () => setRail(!els.app.classList.contains('rail-open')) },
     { title: 'Layout: pick on the page what to hide', run: () => startArranging() },
     settingsTab('general', 'General (look, quick select default, sleep time)'), settingsTab('layout', 'Layout (what shows, button order, your own buttons)'), settingsTab('keys', 'Shortcuts'),
-    settingsTab('queue', 'Queue'), settingsTab('connections', 'Connections'), settingsTab('stats', 'Stats'), settingsTab('system', 'System'),
+    settingsTab('queue', 'Queue'), settingsTab('plugins', 'Plugins'), settingsTab('connections', 'Connections'), settingsTab('stats', 'Stats'), settingsTab('system', 'System'),
     { title: 'Talk to the host', run: () => { location.href = '/walk'; } },
   ].filter(Boolean);
 }
@@ -4185,144 +4186,6 @@ function checkSleep() {
 setInterval(checkSleep, 30 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSleep(); });
 
-// ---------- the pomodoro timer ----------
-//
-// Florian, 01-12-2026: after 25 minutes the app is covered like at sleep time, and he
-// starts the break himself: 5 minutes, an hour after every fourth pomodoro. The break
-// covers the app too; when it is over he starts the next pomodoro, or stops. The app's
-// state holds it, so laptop, Pi and phone show the same timer.
-
-const POMO_EVERY = 4;
-const pomoScreen = h('div', { class: 'sleep pomo', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Pomodoro' });
-document.body.append(pomoScreen);
-let pomoKey = '';
-let pomoLeft = null; // the countdown on the break screen
-let pomoArmed = 0; // the top-bar button was clicked once to stop
-const pomoNow = () => S.settings?.pomodoro || { phase: 'off', until: 0, count: 0 };
-const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-// What the timer is at: off, work (running), due (25 minutes up), break, over (break up).
-function pomoStage(p = pomoNow(), now = Date.now()) {
-  if (p.phase === 'work') return now < p.until ? 'work' : 'due';
-  if (p.phase === 'break') return now < p.until ? 'break' : 'over';
-  return 'off';
-}
-async function pomodoro(action) {
-  try {
-    S.settings = { ...S.settings, ...(await api('PUT', '/api/settings', { pomodoro: action })) };
-  } catch (err) { toast(err.message); }
-  checkPomodoro();
-}
-function renderPomoButton(stage, p) {
-  const b = document.getElementById('pomodoro');
-  if (!b) return;
-  const n = (p.count % POMO_EVERY) + 1;
-  b.classList.toggle('is-on', stage !== 'off');
-  b.classList.toggle('is-armed', Boolean(pomoArmed));
-  b.title = stage === 'off' ? 'Start a pomodoro: 25 minutes, then the app closes until you take the break.'
-    : pomoArmed ? 'Click again to stop the pomodoros.'
-      : `Pomodoro ${n} of ${POMO_EVERY}, until ${clock(p.until)}. Click twice to stop.`;
-  const label = stage === 'off' ? 'Pomodoro' : pomoArmed ? 'Stop?' : stage === 'work' ? `${Math.max(1, Math.ceil((p.until - Date.now()) / 60_000))} min` : 'Break';
-  if (b.dataset.label === label) return;
-  b.dataset.label = label;
-  b.replaceChildren(svg('<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="7"/><path d="M12 6.5V4M9.5 4.5h5M12 13.5V10"/></svg>'),
-    h('span', { class: 'top-label' }, label));
-}
-document.getElementById('pomodoro')?.addEventListener('click', () => {
-  if (pomoStage() === 'off') { pomodoro('start'); return; }
-  if (pomoArmed && Date.now() - pomoArmed < 4000) { pomoArmed = 0; pomodoro('stop'); toast('Pomodoros stopped.'); return; }
-  pomoArmed = Date.now();
-  setTimeout(() => { if (pomoArmed && Date.now() - pomoArmed >= 4000) { pomoArmed = 0; checkPomodoro(); } }, 4100);
-  checkPomodoro();
-});
-
-// The chime when the 25 minutes or a break are up. It is laid into the audio clock ahead of
-// time, because a tab in the background runs its timers late (up to a minute) but plays
-// sound on time. Browsers allow sound only after a click on the page, so the first click
-// anywhere wakes the audio; the chime rings on every device he has clicked in since it opened.
-let pomoAudio = null;
-let pomoChime = { at: 0, nodes: [] };
-function pomoAudioOn() {
-  try {
-    pomoAudio ||= new (window.AudioContext || window.webkitAudioContext)();
-    if (pomoAudio.state === 'suspended') pomoAudio.resume().catch(() => {});
-  } catch { pomoAudio = null; }
-}
-document.addEventListener('pointerdown', pomoAudioOn, { capture: true });
-document.addEventListener('keydown', pomoAudioOn, { capture: true });
-// Three soft bell tones, starting at `at` (ms since 1970), or none for 0.
-function scheduleChime(at) {
-  if (pomoChime.at === at) return;
-  // A chime still to come is taken back (stopped, or started again); one already ringing
-  // plays out, since the screen comes up the moment it starts.
-  if (pomoChime.at > Date.now()) for (const n of pomoChime.nodes) { try { n.stop(); } catch { /* already done */ } }
-  pomoChime = { at, nodes: [] };
-  if (!at) return;
-  // No sound allowed yet: try again on the next tick, once he has clicked.
-  if (!pomoAudio || pomoAudio.state !== 'running') { pomoChime.at = 0; return; }
-  if (at <= Date.now()) return; // already up: the screen says so
-  const start = pomoAudio.currentTime + Math.max(0, (at - Date.now()) / 1000);
-  [[660, 0], [880, 0.35], [990, 0.7]].forEach(([freq, delay]) => {
-    const osc = pomoAudio.createOscillator();
-    const gain = pomoAudio.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = freq;
-    const t = start + delay;
-    gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
-    osc.connect(gain).connect(pomoAudio.destination);
-    osc.start(t);
-    osc.stop(t + 1.7);
-    pomoChime.nodes.push(osc);
-  });
-}
-
-function checkPomodoro() {
-  const p = pomoNow();
-  const stage = pomoStage(p);
-  renderPomoButton(stage, p);
-  // A running pomodoro or break has its chime waiting; anything else has none.
-  scheduleChime(stage === 'work' || stage === 'break' ? p.until : 0);
-  // The sleep screen comes first; the pomodoro waits behind it.
-  const show = ['due', 'break', 'over'].includes(stage) && sleepScreen.hidden;
-  if (!show) {
-    if (!pomoScreen.hidden) { pomoScreen.hidden = true; document.body.classList.remove('is-pomo'); }
-    pomoKey = '';
-    return;
-  }
-  const key = `${stage}:${p.until}`;
-  if (key !== pomoKey) {
-    pomoKey = key;
-    const done = p.count + 1; // the one just finished, while due
-    const long = done % POMO_EVERY === 0;
-    const stop = h('button', { class: 'btn btn-quiet sleep-pass', type: 'button', onclick: () => pomodoro('stop') }, 'Stop pomodoros');
-    pomoLeft = null;
-    let body;
-    if (stage === 'due') {
-      body = [h('h1', { class: 'sleep-title' }, `Pomodoro ${((done - 1) % POMO_EVERY) + 1} done.`),
-        h('p', { class: 'sleep-text' }, long ? `That was the fourth. Take an hour: everything here keeps.` : `Five minutes away from the screen. ${POMO_EVERY - (done % POMO_EVERY)} to go until the long break.`),
-        h('button', { class: 'btn pomo-go', type: 'button', onclick: () => pomodoro('break') }, long ? 'Start the 1-hour break' : 'Start the 5-minute break'), stop];
-    } else if (stage === 'break') {
-      pomoLeft = h('div', { class: 'pomo-left' }, mmss(p.until - Date.now()));
-      body = [h('h1', { class: 'sleep-title' }, p.long ? 'Long break.' : 'Break.'), pomoLeft,
-        h('p', { class: 'sleep-text' }, `Back at ${clock(p.until)}.`), stop];
-    } else {
-      const next = (p.count % POMO_EVERY) + 1;
-      body = [h('h1', { class: 'sleep-title' }, 'Break over.'),
-        h('p', { class: 'sleep-text' }, `Pomodoro ${next} of ${POMO_EVERY} is next: 25 minutes.`),
-        h('button', { class: 'btn pomo-go', type: 'button', onclick: () => pomodoro('start') }, `Start pomodoro ${next}`), stop];
-    }
-    pomoScreen.replaceChildren(h('div', { class: 'sleep-inner' }, h('div', { class: 'pomo-mark', 'aria-hidden': 'true' }), ...body));
-  }
-  if (pomoLeft) pomoLeft.textContent = mmss(p.until - Date.now());
-  if (pomoScreen.hidden) {
-    pomoScreen.hidden = false;
-    document.body.classList.add('is-pomo');
-    try { closePickers(); } catch { /* nothing open yet */ }
-    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
-  }
-}
-setInterval(checkPomodoro, 1000);
 
 // ---------- the status line: which computer, and whether the laptop can sleep ----------
 //
@@ -5374,7 +5237,7 @@ function connect(started = false) {
   on('state', (s) => {
     const arranged = JSON.stringify([S.settings.order, S.settings.keys, S.settings.replies]);
     S.settings = { ...S.settings, ...s };
-    applyParts(); applyCustom(); renderSettings(); renderFocus(); renderRail(); renderTree(); checkSleep(); checkPomodoro();
+    applyParts(); applyCustom(); renderSettings(); renderFocus(); renderRail(); renderTree(); checkSleep(); refreshPlugins();
     // Arranged on another device: the thread's header follows (unless he is naming the thread).
     if (arranged !== JSON.stringify([s.order, s.keys, s.replies]) && !document.activeElement?.classList.contains('thread-title')) renderHead();
   });
@@ -5444,10 +5307,11 @@ async function load() {
   S.config = state.config;
   S.connections = state.connections;
   S.settings = state.settings;
+  setPluginCatalog(state.plugins);
   applyParts();
   applyCustom();
   checkSleep();
-  checkPomodoro();
+  refreshPlugins();
   navigator.clearAppBadge?.().catch(() => {}); // the old count, from before it was taken off
   S.queue = state.queue;
   S.cards = state.cards;
@@ -5481,6 +5345,68 @@ function loadKitLinks() {
       else a.removeAttribute('href');
       a.hidden = !v?.url;
     }).catch(() => {});
+  }
+}
+
+const coreTopbar = [...ROWS.topbar.items];
+const coreParts = [...PARTS];
+let pluginCatalog = { entries: [], errors: [] };
+function setPluginCatalog(catalog) {
+  pluginCatalog = catalog || { entries: [], errors: [] };
+  ROWS.topbar.items = [...coreTopbar];
+  PARTS.splice(0, PARTS.length, ...coreParts);
+  for (const { toolbar } of pluginCatalog.entries) {
+    if (!toolbar || ROWS.topbar.items.some(([id]) => id === toolbar.id)) continue;
+    const id = toolbar.id;
+    const selector = `#${id}`;
+    const after = ROWS.topbar.items.findIndex(([key]) => key === toolbar.after);
+    ROWS.topbar.items.splice(after < 0 ? ROWS.topbar.items.length : after + 1, 0, [id, toolbar.label, selector]);
+    PARTS.push({ group: 'Top bar', key: id, label: toolbar.label, sel: selector });
+  }
+}
+
+const savedPlugin = (id) => Object.hasOwn(S.settings.plugins || {}, id) ? S.settings.plugins[id] : undefined;
+async function changePlugin(id, patch) {
+  const previous = savedPlugin(id);
+  const { plugin } = await api('PUT', `/api/plugins/${id}`, patch);
+  // A state event may already have applied this response or a more recent change.
+  if (savedPlugin(id) === previous) {
+    S.settings.plugins = { ...S.settings.plugins, [id]: plugin };
+    refreshPlugins();
+  }
+}
+
+const pluginHost = createPluginHost({
+  context: { h, svg, clock, toast, closePickers, canCover: () => sleepScreen.hidden, arrangeToolbar: applyOrder },
+  request: changePlugin,
+  reportError: (error) => toast(error.message),
+});
+
+function refreshPlugins() {
+  pluginHost.refresh(pluginCatalog.entries, S.settings.plugins);
+  if (els.settings.open && S.settingsTab === 'plugins') {
+    for (const toggle of els.settingsBody.querySelectorAll('[data-plugin-id]')) {
+      toggle.checked = savedPlugin(toggle.dataset.pluginId)?.enabled === true;
+    }
+  }
+}
+
+function fillPlugins(body) {
+  for (const error of pluginCatalog.errors) body.append(h('p', { class: 'panel-note' }, error));
+  if (!pluginCatalog.entries.length) body.append(h('p', { class: 'panel-note' }, 'No plugins installed.'));
+  for (const { id, name, description } of pluginCatalog.entries) {
+    const toggle = h('input', { type: 'checkbox', 'data-plugin-id': id, checked: savedPlugin(id)?.enabled === true });
+    toggle.addEventListener('change', async () => {
+      toggle.disabled = true;
+      try { await changePlugin(id, { enabled: toggle.checked }); }
+      catch (error) { toast(error.message); }
+      finally {
+        toggle.checked = savedPlugin(id)?.enabled === true;
+        toggle.disabled = false;
+      }
+    });
+    body.append(h('h3', { class: 'window-head' }, h('label', { class: 'check' }, toggle, name)));
+    if (description) body.append(h('p', { class: 'panel-note' }, description));
   }
 }
 
