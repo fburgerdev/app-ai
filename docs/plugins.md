@@ -20,11 +20,17 @@ The controls in **Settings → Plugins** take over from the old Kit switches in 
 
 ## Vault context
 
-Update the shared library and turn on **Vault context**. Enter a GitHub repository, its branch and the Markdown paths to include in each thread. The settings and switch follow handover. Private vaults need Git access on each device. A vault connected this way supplies context and note links. Update brain and GTD filing still use the existing Brain connection.
+Update the shared library and turn on **Vault context**. Enter a GitHub repository, its branch and the Markdown paths to include in each thread. The settings and switch follow handover. Private vaults need Git access on each device. A vault connected this way supplies context and note links.
 
-If you already use Brain, app-ai keeps the current connection and adopts it when the plugin is installed. Leave the repository field blank or enter your existing repository and branch to keep using each device's existing checkout, including the Brain view and Update brain. If an older installation omitted the repo settings, app-ai recovers the remotes from the existing Brain and app data checkouts. Explicit empty repo settings still turn those connections off.
+If you already use Brain, app-ai keeps the current connection and adopts it when the plugin is installed. Leave the repository field blank or enter your existing repository and branch to keep using each device's existing checkout and the Brain view. If an older installation omitted the repo settings, app-ai recovers the remotes from the existing Brain and app data checkouts. Explicit empty repo settings still turn those connections off.
 
 Turning the plugin off keeps its settings. Changes apply when the inbox is idle so a running turn or Brain update keeps its vault until it finishes.
+
+## Brain filing
+
+Install your personal library and turn on **Brain filing** to use **Update brain**, **Update Gmail**, and wake or defer Next Actions. The switch follows handover. The existing vault, update history, and filing progress stay in place. The Brain view remains available while filing is off.
+
+The plugin runs the filing and note shortening steps and supplies the action rules and instructions for answering the update's questions. The host collects the inputs, controls writes and exports, and maintains progress across restarts and handover. The workflow requires the existing writable Brain connection. A vault connected only for context stays read-only.
 
 ## Plugin files
 

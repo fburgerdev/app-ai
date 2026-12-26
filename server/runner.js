@@ -56,6 +56,8 @@ export function initRunner(cfg) {
 // so it hands the function over instead of being imported here).
 let rerunBrain = null;
 export const onRerunBrain = (fn) => { rerunBrain = fn; };
+let brainFilingPolicy = () => null;
+export const setBrainFilingPolicy = (fn) => { brainFilingPolicy = fn; };
 
 // What he wrote into a thread while something other than a turn worked on it (a brain
 // update running in its own thread) is answered once that is over.
@@ -1011,7 +1013,10 @@ async function runTurn(threadId, prompt) {
     const tier = await tierFor(threadId, prompt);
     run.tier = tier.name;
     store.updateThread(threadId, { lastTier: tier.name }, { quiet: true });
+    const updateThread = thread.filesItself && typeof thread.brainOnly === 'string';
+    const filingPolicy = updateThread ? brainFilingPolicy() : null;
     if (thread.filesItself) {
+      if (updateThread && !filingPolicy) throw new Error('Enable Brain filing in Settings → Plugins to answer this update.');
       if (!usingVault || !brain.vaultWritable()) throw new Error('The filing thread needs a ready writable vault.');
       filing = await beginFiling(threadId, thread, activity);
     }
@@ -1019,7 +1024,7 @@ async function runTurn(threadId, prompt) {
     const instructions = threadInstructions(store.getThread(threadId), usingVault);
     const base = {
       cwd: usingVault && brain.vaultWritable() ? brain.brainDir() : workDir,
-      systemAppend: thread.filesItself ? `${instructions}\n\n${FILING_SYSTEM}`
+      systemAppend: thread.filesItself ? `${instructions}\n\n${filingPolicy?.followUpSystem || FILING_SYSTEM}`
         : stack.isPart(thread) ? `${instructions}\n\n${readPrompt(thread.kind === stack.MERGE ? 'stack-merge.md' : 'stack-task.md', { lead: thread.lead || '', branch: thread.stackBase || thread.repoBranch || '', repo: thread.repo || '' })}`
           : instructions,
       repoDir,
@@ -1082,7 +1087,7 @@ async function runTurn(threadId, prompt) {
     // session belongs to the AI that made it, and on the other one the turn starts from
     // the thread's text. ChatGPT when he sent it with a ChatGPT button (Florian's yes,
     // 01-12-2026), or when Auto picks a ChatGPT tier.
-    const ask = filing ? `${FILING_PROMPT}\n\n${prompt}` : prompt;
+    const ask = filing ? `${filingPolicy?.followUpPrompt || FILING_PROMPT}\n\n${prompt}` : prompt;
     const sessionOf = (p) => ((thread.sessionProvider || 'claude') === p && (thread.sessionWithVault ?? true) === usingVault
       && (thread.sessionVault || '') === sessionVault ? thread.sessionId || undefined : undefined);
     const turnOn = async (p) => {

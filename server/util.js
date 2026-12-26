@@ -50,7 +50,10 @@ export function todayLine() {
 }
 
 export function readPrompt(name, values = {}) {
-  let text = fs.readFileSync(path.join(ROOT, 'prompts', name), 'utf8');
+  return renderPrompt(fs.readFileSync(path.join(ROOT, 'prompts', name), 'utf8'), values);
+}
+
+export function renderPrompt(text, values) {
   if (text.includes('Agent/')) text = text.replaceAll('Agent/', vaultRulesFolder() + '/');
   for (const [key, value] of Object.entries(values)) {
     text = text.split(`{{${key}}}`).join(value);

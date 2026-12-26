@@ -29,6 +29,7 @@ function file(dir, name) {
 
 export function mountPlugins(app, root, log, { checkout, changed = () => {}, settingsChanged = () => {} } = {}) {
   const plugins = new Map();
+  const backends = new Map();
   let catalog;
   let chain = Promise.resolve();
   const serial = (fn) => {
@@ -164,5 +165,16 @@ export function mountPlugins(app, root, log, { checkout, changed = () => {}, set
       res.status(500).json({ error: 'Plugin could not complete the request' });
     }
   });
-  return { catalog: () => catalog, reconcile: () => serial(reconcile) };
+  const enabledServer = (id) => pluginState(id).enabled === true ? plugins.get(id)?.server : null;
+  return {
+    catalog: () => catalog,
+    reconcile: () => serial(reconcile),
+    backend: (id) => backends.get(enabledServer(id)),
+    async prepareBackend(id) {
+      const server = enabledServer(id);
+      if (!server || backends.has(server)) return;
+      try { backends.set(server, await import(pathToFileURL(server).href)); }
+      catch (error) { log(id + ': ' + error.message); }
+    },
+  };
 }
