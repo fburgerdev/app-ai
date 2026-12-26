@@ -40,9 +40,23 @@ The Next Actions and Someday labels are generated in English, with up to four wo
 
 ## Gmail
 
-Update the shared library to get **Gmail**. Turn it on and connect Google under **Settings → Connections**. An existing Gmail sign-in adopts the plugin automatically. Turning the plugin off leaves Calendar connected and keeps the sign-in for later.
+Update the shared library to get **Gmail**. Turn it on and connect Google under **Settings → Connections**. An existing Gmail grant adopts the plugin automatically. Gmail and Calendar have separate switches and permissions. Connections shows which service needs access, and turning either plugin off preserves the saved sign-in and the other service's access.
 
 With **Brain filing** and Gmail enabled and connected, use **Include Gmail in Brain updates** to choose whether regular updates should import new mail. That preference follows handover. **Update Gmail** can still file mail by itself. A Brain update that skips Gmail leaves the mailbox's filing progress in place.
+
+## Calendar
+
+In **Settings → Plugins**, add or update `fburgerdev/app-ai-plugins-shared`, then enable **Calendar**. Under **Settings → Connections**, connect Google to grant Calendar access. Calendar works with or without a vault and can use Gmail conversation history when Gmail is connected.
+
+Existing Calendar grants use the built-in workflow until the library offers Calendar. The first discovery adopts the existing grant automatically. A saved off switch takes precedence. The Calendar package supplies the preparation, briefing and debrief instructions and event timing. The app preserves event threads and discovery history when the plugin is switched off. Re-enable it to resume preparation.
+
+## Opportunities
+
+Add or update the shared library and turn on **Opportunities**. It offers editable work proposals based on your inbox context and drafts replies when Gmail is connected. It works without a vault. Edit, accept, decline or open a card as a chat from the inbox. Sending remains a separate action.
+
+Update the personal library to add **Opportunity rules**. Enable it alongside **Opportunities** with the existing writable Brain connection to use the vault's outreach, reply and Waiting For rules. On existing Brain installations, the built-in workflow stays available until the packages arrive, and first discovery adopts them while respecting saved switches. You can update the app before updating either library.
+
+**Settings → General → Look for opportunities** pauses reply drafts, proposals and outreach. Due chases remain available when the personal workflow is active. Turning off the **Opportunities** plugin pauses both kinds of cards. Calendar preparation continues independently.
 
 ## Plugin files
 

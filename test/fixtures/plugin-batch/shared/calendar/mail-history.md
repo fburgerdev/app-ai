@@ -1,0 +1,1 @@
+If you find a matching conversation, give the user the messages as written in the artifact "{{filename}}". Put its Gmail link (format: {{link}}) at the top. List the messages oldest first with date, sender and recipients, and leave out earlier messages quoted in replies. Refer to the conversation in the briefing. If none is found, say so briefly.

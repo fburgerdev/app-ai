@@ -1,0 +1,6 @@
+{
+  "id": "opportunity-rules",
+  "name": "Opportunity rules",
+  "apiVersion": 1,
+  "description": "Adds Florian’s vault-based opportunity priorities, outreach and Waiting For chases to Opportunities."
+}

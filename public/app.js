@@ -599,11 +599,11 @@ function queueLists() {
     note ? h('p', { class: 'group-note' }, note) : null,
     laterLine,
     ...(ready.length ? withDeepLabels(ready) : [h('p', { class: 'group-empty' }, busy.length ? 'Nothing yet. The assistant is still working.' : 'Nothing is waiting.')]),
-    hasWritableVault() ? h('p', { class: 'group-foot' }, S.cards.running
-      ? h('span', { class: 'looking' }, h('span', { class: 'pulse' }), 'Looking for opportunities')
+    (S.settings.seekOpportunities !== false ? S.cards.opportunities : S.cards.chases) ? h('p', { class: 'group-foot' }, S.cards.running
+      ? h('span', { class: 'looking' }, h('span', { class: 'pulse' }), S.cards.calendarOnly ? 'Checking the calendar' : 'Looking for opportunities')
       : h('button', { class: 'link', type: 'button', onclick: () => api('POST', '/api/cards/make', {}).catch((e) => toast(e.message)) }, 'Look for opportunities')) : null,
   ], null, 'queue'));
-  if (S.settings.seekOpportunities === false) {
+  if (S.settings.seekOpportunities === false && !S.cards.calendarOnly) {
     const label = parts.at(-1).querySelector('.group-foot > :first-child')?.lastChild;
     if (label) label.textContent = S.cards.running ? 'Checking for chases' : 'Check for chases';
   }
@@ -3375,11 +3375,14 @@ function fillGeneral(body) {
       input.disabled = false;
     }
   } });
-  body.append(...lookFields(), ...tierFields(), ...backgroundFields(),
+  body.append(...lookFields(), ...tierFields(), ...backgroundFields());
+  if (S.cards.opportunities) body.append(
     h('h3', { class: 'window-head' }, 'Opportunity cards'),
     h('label', { class: 'check' }, opportunities, ' Look for opportunities'),
-    h('p', { class: 'panel-note' }, 'Finds inbox replies, outreach and proposals. Chases and calendar preparation run independently.'),
-    ...sleepFields());
+    h('p', { class: 'panel-note' }, S.cards.chases
+      ? 'Finds inbox replies, outreach and proposals. Due chases and calendar preparation run independently of this switch.'
+      : 'Finds inbox replies and work proposals. Calendar preparation runs independently of this switch.'));
+  body.append(...sleepFields());
 }
 
 // The AI used when automatic work starts.
@@ -3645,16 +3648,22 @@ async function fillConnections(body, token) {
   const note = connNote;
 
   const g = c.google;
+  const enabled = [g.gmailEnabled && 'Gmail', g.calendarEnabled && 'Calendar'].filter(Boolean).join(' and ');
+  const access = (name, enabled, connected) => note(`${name} is ${connected ? 'connected' : enabled ? 'awaiting access' : 'off'}.`);
+  const needsAccess = g.gmailEnabled && (!g.gmailConnected || !g.canArchive) || g.calendarEnabled && !g.calendarConnected;
   const ageSetup = g.needsAgeKey ? note('Set the same age identity in secretsKey on both instances to share the sign-in.') : null;
   if (g.sharingError) {
     body.append(block('Gmail and Calendar', { bad: true, text: 'shared sign-in unavailable' }, note(g.sharingError)));
   } else if (g.connected) {
-    body.append(block('Gmail and Calendar', { on: true, text: 'connected' },
-      note(`Signed in${g.email ? ` as ${g.email}` : ''}. Calendar is connected. ${g.gmailConnected ? 'Gmail can be searched and read. Use the buttons on a draft to put it in Gmail or send it.' : g.gmailEnabled ? 'Connect Google again to grant Gmail access.' : 'Enable Gmail under Plugins to use it here.'}`),
+    const connected = g.gmailConnected || g.calendarConnected;
+    body.append(block('Gmail and Calendar', { on: connected, text: connected ? 'connected' : 'sign-in saved' },
+      note(`Signed in${g.email ? ` as ${g.email}` : ''}.`),
+      access('Gmail', g.gmailEnabled, g.gmailConnected),
+      access('Calendar', g.calendarEnabled, g.calendarConnected),
       g.shared ? note('This sign-in is shared between the laptop and hub.') : g.canShare ? note('This sign-in can move with the next handover.') : null,
       ageSetup,
       g.gmailConnected && !g.canArchive ? h('p', { class: 'panel-note is-error' }, 'Connect Google again to let Send archive a reply’s conversation in Gmail.') : null,
-      g.gmailEnabled && !g.canArchive ? h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google again') : null,
+      needsAccess ? h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google again') : null,
       h('button', { class: 'btn', type: 'button', onclick: async () => {
         try {
           await api('POST', '/api/google/disconnect', {});
@@ -3664,9 +3673,9 @@ async function fillConnections(body, token) {
       } }, 'Disconnect')));
   } else if (g.configured) {
     body.append(block('Gmail and Calendar', { text: 'not connected' },
-      note(g.gmailEnabled ? 'Sign in with Google to connect Calendar and Gmail.' : 'Sign in with Google to connect Calendar. Enable Gmail under Plugins to connect mail too.'),
+      note(enabled ? `Sign in with Google to connect ${enabled}.` : 'Enable Calendar or Gmail under Plugins to connect Google.'),
       ageSetup,
-      h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google')));
+      enabled ? h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google') : null));
   } else {
     body.append(block('Gmail and Calendar', { text: 'not set up' },
       note('This needs a Google client id and secret in config.json first. The steps are in docs/google.md in the app’s folder; they take about ten minutes, once.')));
@@ -4645,7 +4654,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
 // pinnedSection) and are not in the queue, unless he unpins one.
 
 const eventThreads = () => [...S.threads.values()].filter((t) => t.kind === 'event' && t.event);
-const comingEvents = () => eventThreads().filter((t) => t.hidden && t.event.showAt > Date.now()).sort((a, b) => a.event.start - b.event.start);
+const comingEvents = () => S.connections?.google?.calendarEnabled
+  ? eventThreads().filter((t) => t.hidden && !t.event.started).sort((a, b) => a.event.start - b.event.start)
+  : [];
 
 function eventWhen(e) {
   const d = new Date(e.start);
@@ -5387,11 +5398,19 @@ function connect(started = false) {
   });
   on('plugin-catalog', usePluginCatalog);
   on('queue', (q) => { S.queue = q; renderRail(); renderComposer(); });
-  on('cards', (c) => { const said = S.cards?.lastError; S.cards = c; renderRail(); if (c.lastError && c.lastError !== said) toast(`Looking for opportunities failed: ${c.lastError}`); });
+  on('cards', (c) => {
+    const changed = c.opportunities !== S.cards?.opportunities || c.chases !== S.cards?.chases;
+    const said = S.cards?.lastError;
+    S.cards = c;
+    renderRail();
+    if (changed && els.settings.open && S.settingsTab === 'general') openSettings('general');
+    if (c.lastError && c.lastError !== said) toast(`Card or event check failed: ${c.lastError}`);
+  });
   on('report', onReports);
   on('connections', async () => {
     try {
       S.connections = await api('GET', '/api/connections');
+      renderRail();
       if (S.current && S.threads.has(S.current)) refreshThread();
       if (els.settings.open && S.settingsTab === 'connections') openSettings('connections');
     } catch { /* reconnect refreshes the state */ }

@@ -57,8 +57,8 @@ Present in `server/runner.js`, `server/providers/`, `server/retry.js`, `server/s
 | Shared project documents | Optional | Keep the live working copy across threads on a project. Let a vault connection choose whether and where to mirror those files. Current mirroring uses `Work/<Project>/`. |
 | Read notes and instructions from a vault | Optional | Connect a Git repo of Markdown files. The app keeps a local copy, loads rules and relevant project notes into threads, and lets the user open notes beside the chat. Ordinary threads get read-only access. Configure the repo, branch, note paths and which files to load automatically. |
 | Update brain engine | Optional | Keep the manual run, per-thread water levels, transcript export, review questions and controlled commits. Let the vault profile supply the update rules, write targets and input sources. |
-| Project and task outline | Optional | Keep browsing notes, grouping threads, seeing actions below projects, and waking or deferring work. Offer a configurable mapping between the outline and vault records. |
-| Current GTD vault and filing policy | Personal | Keep Core and Horizons paths, project indexes, People statuses, Next Actions/Waiting For/Someday/Calendar, commit conventions, check-in prompts and the rules for when work is filed, woken or archived. |
+| Project and task outline | Optional | The host renders the outline and keeps the existing Brain checkout and caches. Brain outline supplies the layout and parsing policy for the connected vault. |
+| Current GTD vault and filing policy | Personal | The personal Brain outline package contains the GTD parsers and wake instructions. Brain filing supplies the update rules, write targets and filing conventions. |
 | Feedback capture and learning pools | Personal | Keep the current artifact categories, draft/sent pairs, thinking-session records, format pools and rules for when feedback becomes writing guidance. This is separate from the optional learned inbox ranking. |
 | Note length limits during Update brain | Personal | Keep the current project and area word limits and shortening rules in the vault profile. Update brain applies these rules itself. |
 | Night prune | Outside the personal setup | Retirement candidate. A timer triggers a dedicated vault clean-up that archives or removes outdated notes in batches, updates indexes, commits each batch, and collects unresolved questions for the morning. Its schedule is one possible use of generic scheduled tasks. |
@@ -71,15 +71,17 @@ Present in `server/store.js`, `server/workfiles.js`, `server/brain.js`, `server/
 | Feature | Category | For reuse |
 | --- | --- | --- |
 | Cards and decisions | Everyone | Keep editable cards, accept or decline, optional reasons, and the ability to open work as a thread. Let workflows define card sources and the actions each card offers. |
-| Opportunities, follow-ups and work proposals | Optional | Keep on-demand or scheduled generation, duplicate checks, feedback and user approval. Allow a workflow to choose its domains, sources, card mix, timing and actions. |
-| Current outreach and chases | Personal | Keep the campaign and contact scope, the current opportunity quota, chase rules based on Waiting For, and the personal mail and LinkedIn conventions. |
+| Opportunities, follow-ups and work proposals | Optional | The shared Opportunities package supplies the reply and work proposal policies. The host runs the jobs, checks duplicates and keeps editable drafts and decisions. A vault is optional. |
+| Current outreach and chases | Personal | The personal Opportunity rules package supplies outreach, Waiting For chases and vault-specific context. It has a separate switch and requires shared Opportunities with a writable Brain. |
 | Mail drafting and Gmail | Optional | Keep editable drafts and attachment handling, plus Gmail search, draft and send buttons after connection. Keep delivery behind the user's action and let them configure sender identities. |
 | Inbox import and suggested replies | Optional | Keep incremental mail import, reply suggestions and mail-triggered threads. Let a workflow define eligibility, priority, and which details go to memory or tasks. |
 | Current mail policy | Personal | Keep sender aliases, rules for relevant contacts and topics, Waiting For filing, writing rules and the criteria for a “Today” reply. |
-| Calendar connection and event threads | Optional | Keep calendar read/create, guest invitations on request, preparation, email history, reminders and debrief. Configure calendar selection, importance, timing and briefing instructions. |
+| Calendar connection and event threads | Optional | The shared Calendar package supplies Google scopes, tool selection, preparation and briefing policy, and event timing. The host manages the sign-in and stores events. Calendar discovery works without a vault or Opportunities. Gmail adds mail history when enabled and connected. |
 | Daily reports | Outside the personal setup | Keep available as a reusable, opt-in feature. Allow a user to pick sources, schedule, day boundary and what counts as a result. |
 
 Present in `server/cards.js`, `server/mail.js`, `server/google.js`, `server/events.js`, `server/mailhistory.js`, `server/days.js`, `prompts/cards.md`, `prompts/cards-calendar.md` and `prompts/day.md`.
+
+Install or update the shared and personal libraries under **Settings → Plugins** as described in [Plugins](plugins.md). Existing Google grants and writable Brain installations retain their compatibility workflows during the library update. The saved switches control each service after discovery. Calendar and Gmail share a sign-in, and Calendar preparation is independent of the Opportunities plugin and the general seeking switch.
 
 ## 5. Coding and companion apps
 
