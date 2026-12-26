@@ -461,6 +461,52 @@ test('cards: made in the background, edited in place, accepted or declined, neve
   assert.ok((await state()).threads.length >= threadsBefore);
 });
 
+test('opening a card as chat keeps the edited reply and records the handoff', async () => {
+  const { threads } = await state();
+  const card = threads.find((t) => t.kind === 'card' && t.state === 'ready' && t.card.type === 'chase');
+  assert.ok(card);
+  const draft = parseMail(await artifactText(card.id, 'Message.md'));
+  draft.body = 'This is my edit to the draft.';
+  await call('POST', `/api/threads/${card.id}/artifact/save`, { name: 'Message.md', content: serializeMail(draft) });
+  const url = `/api/threads/${card.id}/card`;
+  const opened = await call('POST', url, { outcome: 'opened-chat' });
+  assert.equal(opened.status, 200);
+  const { thread: old, started } = opened.data;
+  assert.equal(old.card.outcome, 'opened-chat');
+  assert.equal(old.state, 'done');
+  assert.equal(old.archived, true);
+  assert.equal(started.state, 'ready');
+  const chat = await thread(started.id);
+  assert.equal(chat.messages.length, 1);
+  assert.equal(chat.messages[0].role, 'assistant');
+  assert.ok(chat.messages[0].parts.some((part) => part.type === 'artifact' && part.name === 'Message.md'));
+  assert.deepEqual(parseMail(await artifactText(started.id, 'Message.md')), draft);
+  assert.equal(chat.artifacts[0].mail?.sentAt, undefined);
+  assert.equal((await call('POST', url, { outcome: 'opened-chat' })).data.started.id, started.id);
+  assert.equal((await call('POST', `/api/threads/${card.id}/mail/send`, { name: 'Message.md' })).status, 409);
+  const entries = fs.readFileSync(path.join(data, 'cards', 'log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const [entry] = entries.filter((l) => l.thread === card.id);
+  assert.equal(entry.outcome, 'opened-chat');
+  assert.equal(entry.chatThreadId, started.id);
+  assert.equal(entry.final, draft.body);
+  const sent = await call('POST', `/api/threads/${started.id}/mail/send`, { name: 'Message.md' });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.data.closed, true);
+  assert.match((await thread(started.id)).messages.at(-1).text, /Florian sent the mail/);
+});
+
+test('the opportunity switch also applies to manual runs and leaves due chases available', async () => {
+  const { settings, threads } = await state();
+  assert.equal(settings.seekOpportunities, true);
+  const old = new Set(threads.map((t) => t.id));
+  assert.equal((await call('PUT', '/api/settings', { seekOpportunities: false })).data.seekOpportunities, false);
+  await call('POST', '/api/cards/make', {});
+  const after = await until(async () => { const s = await state(); return s.cards.running ? null : s; }, 'run with opportunities off');
+  assert.equal(after.settings.seekOpportunities, false);
+  assert.deepEqual(after.threads.filter((t) => t.kind === 'card' && !old.has(t.id)).map((t) => t.card.type), ['chase']);
+  await call('PUT', '/api/settings', { seekOpportunities: true });
+});
+
 test('the outline knows paused projects and when each was dealt with; threads start on all of a kind at once', async () => {
   const tree = (await call('GET', '/api/projects')).data;
   const all = tree.groups.flatMap((g) => g.projects);

@@ -91,6 +91,7 @@ const DEFAULTS = {
   providerDefaults: {},
   background: 'claude',
   followChat: true,
+  seekOpportunities: true,
   lastChatProvider: '',
   mood: '',
   model: 'opus',
@@ -266,6 +267,7 @@ export function setState(patch) {
   if (patch.tier === 'auto' || patch.tier === 'ask') next.tier = patch.tier;
   if (BACKGROUND_PROVIDERS.includes(patch.background)) next.background = patch.background;
   if (typeof patch.followChat === 'boolean') next.followChat = patch.followChat;
+  if (typeof patch.seekOpportunities === 'boolean') next.seekOpportunities = patch.seekOpportunities;
   if (THREAD_PROVIDERS.includes(patch.lastChatProvider)) next.lastChatProvider = patch.lastChatProvider;
   if (Array.isArray(patch.quick)) next.quick = cleanQuick(patch.quick);
   if (typeof patch.quickByProvider === 'boolean') next.quickByProvider = patch.quickByProvider;
