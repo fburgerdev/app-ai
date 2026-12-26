@@ -6,7 +6,7 @@
 //            also writes the vault, outside its protected paths, while its turn holds it
 //   extract  the brain update: reads and writes the vault, no web, no git history
 //   plain    no tools at all (used to turn a reply into something to listen to)
-//   lookup   like plain, but it may search and read the web (the voice host's harder questions)
+//   lookup   like plain, but it may search and read the web
 //
 // The rules (which folders, which commands) are the app's. The tool names they are
 // written against (Read, Write, Edit, Bash …) are Claude Code's, the agent behind the

@@ -1,4 +1,4 @@
-# Running app-ai on the hub
+# Running app-ai on two devices
 
 ## Autostart
 
@@ -10,47 +10,48 @@
 Both uninstallers leave the app checkout, configuration and data in place.
 On an always-on hub, enable the user manager at boot as described in [the Pi setup](pi.md#5-keep-it-running).
 
-## Hub setup
+## Device handover
 
-The intended everyday host is the hub. Open the inbox from the laptop and leave the work
-on the hub. Take it back explicitly for an exception, then hand it back to the hub.
-Laptop sleep, wake and loss of connectivity should preserve the selected host.
+Choose one device as the controller and the other as the receiver. Open the inbox at the controller's usual address. The controller starts with the inbox and the receiver waits in standby. Sleep, restart and disconnection preserve the selected owner.
 
-Both devices run the standalone app-ai checkout. Set `hubHandover: true` in both
-profiles. On the hub, use an empty `remote` and a private bare data repository.
-On the laptop, set `remoteName` to `Hub` and point `dataRepo` to the same repository
-over SSH. A fresh hub waits for an explicit handover. During an exception the hub
-remembers the laptop owns the inbox, including through a restart.
+On both installations, set `dataRepo` and `dataBranch` to the same private repository and branch. Each installation can use its own Git URL for the repository. This is the same configuration used for ordinary backup and restore on one device.
 
-For the staged installation the hub service is `app-ai.service` under `flo@hub`,
-with the checkout at `~/app-ai`, loopback port 4318 and the bare repository at
-`/home/flo/.local/share/app-ai-handover/data.git`. The laptop repository address is
-`flo@hub:/home/flo/.local/share/app-ai-handover/data.git`. When putting the pair into
-service, forward port 4318 privately with
-`ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:4318:127.0.0.1:4318 flo@hub`
-and set the laptop remote to `http://127.0.0.1:4318`. Reopen the tunnel after a
-disconnect. The selected owner survives the interruption.
+Put the receiver's private origin in `peerUrl` on the controller. An SSH loopback tunnel or a private reverse proxy into the receiver's loopback listener can provide this address. For example, forward the receiver's port 4318 with `ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:4318:127.0.0.1:4318 user@receiver`. Keep the protocol reachable only by the trusted devices.
 
-Activate these laptop settings when ready to sync the live profile. The normal data
-timer can publish as soon as the laptop restarts. Confirm the app's provider sign-ins,
-start the hub service in standby and use the laptop's handover switch for the first move.
-Both hosts check that they received the saved revision before accepting work.
+Set these fields in the controller’s `config.json`.
 
-After handover, keep using the laptop’s usual app address. The laptop provides the
-handover controls and forwards the interface, Settings, Google sign-in and Talk to the
-hub. Personal display choices such as the light or dark theme stay in the browser.
-With the same Google OAuth client and age key on both hosts, one [Google sign-in](google.md#one-sign-in-across-the-laptop-and-hub) follows the handover.
+```json
+{
+  "deviceHandover": {
+    "role": "controller",
+    "localName": "Desk",
+    "peerName": "Workshop",
+    "peerUrl": "http://127.0.0.1:4318"
+  }
+}
+```
 
-Video Kit and Code Kit run on the laptop. While the hub owns the inbox, open the
-handover menu and choose **Fetch Hub repos** to clone the hub's repos or fetch their
-published branches from GitHub into the laptop's repo folder. Existing checkouts stay
-on their current branches, and the hub keeps working. Fetch again once the hub has
-pushed any work you want to review.
+Set these fields in the receiver’s `config.json`.
 
-Reload the inbox on the laptop to check for app updates on both hosts. Each host
-restarts when idle. **Settings → System** shows the hub and bridge versions when
-handed over. On Linux, run the app under `app-ai.service` so its updater can replace
-the running process and verify the new revision.
+```json
+{
+  "deviceHandover": {
+    "role": "receiver",
+    "localName": "Workshop",
+    "peerName": "Desk"
+  }
+}
+```
+
+Confirm each device's AI sign-in. On the controller, install or update the shared library in **Settings → Plugins**, turn on **Device handover**, then open the inbox status menu and choose **Handover**. The first transfer brings the shared plugin settings to a receiver in standby. Both devices verify the revision before accepting work. The controller then forwards the interface, Settings and Google sign-in to the receiver. With the same OAuth client and age key on both, a [Google sign-in](google.md#one-sign-in-across-the-laptop-and-hub) can follow the inbox.
+
+Use the controller's status menu to take back the inbox. Wait for the receiver to reconnect if necessary. The receiver saves and pauses before the controller resumes. Each device keeps its ownership record in its local `link.json`. Keep those files when upgrading. The controller must own the inbox to change the Device handover switch. Removing the library or losing access to it pauses new transfers and leaves take-back available.
+
+Video Kit and Code Kit run on the controller. Use **Fetch repos** in the status menu to fetch published branches while the receiver owns the inbox. Existing checkouts stay on their current branches. **Settings → System** shows the receiver and controller versions during handover.
+
+### Upgrading an existing pair
+
+Existing pairs using `hubHandover: true` and `remote` keep their device roles and owner. Update the app, then update the shared library. The plugin adopts an existing pair on discovery when no switch is saved. To move to the new configuration fields, use the same receiver origin and remove `hubHandover` and `remote` from your local configs. Keep each installation's data directory and ownership record.
 
 ## Earlier Pi setup
 
@@ -58,7 +59,7 @@ The instructions below describe the older heartbeat-based pairing. Its backgroun
 expires after three minutes without the laptop. A hub deployment that must preserve a
 laptop exception through disconnection needs durable ownership.
 
-## Setting it up on the laptop
+### Setting up an earlier Pi pair
 
 1. **Start the app with Windows.** Double-click `deploy\windows\install-autostart.cmd` once.
    From then on the app starts by itself, without a window, when you log in. It keeps itself
@@ -79,7 +80,7 @@ laptop exception through disconnection needs durable ownership.
    laptop simply works alone and shows no switch. The Pi's own `config.json` needs nothing.
 4. **Each computer has its own sign-ins.** They are never synced: Claude (the laptop needs
    Claude Code signed in, like the Pi), Google (Settings → Connections, once per computer),
-   and the keys in `config.json` (Groq and the like).
+   and the keys in `config.json`.
 
 ## The status line
 

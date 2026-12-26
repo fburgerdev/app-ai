@@ -120,7 +120,7 @@ export function holdLine(held, now = Date.now()) {
 
 // A turn that waits for the lock (gate.js): it starts once the app has updated, or has
 // handed over, as it was sent.
-export const gateLine = (held) => (held.reason === 'handover' ? 'Queued for the handover: starts on the Pi once it has taken over' : 'Queued for the update: starts once the app has restarted');
+export const gateLine = (held) => (held.reason === 'handover' ? 'Queued for the handover. Starts once the transfer finishes.' : 'Queued for the update: starts once the app has restarted');
 
 // When the hold is over: what Claude gets, and the note the thread shows.
 export function resumeText(held, now = Date.now()) {

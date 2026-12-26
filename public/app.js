@@ -5,6 +5,7 @@ import { renderMarkdown, highlightPlain } from '/markdown.js';
 import { renderDiff } from '/diff.js';
 import { parseMail, serializeMail } from '/mail.js';
 import { createPluginHost } from '/plugins.js';
+import { mountLegacySleep } from '/sleep-legacy.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -59,7 +60,6 @@ const PARTS = [
   { group: 'Top bar', key: 'reports', label: 'Daily reports', sel: '#open-reports' },
   { group: 'Top bar', key: 'computer', label: 'Which computer works (Laptop / Pi)', sel: '.laptop-wrap' },
   { group: 'Top bar', key: 'usage', label: 'Plan usage', sel: '#usage' },
-  { group: 'Top bar', key: 'talk', label: 'Talk', sel: '#talk-link' },
   { group: 'Inbox drawer', key: 'new-thread', label: 'New thread button (Alt N still works)', sel: '#new-thread' },
   { group: 'Inbox drawer', key: 'coming', label: 'Events coming later', sel: '[data-part="coming"]' },
   { group: 'Inbox drawer', key: 'opportunities', label: 'Look for opportunities', sel: '.group-foot' },
@@ -132,7 +132,7 @@ applyParts();
 const ROWS = {
   topbar: { label: 'Top bar', box: '.topbar', items: [
     ['inbox', 'Inbox', '#open-inbox'], ['gap', '↔ gap', '.top-space'], ['focus', 'Focus', '.focus-wrap'], ['reports', 'Reports', '#open-reports'],
-    ['computer', 'Laptop / Pi', '.laptop-wrap'], ['usage', 'Usage', '#usage'], ['talk', 'Talk', '#talk-link'],
+    ['computer', 'Laptop / Pi', '.laptop-wrap'], ['usage', 'Usage', '#usage'],
     ['search', 'Search', '#open-search'], ['settings', 'Settings', '#open-settings']] },
   composer: { label: 'Reply box', box: '.composer-foot', items: [
     ['attach', 'Attach', '#attach'], ['effort', 'Effort', '#tier'], ['chat-provider', 'AI', '#chat-provider'], ['gap', '↔ gap', '.foot-space'], ['replies', 'Your own buttons', '#replies'],
@@ -362,7 +362,7 @@ function heldText(held) {
   return `Held by the ${LIMIT_NAMES[held.type] || 'usage limit'} · carries on at ${at}`;
 }
 // Waiting for the lock (an update or a handover): it starts once that is through.
-const gateText = (held) => (held.reason === 'handover' ? 'Queued for the handover · starts on the Pi' : 'Queued for the update · starts after the restart');
+const gateText = (held) => (held.reason === 'handover' ? 'Queued for the handover · starts after the transfer' : 'Queued for the update · starts after the restart');
 function holdClock(ts) {
   const d = new Date(ts);
   const hm = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -1534,7 +1534,7 @@ function renderBrain() {
     if (b.brain.error) rows.push(h('p', { class: 'brain-sub is-error' }, b.brain.error));
   }
   // Pressed while the app was locked for an update or a handover: it runs once that is through.
-  if (b.held?.gate && !b.running) rows.push(h('p', { class: 'brain-sub is-gated' }, b.held.gate === 'handover' ? `${b.held.only === 'mail' ? 'Gmail update' : 'Brain update'} queued for the handover: runs once the Pi has taken over` : `${b.held.only === 'mail' ? 'Gmail update' : 'Brain update'} queued for the update: runs once the app has restarted`));
+  if (b.held?.gate && !b.running) rows.push(h('p', { class: 'brain-sub is-gated' }, b.held.gate === 'handover' ? `${b.held.only === 'mail' ? 'Gmail update' : 'Brain update'} queued until the handover finishes` : `${b.held.only === 'mail' ? 'Gmail update' : 'Brain update'} queued for the update: runs once the app has restarted`));
   if (b.last && !b.running) {
     const last = b.last;
     const what = last.mailOnly ? 'Gmail update' : 'update';
@@ -2196,7 +2196,7 @@ function markGated(t) {
     if (!el.classList.contains('msg-you')) continue;
     el.classList.toggle('is-gated', gated && tail);
     const time = el.querySelector('.msg-time');
-    if (time && gated && tail) time.dataset.gateNote = t.held.reason === 'handover' ? 'queued, starts on the Pi after the handover' : 'queued, starts after the update';
+    if (time && gated && tail) time.dataset.gateNote = t.held.reason === 'handover' ? 'queued, starts after the handover' : 'queued, starts after the update';
   }
 }
 
@@ -3384,7 +3384,7 @@ function openSettings(tab = S.settingsTab) {
   return fillConnections(els.settingsBody, token);
 }
 
-// General: how the app looks on this device, what quick select starts on, and when it sends you to sleep.
+// General: how the app looks on this device and what quick select starts on.
 function fillGeneral(body) {
   const opportunities = h('input', { type: 'checkbox', role: 'switch', checked: S.settings.seekOpportunities !== false, onchange: async (e) => {
     const input = e.target;
@@ -3404,7 +3404,6 @@ function fillGeneral(body) {
     h('p', { class: 'panel-note' }, S.cards.chases
       ? 'Finds inbox replies, outreach and proposals. Due chases and calendar preparation run independently of this switch.'
       : 'Finds inbox replies and work proposals. Calendar preparation runs independently of this switch.'));
-  body.append(...sleepFields());
 }
 
 // The AI used when automatic work starts.
@@ -3494,6 +3493,8 @@ let reportDay = '';
 let reportShown = null; // { day, report } on screen
 let reportToken = 0;
 const reportDrafts = new Map(); // day -> text typed into "What's missing?" and not added
+const reportDays = () => (reportsNow?.days || []).filter(day => reportsNow.enabled || day.saved);
+const reportsAvailable = () => reportsNow?.enabled || reportDays().length > 0;
 const REPORT_LEVELS = {
   result: ['Results', 'something changed'],
   out: ['Put out', 'sent or said, still open'],
@@ -3510,6 +3511,7 @@ function reportName(day) {
 
 // The dot on the button: a report he has not opened yet.
 function markReports() {
+  $('open-reports').hidden = !reportsAvailable();
   const latest = Math.max(0, ...(reportsNow?.days || []).filter((d) => d.lines).map((d) => d.madeAt));
   let seen = 0;
   try { seen = Number(localStorage.getItem(REPORT_SEEN)) || 0; } catch { /* private mode */ }
@@ -3518,7 +3520,7 @@ function markReports() {
 }
 
 async function loadReports() {
-  try { reportsNow = await api('GET', '/api/reports'); markReports(); } catch { /* the page says so itself */ }
+  try { onReports(await api('GET', '/api/reports')); } catch { /* the page says so itself */ }
 }
 
 function onReports(st) {
@@ -3527,6 +3529,11 @@ function onReports(st) {
   reportsNow = st;
   markReports();
   if (!reportsWin.open) return;
+  if (!reportsAvailable()) { reportsWin.close(); return; }
+  if (!reportDays().some(d => d.day === reportDay)) {
+    showReport(reportDays().find(d => d.saved)?.day || st.today);
+    return;
+  }
   drawReportDays();
   const now = entry(st, reportDay);
   if (now?.madeAt !== before?.madeAt || now?.lines !== before?.lines) showReport(reportDay);
@@ -3534,18 +3541,16 @@ function onReports(st) {
 }
 
 async function openReports(day = '') {
+  if (!reportsAvailable()) return;
   if (phone.matches) setRail(false);
   if (!reportsWin.open) reportsWin.showModal();
-  if (!reportsNow) reportsBody.replaceChildren(h('p', { class: 'panel-note' }, 'Loading…'));
-  await loadReports();
-  // Today once it is written, otherwise the last day that is.
-  showReport(day || reportsNow?.days.find((d) => d.lines)?.day || reportsNow?.today || '');
+  await showReport(day || reportDays().find(d => d.saved)?.day || reportsNow.today);
 }
 
 function drawReportDays() {
   if (!reportsNow) return;
-  reportsDays.replaceChildren(h('h2', { class: 'window-title' }, 'Reports'),
-    ...reportsNow.days.map((d) => h('button', { class: `window-tab reports-day${d.day === reportDay ? ' is-on' : ''}${d.lines ? '' : ' is-none'}`, type: 'button', title: d.headline || '', onclick: () => showReport(d.day) }, reportName(d.day))));
+  reportsDays.replaceChildren(h('h2', { class: 'window-title' }, reportsNow.enabled ? 'Reports' : 'Report history'),
+    ...reportDays().map((d) => h('button', { class: `window-tab reports-day${d.day === reportDay ? ' is-on' : ''}${d.lines ? '' : ' is-none'}`, type: 'button', title: d.headline || '', onclick: () => showReport(d.day) }, reportName(d.day))));
   reportsDays.querySelector('.is-on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
@@ -3610,7 +3615,8 @@ function drawReport() {
   const at = reportsBody.scrollTop;
   reportsBody.replaceChildren(...[
     h('h3', { class: 'window-head' }, title),
-    h('p', { class: 'report-when' }, h('span', { class: 'status' }, when || idle), write),
+    h('p', { class: 'report-when' }, h('span', { class: 'status' }, when || idle), reportsNow?.enabled && write),
+    !reportsNow?.enabled && h('p', { class: 'panel-note' }, 'Read-only history. Enable Daily reports in Settings → Plugins to write or add to reports.'),
     entry?.error && !busy ? h('p', { class: 'panel-note is-error' }, `The last try failed: ${entry.error}`) : null,
     report?.headline ? h('p', { class: 'report-line' }, report.headline) : null,
     ...Object.entries(REPORT_LEVELS).map(([key, [name, about]]) => {
@@ -3623,14 +3629,15 @@ function drawReport() {
           i.sources?.length ? h('div', { class: 'report-srcs' }, i.sources.map(reportSource)) : null))));
     }),
     report?.split?.length ? h('p', { class: 'report-split' }, `Where your ${plural(report.messages, 'message', 'messages')} went: ${report.split.map((s) => `${s.area} ${s.n}`).join(' · ')}`) : null,
-    h('div', { class: 'report-add' },
-      h('h4', {}, 'What’s missing?'),
+    (reportsNow?.enabled || report?.added?.length) && h('div', { class: 'report-add' },
+      h('h4', {}, reportsNow?.enabled ? 'What’s missing?' : 'Your additions'),
       report?.added?.length ? h('ul', {}, report.added.map((a) => h('li', {}, a.text))) : null,
-      field,
-      h('div', { class: 'report-add-foot' }, h('span', { class: 'panel-note' }, 'Goes into the report, and to the next brain update as your words.'), h('button', { class: 'btn btn-brain', type: 'button', onclick: addIt }, 'Add'))),
+      reportsNow?.enabled && field,
+      reportsNow?.enabled && h('div', { class: 'report-add-foot' }, h('span', { class: 'panel-note' },
+        reportsNow.filesNotes ? 'Goes into the report and the next brain update.' : 'Saved with this report.'), h('button', { class: 'btn btn-brain', type: 'button', onclick: addIt }, 'Add'))),
   ].filter(Boolean));
   reportsBody.scrollTop = at;
-  if (focused) { field.focus(); field.setSelectionRange(...focused); }
+  if (focused && reportsNow?.enabled) { field.focus(); field.setSelectionRange(...focused); }
 }
 
 $('open-reports').addEventListener('click', () => openReports());
@@ -3639,7 +3646,7 @@ reportsWin.addEventListener('click', (e) => { if (e.target === reportsWin) repor
 // Arrow keys page through the days: left is the day before.
 reportsWin.addEventListener('keydown', (e) => {
   if (!['ArrowLeft', 'ArrowRight'].includes(e.key) || e.altKey || e.ctrlKey || e.metaKey || e.target.closest('textarea')) return;
-  const list = reportsNow?.days || [];
+  const list = reportDays();
   const next = list[list.findIndex((d) => d.day === reportDay) + (e.key === 'ArrowLeft' ? 1 : -1)];
   if (next) { e.preventDefault(); showReport(next.day); }
 });
@@ -3682,7 +3689,7 @@ async function fillConnections(body, token) {
       note(`Signed in${g.email ? ` as ${g.email}` : ''}.`),
       access('Gmail', g.gmailEnabled, g.gmailConnected),
       access('Calendar', g.calendarEnabled, g.calendarConnected),
-      g.shared ? note('This sign-in is shared between the laptop and hub.') : g.canShare ? note('This sign-in can move with the next handover.') : null,
+      g.shared ? note('This sign-in is shared between the paired devices.') : g.canShare ? note('This sign-in can move with the next handover.') : null,
       ageSetup,
       g.gmailConnected && !g.canArchive ? h('p', { class: 'panel-note is-error' }, 'Connect Google again to let Send archive a reply’s conversation in Gmail.') : null,
       needsAccess ? h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google again') : null,
@@ -3704,12 +3711,6 @@ async function fillConnections(body, token) {
   }
 
   body.append(secretsBlock());
-
-  const v = c.voice;
-  body.append(block('Calling by phone', v.ready ? { on: true, text: 'ready' } : { text: v.enabled ? 'incomplete' : 'off' },
-    note(v.ready ? 'Call your Twilio number from one of your allowed phones.'
-      : v.enabled ? `Switched on, but config.json still lacks: ${v.missing.join(', ')}. See docs/calling.md.`
-        : 'Off. The Talk page does the same from your phone’s browser, for free. A real phone number needs Twilio: docs/calling.md.')));
 }
 
 // Secrets (Florian, 01-12-2026): an API key or a code goes in here, never into a thread.
@@ -3898,22 +3899,6 @@ function tierFields() {
   return [h('h3', { class: 'window-head' }, 'Quick select'), box];
 }
 
-function sleepFields() {
-  const sl = S.settings.sleep || { on: true, from: '00:00', to: '08:00' };
-  const save = (patch) => {
-    S.settings = { ...S.settings, sleep: { ...sl, ...patch } };
-    api('PUT', '/api/settings', { sleep: patch }).catch((e) => toast(e.message));
-    checkSleep();
-  };
-  const time = (key) => h('input', { class: 'sleep-time', type: 'time', value: sl[key], 'aria-label': key === 'from' ? 'Sleep from' : 'Sleep until', onchange: (e) => { if (e.target.value) save({ [key]: e.target.value }); } });
-  const on = h('input', { type: 'checkbox', checked: sl.on, onchange: (e) => save({ on: e.target.checked }) });
-  return [
-    h('h3', { class: 'window-head' }, 'Sleep time'),
-    h('p', { class: 'panel-note' }, 'In this time the app shows a go-to-sleep screen instead of the queue. You can get past it, but it comes back every time you open the app again.'),
-    h('div', { class: 'sleep-fields' }, h('label', { class: 'check' }, on, ' On'), ' from ', time('from'), ' to ', time('to')),
-  ];
-}
-
 async function fillQueue(body, token) {
   const state = h('span', { class: 'status' });
   body.append(h('h3', { class: 'window-head' }, 'What the queue has learned ', state),
@@ -3937,7 +3922,7 @@ function fillLayout(body) {
   const groups = [...new Set(PARTS.map((p) => p.group))];
   body.append(
     h('h3', { class: 'window-head' }, 'Layout'),
-    h('p', { class: 'panel-note' }, 'Switch off what you do not use. It changes on the laptop, the Pi and your phone alike, and the keys keep working.'),
+    h('p', { class: 'panel-note' }, 'Hidden controls still work through their keyboard shortcuts. Layout follows your inbox across devices.'),
     h('div', { class: 'layout-btns' },
       h('button', { class: 'btn btn-brain', type: 'button', onclick: () => { els.settings.close(); startArranging(); } }, 'Pick on the page'),
       hidden.size ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: async () => {
@@ -4177,13 +4162,12 @@ function paletteCommands() {
     t?.state === 'ready' ? { title: 'Requeue this thread', hint: keyHint('requeue'), run: requeue } : null,
     t?.state === 'ready' && t.kind !== 'card' ? { title: 'Done: close this thread', hint: keyHint('done'), run: markDone } : null,
     canUpdateBrain() ? { title: 'Update the brain', hint: keyHint('brain'), run: () => updateBrain() } : null,
-    { title: 'Daily reports', run: () => $('open-reports').click() },
+    reportsAvailable() ? { title: reportsNow.enabled ? 'Daily reports' : 'Report history', run: () => $('open-reports').click() } : null,
     { title: 'Catch-up or Focus', run: () => $('focus-toggle').click() },
     { title: 'Show or hide the inbox', hint: keyHint('inbox'), run: () => setRail(!els.app.classList.contains('rail-open')) },
     { title: 'Layout: pick on the page what to hide', run: () => startArranging() },
-    settingsTab('general', 'General (look, quick select default, sleep time)'), settingsTab('layout', 'Layout (what shows, button order, your own buttons)'), settingsTab('keys', 'Shortcuts'),
+    settingsTab('general', 'General (look, quick select default)'), settingsTab('layout', 'Layout (what shows, button order, your own buttons)'), settingsTab('keys', 'Shortcuts'),
     settingsTab('queue', 'Queue'), settingsTab('plugins', 'Plugins'), settingsTab('connections', 'Connections'), settingsTab('stats', 'Stats'), settingsTab('system', 'System'),
-    { title: 'Talk to the host', run: () => { location.href = '/walk'; } },
   ].filter(Boolean);
 }
 
@@ -4287,79 +4271,7 @@ palette.el.addEventListener('click', (e) => { if (e.target === palette.el) palet
 palette.el.addEventListener('close', () => { if (!els.composer.hidden && !document.querySelector('dialog[open]')) focusInput(); });
 $('open-search').addEventListener('click', () => togglePalette());
 
-// ---------- sleep time ----------
-//
-// Between the sleep hours the app covers itself with a go-to-sleep screen. Getting past it
-// lasts only as long as this window stays open: opening the app again, or coming back to it
-// after a while away, brings the screen back.
-
-const minutesOf = (hhmm) => { const [a, b] = hhmm.split(':').map(Number); return a * 60 + b; };
-// The last sleep hours are kept here, so the screen is up before anything is loaded and
-// the app is never seen for a moment first.
-const SLEEP_SAVED = 'app-ai-sleep';
-// Until when the screen was waved away. Kept for this window only (sessionStorage), so a
-// reload the app does by itself (after updating) does not bring it back; opening the app
-// again does.
-// No way past the screen (Florian, 01-12-2026: the "Let me in anyway" button went, to
-// make the sleep time hold); only Settings → General changes the hours.
-function sleepWindow(now = new Date()) {
-  let sl = S.settings?.sleep;
-  if (!sl) { try { sl = JSON.parse(localStorage.getItem(SLEEP_SAVED) || 'null'); } catch { sl = null; } }
-  if (!sl?.on) return null;
-  const from = minutesOf(sl.from);
-  const to = minutesOf(sl.to);
-  const m = now.getHours() * 60 + now.getMinutes();
-  const inside = from < to ? m >= from && m < to : from > to ? m >= from || m < to : false;
-  if (!inside) return null;
-  const end = new Date(now);
-  end.setHours(Math.floor(to / 60), to % 60, 0, 0);
-  if (end <= now) end.setDate(end.getDate() + 1);
-  return { until: sl.to, end: end.getTime() };
-}
-
-const sleepScreen = h('div', { class: 'sleep', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Time to sleep' });
-document.body.append(sleepScreen);
 const coveringScreen = () => document.querySelector('.sleep[aria-modal="true"]:not([hidden])');
-checkSleepEarly();
-
-// Before anything is loaded: the hours from the last visit decide whether the screen is
-// up straight away. Whatever the app then says replaces it.
-function checkSleepEarly() {
-  if (sleepWindow()) { checkSleep(); return; }
-  // Nothing remembered yet: wait for the app's own answer rather than show the queue
-  // and cover it a moment later.
-  if (localStorage.getItem(SLEEP_SAVED)) document.body.classList.remove('is-booting');
-  setTimeout(() => document.body.classList.remove('is-booting'), 3000);
-}
-
-function checkSleep() {
-  if (S.settings?.sleep) { try { localStorage.setItem(SLEEP_SAVED, JSON.stringify(S.settings.sleep)); } catch { /* fine */ } }
-  const w = sleepWindow();
-  const show = Boolean(w);
-  if (!show) {
-    if (!sleepScreen.hidden) { sleepScreen.hidden = true; document.body.classList.remove('is-asleep'); }
-    document.body.classList.remove('is-booting');
-    return;
-  }
-  const now = new Date();
-  sleepScreen.replaceChildren(h('div', { class: 'sleep-inner' },
-    h('div', { class: 'sleep-moon', 'aria-hidden': 'true' }),
-    h('h1', { class: 'sleep-title' }, 'Time to sleep.'),
-    h('p', { class: 'sleep-text' }, `It is ${clock(now.getTime())}. Everything here is still here at ${w.until}, and the queue keeps until then.`),
-  ));
-  document.body.classList.remove('is-booting');
-  if (sleepScreen.hidden) {
-    sleepScreen.hidden = false;
-    document.body.classList.add('is-asleep');
-    // At the very start the pickers do not exist yet (closePickers is defined further
-    // down): calling it then stopped the whole page, 17-11-2026.
-    try { closePickers(); } catch { /* nothing open yet */ }
-    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
-  }
-}
-
-setInterval(checkSleep, 30 * 1000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSleep(); });
 
 
 // ---------- the status line: which computer, and whether the laptop can sleep ----------
@@ -4380,8 +4292,8 @@ async function fetchHubRepos() {
   try {
     const { cloned, fetched, failed } = await api('POST', '/api/link/fetch-repos', {});
     const counts = [cloned.length ? `${cloned.length} cloned` : '', fetched.length ? `${fetched.length} fetched` : ''].filter(Boolean);
-    if (failed.length) counts.push(`Could not fetch ${failed.join(', ')}. Check the laptop’s GitHub access and try again.`);
-    fetchHubReposNote = counts.join(' · ') || 'The hub has no repos to fetch yet.';
+    if (failed.length) counts.push(`Could not fetch ${failed.join(', ')}. Check this device’s GitHub access and try again.`);
+    fetchHubReposNote = counts.join(' · ') || 'The receiver has no repos to fetch yet.';
   } catch (err) {
     fetchHubReposNote = err.message;
   } finally {
@@ -4400,9 +4312,10 @@ function renderStatus() {
   const st = statusNow;
   if (!st?.show) { bar.hidden = true; document.getElementById('laptop-status').hidden = true; document.getElementById('status-pop').hidden = true; return; }
   const l = st.link;
-  const pi = l.remoteName && l.remoteName !== 'Pi' ? l.remoteName : 'Server';
-  const lap = l.localName || 'Laptop';
+  const pi = l.remoteName || 'Other device';
+  const lap = l.localName || 'This device';
   const onPi = l.enabled && l.active === 'remote';
+  const moving = l.enabled && (l.switching || l.choice !== l.active);
   // What still keeps the laptop from sleeping, or from handing over.
   const running = [];
   if (st.busy.threads.length) running.push(`The assistant is working on ${quoted(st.busy.threads)}`);
@@ -4421,7 +4334,7 @@ function renderStatus() {
     try { await api('POST', '/api/status/finalize', { on: !on }); checkStatus(); } catch (err) { toast(err.message); }
   } }, on ? 'Unlock' : 'Get ready to suspend');
 
-  if (l.enabled && l.step && l.choice === 'remote' && !onPi) {
+  if (moving && l.choice === 'remote' && !onPi) {
     tone = 'ready';
     const finished = [
       ...(st.busy.threads.length ? [`The assistant has finished ${quoted(st.busy.threads)}`] : []),
@@ -4429,12 +4342,12 @@ function renderStatus() {
       ...(st.busy.cards ? ['the card run is through'] : []),
     ];
     text = l.step === 'Waiting for the assistant to finish here'
-      ? `Handover as soon as ${finished.join(' and ') || 'The assistant has finished here'}. Anything new is queued and starts on the ${pi.toLowerCase()}. Keep awake.`
-      : `Handover: ${l.step.toLowerCase()}… Keep awake.`;
-    buttons.push(act('Cancel', 'local', { quiet: true }));
-  } else if (l.enabled && l.step && onPi) {
+      ? `Handover as soon as ${finished.join(' and ') || 'the assistant has finished here'}. Queued work starts on ${pi}. Keep this device awake.`
+      : l.step ? `Handover · ${l.step}. Keep this device awake.` : l.note || `Waiting for ${pi} to take over.`;
+    buttons.push(act('Cancel', 'local', { quiet: true, off: l.switching }));
+  } else if (moving && onPi) {
     tone = 'ready';
-    text = `Taking everything back: ${l.step.toLowerCase()}…`;
+    text = l.step ? `Taking everything back · ${l.step}…` : l.note || `Waiting to take the inbox back from ${pi}.`;
   } else if (onPi && !l.checkedAt && !l.online) {
     tone = 'ready';
     text = `Checking the connection to ${pi}…`;
@@ -4442,12 +4355,12 @@ function renderStatus() {
     // Handed over, and the server does not answer: it stays handed over until he takes
     // it back, so the row says so and offers it.
     tone = 'ready';
-    text = `The ${pi.toLowerCase()} is not answering. Everything stays with it until you take it back.`;
-    buttons.push(act(`Take back to the ${lap}`, 'local', { title: `The ${lap} works with what the ${pi.toLowerCase()} last saved to GitHub; the rest comes over when it is back.` }));
+    text = `${pi} is unreachable. The inbox stays there while the connection recovers.`;
+    buttons.push(act(`Take back to ${lap}`, 'local'));
   } else if (onPi) {
     tone = 'safe';
-    text = `Handed over. Safe to suspend the ${lap}.`;
-    buttons.push(act(`Take back to the ${lap}`, 'local', { quiet: true }));
+    text = `Handed over to ${pi}. Safe to suspend this device.`;
+    buttons.push(act(`Take back to ${lap}`, 'local', { quiet: true }));
   } else {
     if (stage === 'safe') text = 'Safe to suspend.';
     else if (stage === 'getting-ready') text = running.length ? `Getting ready: ${running.join(', ')}.` : 'Getting ready: saving…';
@@ -4456,13 +4369,13 @@ function renderStatus() {
     else text = st.saved.error ? `Not saved to GitHub: ${st.saved.error}` : 'Saving to GitHub…';
     if (l.note) text = `${text} ${l.note}`;
     buttons.push(lockButton(Boolean(l.finalizing)));
-    if (l.enabled) {
+    if (l.canStart) {
       const missing = [...running, ...(unsaved ? [plural(st.saved.files + st.saved.ahead, 'change', 'changes') + ' not on GitHub yet'] : [])];
-      const title = !l.online ? `The ${pi.toLowerCase()} is not reachable.`
-        : missing.length ? `Still to transfer: ${missing.join('; ')}. The handover waits for that.` : `Ready: everything is saved, the ${pi.toLowerCase()} can take over now.`;
+      const title = !l.online ? `${pi} is unreachable.`
+        : missing.length ? `Still to transfer: ${missing.join(', ')}. The handover waits for that.` : `Ready for ${pi} to take over.`;
       buttons.push(h('span', { class: `status-ready ${l.online ? (missing.length ? 'is-wait' : 'is-go') : 'is-off'}`, title },
         !l.online ? `${pi} off` : missing.length ? `waits for ${missing.length === 1 ? 'one thing' : `${missing.length} things`}` : 'ready'));
-      buttons.push(act(h('span', { class: 'pi-name' }, svg(BOARD), 'Handover'), 'remote', { off: !l.online, title: l.online ? `The ${lap} saves everything, the ${pi.toLowerCase()} takes it in and does the work until the ${lap} takes it back.` : `The ${pi.toLowerCase()} is not reachable.` }));
+      buttons.push(act(h('span', { class: 'pi-name' }, svg(BOARD), 'Handover'), 'remote', { off: !l.online, title: l.online ? `Move the inbox from ${lap} to ${pi}.` : `${pi} is unreachable.` }));
     }
   }
   const warn = st.unpushed.length
@@ -4479,7 +4392,7 @@ function renderStatus() {
   // when it would be left behind (Florian, 18-11-2026: the row was interrupting, the
   // laptop item had been made quiet on purpose).
   const failing = Boolean(st.saved.error);
-  const steps = Boolean(l.enabled && l.step);
+  const steps = moving;
   const piGone = onPi && !l.online;
   const leaving = Boolean(l.finalizing) || steps || onPi;
   const leftBehind = Boolean(warn) && leaving;
@@ -4502,9 +4415,9 @@ function renderStatus() {
     const fetchButton = st.canFetchHubRepos && h('button', {
       class: 'btn btn-quiet status-btn', type: 'button',
       disabled: fetchingHubRepos || l.switching || !l.online,
-      title: 'Get the hub’s published branches from GitHub onto this laptop.',
+      title: `Fetch published branches from ${pi} onto this device.`,
       onclick: fetchHubRepos,
-    }, fetchingHubRepos ? 'Fetching hub repos…' : 'Fetch Hub repos');
+    }, fetchingHubRepos ? 'Fetching repos…' : `Fetch repos from ${pi}`);
     pop.replaceChildren(h('div', { class: 'pop-head' }, side()), ...parts(),
       ...[fetchButton, st.canFetchHubRepos && fetchHubReposNote &&
         h('span', { class: 'status-text', role: 'status' }, fetchHubReposNote)].filter(Boolean));
@@ -4533,7 +4446,7 @@ async function checkStatus() {
     statusNow = next;
     renderStatus();
     renderConn();
-    if (moved) toast(next.link.active === 'remote' ? `Handed over to the ${next.link.remoteName}. Safe to suspend.` : `Back on the ${next.link.localName}.`);
+    if (moved) toast(next.link.active === 'remote' ? `Handed over to ${next.link.remoteName}. Safe to suspend.` : `Back on ${next.link.localName}.`);
   } catch {
     statusNow = null;
     renderConn();
@@ -4664,7 +4577,6 @@ async function checkUsage(fresh = false) {
     if (request === usageRequest) { planUsage = plan; renderUsage(); }
   } catch { /* retry on the next poll */ }
 }
-loadReports();
 setInterval(() => { if (!document.hidden) checkUsage(); }, 30_000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUsage(); });
 
@@ -5128,7 +5040,14 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Alt' && (e.ctrlKey || e.metaKey || e.shiftKey) && altHold) altHold.other = true;
-  if (coveringScreen()) { if (!e.target.closest?.('.sleep')) e.preventDefault(); return; }
+  const screen = coveringScreen();
+  if (screen) {
+    if (e.target.closest?.('.sleep') !== screen && !e.target.closest?.('#settings')) {
+      e.preventDefault();
+      if (e.key === 'Tab') screen.querySelector('button')?.focus();
+    }
+    return;
+  }
   if (e.key === 'Escape') {
     if (!els.quote.hidden) { hideQuote(); return; }
     if (els.settings.open || reportsWin.open || palette.el.open) return; // the window closes itself
@@ -5373,9 +5292,9 @@ function renderConn() {
   if (!state) { el.hidden = true; return; }
   const [title, sub] = {
     updating: ['Updating the app', 'Back in a few seconds. This page reloads by itself.'],
-    hub: ['Reconnecting to the hub…', 'The laptop bridge is responding. This page keeps trying to reach the hub.'],
+    hub: [`Reconnecting to ${statusNow?.link?.remoteName || 'the receiver'}…`, 'The controller will retry until the inbox is reachable.'],
     reconnecting: ['Reconnecting to the app…', 'This page keeps trying to reach the app.'],
-    'hub-stuck': ['The hub isn’t answering', 'The laptop bridge is responding. Check the hub and, if you use one, the SSH tunnel. This page keeps trying.'],
+    'hub-stuck': [`${statusNow?.link?.remoteName || 'The receiver'} is unreachable`, 'Check the receiver and its private connection. The controller will keep retrying.'],
     stuck: ['The app isn’t answering', 'If it does not come back, start it again with “npm start”. This page keeps trying.'],
   }[state];
   const stuck = state.endsWith('stuck');
@@ -5414,7 +5333,7 @@ function connect(started = false) {
   on('state', (s) => {
     const arranged = JSON.stringify([S.settings.order, S.settings.keys, S.settings.replies]);
     S.settings = { ...S.settings, ...s };
-    applyParts(); applyCustom(); renderSettings(); renderFocus(); renderRail(); renderTree(); checkSleep(); refreshPlugins();
+    applyParts(); applyCustom(); renderSettings(); renderFocus(); renderRail(); renderTree(); refreshPlugins();
     // Arranged on another device: the thread's header follows (unless he is naming the thread).
     if (arranged !== JSON.stringify([s.order, s.keys, s.replies]) && !document.activeElement?.classList.contains('thread-title')) renderHead();
   });
@@ -5457,6 +5376,7 @@ function connect(started = false) {
     const before = S.connections?.app?.commit;
     try {
       await load();
+      void loadReports();
     } catch { return; }
     // The app updated itself and restarted: take the new version of the page too, and say
     // so once it is loaded.
@@ -5504,7 +5424,6 @@ async function load() {
   setPluginCatalog(state.plugins);
   applyParts();
   applyCustom();
-  checkSleep();
   refreshPlugins();
   navigator.clearAppBadge?.().catch(() => {}); // the old count, from before it was taken off
   S.queue = state.queue;
@@ -5521,6 +5440,9 @@ async function load() {
 let draftsLoaded = false;
 
 function boot() {
+  // The retired browser cache must never decide whether to cover the queue.
+  try { localStorage.removeItem('app-ai-sleep'); } catch { /* storage unavailable */ }
+  setTimeout(revealShell, 3000);
   els.messages.replaceChildren(h('div', { class: 'empty' }, h('p', { class: 'empty-sub' }, 'Connecting to the app…')));
   connLost();
   api('POST', '/api/update/refresh', {}).catch(() => {});
@@ -5555,7 +5477,7 @@ function setPluginCatalog(catalog) {
     for (const { key, label, element } of links) {
       if (ROWS.topbar.items.some(([id]) => id === key)) continue;
       const selector = `#${element.id}`;
-      const before = ROWS.topbar.items.findIndex(([id]) => id === 'talk');
+      const before = ROWS.topbar.items.findIndex(([id]) => id === 'search');
       ROWS.topbar.items.splice(before, 0, [key, label, selector]);
       PARTS.push({ group: 'Top bar', key, label, sel: selector });
     }
@@ -5574,6 +5496,42 @@ function setPluginToolbarLinks(id, links) {
 }
 
 const savedPlugin = (id) => Object.hasOwn(S.settings.plugins || {}, id) ? S.settings.plugins[id] : undefined;
+const wellbeingInfo = () => pluginCatalog.entries.find(({ id }) => id === 'wellbeing');
+const revealShell = () => document.body.classList.remove('is-booting');
+let legacySleep;
+
+const sleepSchedule = {
+  read: () => S.settings.sleep && { ...S.settings.sleep },
+  async save({ on, from, to }) {
+    const previous = S.settings.sleep;
+    const { sleep } = await api('PUT', '/api/settings', { sleep: { on, from, to } });
+    if (S.settings.sleep === previous) {
+      S.settings.sleep = sleep;
+      renderFocus();
+      refreshPlugins();
+    }
+  },
+  openSettings() {
+    openSettings('plugins');
+    els.settingsBody.querySelector('[data-plugin-id="wellbeing"]')?.scrollIntoView({ block: 'center' });
+  },
+  show(screen, visible) {
+    if (screen.hidden === !visible) return;
+    screen.hidden = !visible;
+    document.querySelector('.shell').inert = visible;
+    if (!visible) return;
+    endAlt(false);
+    if (arranging) stopArranging();
+    if (reportsWin.open) reportsWin.close();
+    if (palette.el.open) palette.el.close();
+    hideQuote();
+    closePickers();
+    if (!els.settings.open) screen.querySelector('button').focus();
+  },
+};
+
+els.settings.addEventListener('close', () => coveringScreen()?.querySelector('.sleep-settings')?.focus());
+
 async function changePlugin(id, patch) {
   const previous = savedPlugin(id);
   const { plugin } = await api('PUT', `/api/plugins/${id}`, patch);
@@ -5585,9 +5543,10 @@ async function changePlugin(id, patch) {
 }
 
 const pluginHost = createPluginHost({
-  context: { h, svg, clock, toast, closePickers, canCover: () => sleepScreen.hidden,
+  context: { h, svg, clock, toast, closePickers, canCover: () => !document.querySelector('.sleep-night:not([hidden])'),
     arrangeToolbar: applyOrder, setToolbarLinks: setPluginToolbarLinks,
     readLocal: (route) => api('GET', route),
+    openSettings,
     handoff: {
       request: (data) => api('POST', '/api/handoff', data),
       current: () => !S.pad && S.threads.get(S.current),
@@ -5600,22 +5559,40 @@ const pluginHost = createPluginHost({
     } },
   request: changePlugin,
   reportError: (error) => toast(error.message),
+  sleepSchedule,
   settingsChanged: (id) => {
+    if (id === 'wellbeing' && !pluginHost.startingSleepScreen) revealShell();
     const body = els.settingsBody.querySelector(`[data-plugin-settings="${id}"]`);
     if (body && S.settingsTab === 'plugins' && els.settings.open) {
       body.replaceChildren();
-      pluginHost.fillSettings(id, body);
+      fillPluginSettings(id, body);
     }
   },
 });
 
 function refreshPlugins() {
+  const wellbeing = wellbeingInfo();
+  const useLegacySleep = wellbeing && !wellbeing.sleepSchedule;
+  if (!useLegacySleep && legacySleep) {
+    legacySleep.dispose();
+    legacySleep = undefined;
+  }
   pluginHost.refresh(pluginCatalog.entries, S.settings.plugins);
+  if (useLegacySleep) {
+    legacySleep ||= mountLegacySleep({ h, clock, toast, sleepSchedule });
+    legacySleep.update();
+  }
+  if (!pluginHost.startingSleepScreen) revealShell();
   if (els.settings.open && S.settingsTab === 'plugins') {
     for (const toggle of els.settingsBody.querySelectorAll('[data-plugin-id]')) {
       toggle.checked = savedPlugin(toggle.dataset.pluginId)?.enabled === true;
     }
   }
+}
+
+function fillPluginSettings(id, body) {
+  pluginHost.fillSettings(id, body);
+  if (id === 'wellbeing') legacySleep?.settings(body);
 }
 
 function fillPlugins(body) {
@@ -5660,7 +5637,7 @@ function fillPlugins(body) {
     if (description) body.append(h('p', { class: 'panel-note' }, description));
     const settings = h('div', { 'data-plugin-settings': id });
     body.append(settings);
-    pluginHost.fillSettings(id, settings);
+    fillPluginSettings(id, settings);
   }
 }
 

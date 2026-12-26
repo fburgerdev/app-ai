@@ -7,11 +7,11 @@ Review proposal for making the standalone app reusable. The inventory covers the
 | **Everyone** | Part of the standard app because it serves the basic inbox workflow. |
 | **Optional** | Reusable by people who want a particular workflow, integration or deployment. Enable through configuration where that is enough, or package separately where it brings its own policy or dependencies. |
 | **Personal** | A particular user's rules, data layout, accounts, machine setup or companion-app wiring. Keep these in that user's profile or plugin. |
-| **Outside the personal setup** | Existing features outside the active personal setup and its routine testing. Daily reports remain available as a reusable option. Retirement candidates stay provisional. |
+| **Outside the personal setup** | Features outside the active personal setup and its routine testing. |
 
 The core works with an optional vault. The proposed default is a single-user inbox on one machine, with local state and one configured AI provider. A fresh install can open a thread, receive a reply, hand over a file and move through the inbox before the user connects a vault, Google or GitHub. Auto-running jobs and external writes each need their own enablement or user action.
 
-Prioritize routine verification of the core and the plugins in active personal use. Keep the four retirement candidates outside that setup while deciding their status. The inventory records the proposed dispositions and the capabilities each depends on.
+Prioritize routine verification of the core and the plugins in active personal use. The inventory records the current dispositions and remaining proposals.
 
 ## 1. Inbox and threads
 
@@ -26,7 +26,7 @@ Prioritize routine verification of the core and the plugins in active personal u
 | Decision blocks that file to named lists | Personal | Keep the current mapping from confirmation buttons to the four action files and the rules that decide which lines require confirmation. |
 | Layout and access | Everyone | Keep responsive browser and installable app views, keyboard shortcuts, custom reply buttons, button order, hide/show, appearance and text sizing. |
 | Learned queue ranking | Outside the personal setup | Retirement candidate. It learns a profile from triage choices and uses it to rank the inbox. Preserve the built-in queue order, manual ordering and Requeue. |
-| Pomodoro and sleep screen | Optional | Make the timer, break pattern, sleep hours and blocking behaviour user choices. |
+| Pomodoro and sleep screen | Optional | Wellbeing supplies the timer, break pattern and sleep schedule. Settings remains reachable while the sleep screen covers the inbox. |
 
 Present in `public/app.js`, `public/reply-blocks.js`, `server/queue.js`, `server/labels.js`, `server/pings.js`, `server/store.js` and `prompts/pick.md`.
 
@@ -39,9 +39,9 @@ Present in `public/app.js`, `public/reply-blocks.js`, `server/queue.js`, `server
 | Spin-offs | Everyone | Keep user-requested copies of conversation context and files. Make the cloned context visible to the user. |
 | Provider adapters and session continuity | Everyone | Keep the common runner and the existing Claude and Codex adapters. One sign-in should suffice. Show which provider ran and make fallback a user choice. |
 | Model and effort controls | Everyone | Keep per-turn choice, quick-select buttons and an automatic option. Use available models and efforts from the configured provider. |
-| Personal effort presets | Personal | Keep the current model pairings, tier names and thresholds for using extra capacity overnight in the profile. |
+| Model and effort preferences | Personal | The existing settings and quick-select choices travel in app-ai-data. |
 | Recovery and continuation | Everyone | Keep retries, recovery after interruption, explicit delayed continuation and holds for usage limits. Surface when work will resume and let users cancel a hold. |
-| Model-based supervisor | Optional | Keep reply assessment, automatic go-aheads and deciding whether to start a queued Next. Let operators set the actions it may start and its retry budget. |
+| Model-based supervisor | Optional | Supervisor has independent switches for routine continuations and queued Next review. The host still controls retry budgets, errors, stops and usage holds. |
 | Usage and diagnostics | Everyone | Keep recent runs, activity, errors and available plan-limit information. Take provider-specific counters from the adapter. Keep detailed diagnostic logging configurable. |
 
 Present in `server/runner.js`, `server/providers/`, `server/retry.js`, `server/supervise.js`, `server/limits.js`, `server/plan.js` and `docs/providers.md`.
@@ -77,7 +77,7 @@ Present in `server/store.js`, `server/workfiles.js`, `server/brain.js`, `server/
 | Inbox import and suggested replies | Optional | Keep incremental mail import, reply suggestions and mail-triggered threads. Let a workflow define eligibility, priority, and which details go to memory or tasks. |
 | Current mail policy | Personal | Keep sender aliases, rules for relevant contacts and topics, Waiting For filing, writing rules and the criteria for a “Today” reply. |
 | Calendar connection and event threads | Optional | The shared Calendar package supplies Google scopes, tool selection, preparation and briefing policy, and event timing. The host manages the sign-in and stores events. Calendar discovery works without a vault or Opportunities. Gmail adds mail history when enabled and connected. |
-| Daily reports | Outside the personal setup | Keep available as a reusable, opt-in feature. Allow a user to pick sources, schedule, day boundary and what counts as a result. |
+| Daily reports | Optional | Daily reports supports manual generation and a local-time schedule with or without a vault. Saved reports are readable when generation is off. |
 
 Present in `server/cards.js`, `server/mail.js`, `server/google.js`, `server/events.js`, `server/mailhistory.js`, `server/days.js`, `prompts/cards.md`, `prompts/cards-calendar.md` and `prompts/day.md`.
 
@@ -97,16 +97,9 @@ Install or update the shared and personal libraries under **Settings → Plugins
 
 Present in `server/repos.js`, `server/ship.js`, `server/stack.js`, `server/repair.js`, `server/companion-apps.js`, `server/videokit.js` and `docs/repos.md`.
 
-## 6. Talk and phone
+## 6. Retired voice features
 
-| Feature | Category | For reuse |
-| --- | --- | --- |
-| Browser Talk | Optional | Keep reading the inbox, dictating with the browser's built-in recognition, reading aloud with the device's voice, routing to threads or commands, asking the host a question and handling brief disconnects. Configure languages, names and command vocabulary. |
-| Extra speech backends | Outside the personal setup | Retirement candidate. Covers Groq transcription and Piper and OpenAI voices. Browser Talk has its own device-based speech path. |
-| Phone-number access | Outside the personal setup | Retirement candidate. Covers dialing the inbox through Twilio. The calling guide records simulated testing. |
-| Personal speech vocabulary | Personal | Keep the preferred languages, contact and project names, and recurring corrections in the user's profile. |
-
-Present in `public/walk.js`, `server/host.js`, `server/speech.js`, `server/voice.js`, `docs/voice.md` and `docs/calling.md`.
+Browser Talk, speech services and Twilio phone access have been retired. The text inbox and event threads continue through their existing routes.
 
 ## 7. Setup, storage and deployment
 
@@ -114,8 +107,8 @@ Present in `public/walk.js`, `server/host.js`, `server/speech.js`, `server/voice
 | --- | --- | --- |
 | Local setup and demo | Everyone | Keep a local start path, provider setup and a demo with sample data. Start with neutral config, sample prompts and no personal remotes. |
 | Local persistence and permissions | Everyone | Keep thread state and files on the machine, with explicit workbench and repo boundaries. Each installation owns its data and policy. |
-| Git backup and device sync | Optional | Keep backup, restoration and state sync through a user-selected private repo. Specify which files and credentials can travel. |
-| Hub/laptop ownership and handover | Optional | Keep same-user handover, standby and reconnect, the browser bridge, published repo fetching and optional encrypted Google sign-in sharing. Support a configurable primary host. |
+| Git backup and device sync | Optional | Configure backup and restore through a private Git repo independently of handover. |
+| Device handover | Optional | A controller and receiver on a private connection share the same data branch. The plugin authorizes new transfers. Local ownership records and verified revisions govern standby, reconnect and take-back. |
 | Autostart and app updates | Optional | Keep service installers, idle update locks, restart recovery and rollback. Use the installed app's chosen update source and supported platform. |
 | Installed machine settings and admin tools | Personal | Keep the actual hub/laptop pairing, SSH details, network addresses, Pi administration, repository defaults and machine-specific deployment settings in the installation profile. |
 
@@ -125,6 +118,6 @@ Present in `server/config.js`, `server/state.js`, `server/datasync.js`, `server/
 
 1. **Start on one machine.** Run the basic inbox with a fresh data folder and one provider. Check that it can create, answer, search, close and reopen a thread, as well as upload and receive a file, with zero calls to personal repos.
 2. **Try the same inbox with two different vault layouts.** Move project discovery, rules and filing targets behind the vault profile. Keep the current GTD behaviour as one profile and use a differently structured Markdown repo as the second. Verify that each writes only where its own profile allows.
-3. **Enable one connection at a time.** Try Gmail and repo work with separate accounts and decide which choices need user settings. Apply those same boundaries to cards, Talk, the hub and the companion apps as they come up.
+3. **Enable one connection at a time.** Try Gmail and repo work with separate accounts. Apply those boundaries to cards, handover and the companion apps.
 
 This is a source inventory based on the shipped UI, server modules, prompts and setup guides. It does not certify integrations on a fresh install. Handover in the inventory is between devices running the same user's inbox. Sending a thread between independent installations and integrating a company vault with permission-specific views are separate roadmap items.

@@ -84,12 +84,17 @@ async function fetchOrigin() {
 }
 
 export const dataSyncStatus = () => ({ ...status, repo: config?.dataRepo || '' });
+export async function handoverDataReachable() {
+  if (!status.enabled || status.error) return false;
+  // An empty repository can accept the first transfer even though its branch
+  // does not exist yet. Probe the remote itself before putting work on hold.
+  try { await git(DATA_DIR, ['ls-remote', 'origin'], { timeout: 8000 }); return true; }
+  catch { return false; }
+}
 export const handoverRevision = () => git(DATA_DIR, ['rev-parse', 'HEAD']).then(value => value.trim());
 export async function receiveHandover(revision) {
   if (!status.enabled || !/^[a-f0-9]{40}$/.test(revision || '')) throw Error('Missing app-ai handover revision.');
-  await pullNow();
-  if (!await gitOk(DATA_DIR, ['merge-base', '--is-ancestor', revision, 'HEAD']))
-    throw Error('The receiving profile did not receive the saved app-ai revision.');
+  await pullNow({ revision });
 }
 
 async function hasCommits() {
@@ -320,12 +325,16 @@ async function reload() {
 }
 
 // Takes in what the other computer saved to GitHub. True when something came in.
-export function pullNow() {
+export function pullNow({ revision } = {}) {
   if (!status.enabled) return Promise.resolve(false);
   return serial(async () => {
     await commitLocal('state');
     if (!(await fetchOrigin())) throw new Error('GitHub is not reachable.');
+    if (revision && !await gitOk(DATA_DIR, ['merge-base', '--is-ancestor', revision, `origin/${config.dataBranch}`]))
+      throw Error('The requested app-ai revision is missing from the shared data branch.');
     const changed = await mergeRemote();
+    if (revision && !await gitOk(DATA_DIR, ['merge-base', '--is-ancestor', revision, 'HEAD']))
+      throw Error('The receiving profile did not receive the saved app-ai revision.');
     if (changed) await reload();
     return changed;
   });

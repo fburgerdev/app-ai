@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { handoverProtocolConfig, normalizeHandoverConfig } from './handover-policy.js';
 
 function defaultDataDir() {
   if (process.env.APP_AI_DATA) return path.resolve(process.env.APP_AI_DATA);
@@ -76,12 +77,8 @@ const DEFAULTS = {
   // every 15 seconds while getting ready to suspend or handing over.
   statusSaveSeconds: 60,
 
-  // On the laptop: the address of the same app on the Raspberry Pi, for example
-  // "https://pi.tail1234.ts.net". The laptop does the work; the app then has a switch
-  // to hand everything over to the Pi and take it back. Empty on the Pi. See docs/laptop.md.
+  // Legacy pairing. New pairs use deviceHandover. See docs/laptop.md.
   remote: '',
-  remoteName: 'Pi',
-  localName: 'Laptop',
   remoteCheckSeconds: 15,
 
   // Git repos threads work in: cloned on demand into the data folder (repos/), from here.
@@ -192,23 +189,6 @@ const DEFAULTS = {
     clientSecret: '',
     bridgeOrigin: 'http://localhost:4317',
   },
-
-  // Calling the inbox from a phone, through Twilio. Off until set up; see docs/calling.md.
-  voice: {
-    enabled: false,
-    publicUrl: '', // the https address Twilio reaches this app under
-    authToken: '', // Twilio auth token, used to check that a call really comes from Twilio
-    allowedCallers: [], // phone numbers that may call, like "+491701234567"
-    language: 'en-US',
-    speechTimeoutMs: 2500, // how long a pause ends what you are saying
-    digestModel: 'haiku', // model that turns a reply into something to listen to
-    hostModel: 'haiku', // the voice you talk to: decides where your speech goes
-    thinkModel: 'sonnet', // answers the questions the host hands on
-    groqKey: '', // Groq API key: the Talk page then listens through Groq's Whisper instead of the phone
-    openaiKey: '', // OpenAI API key, only for the "openai" voice
-    speak: 'piper', // the voice that reads aloud: piper (on this machine) or openai; the phone's own if neither is there
-    piper: { command: 'piper', dir: '', voices: { de: 'de_DE-thorsten-medium', en: 'en_US-lessac-medium' } },
-  },
 };
 
 function ensureDirs() {
@@ -251,13 +231,11 @@ export function loadConfig() {
     if (installedRemote(DATA_DIR)) delete defaults.dataRepo;
     fs.writeFileSync(CONFIG_FILE, JSON.stringify(defaults, null, 2) + '\n');
   }
-  const config = { ...DEFAULTS, ...stored };
-  for (const key of ['google', 'voice', 'queue', 'cards', 'report', 'github', 'repair', 'limits', 'leftOver', 'autoRetry', 'ci']) config[key] = { ...DEFAULTS[key], ...(stored[key] || {}) };
-  const piper = stored.voice?.piper || {};
-  config.voice.piper = { ...DEFAULTS.voice.piper, ...piper, voices: { ...DEFAULTS.voice.piper.voices, ...(piper.voices || {}) } };
+  const topology = normalizeHandoverConfig(stored);
+  const config = { ...DEFAULTS, ...stored, ...handoverProtocolConfig(topology), handoverTopology: topology };
+  for (const key of ['google', 'queue', 'cards', 'report', 'github', 'repair', 'limits', 'leftOver', 'autoRetry', 'ci']) config[key] = { ...DEFAULTS[key], ...(stored[key] || {}) };
   if (process.env.APP_AI_PORT) config.port = Number(process.env.APP_AI_PORT);
   if (process.env.APP_AI_REPO_BASE) config.repoBase = process.env.APP_AI_REPO_BASE;
-  config.remote = String(config.remote || '').trim().replace(/\/+$/, '');
   if (!config.brainDir) config.brainDir = path.join(DATA_DIR, 'brain');
   config.brainDir = path.resolve(config.brainDir);
   config.brainRepo = String(process.env.APP_AI_BRAIN_REPO ?? stored.brainRepo ?? installedRemote(config.brainDir)).trim();
@@ -265,8 +243,8 @@ export function loadConfig() {
   if (config.brainRepo && (stored.brainRepo || process.env.APP_AI_BRAIN_REPO === undefined)) {
     // Older configured installations can omit these previously enabled defaults.
     config.repair.auto = stored.repair?.auto ?? true;
-    config.report.auto = stored.report?.auto ?? true;
   }
+  config.report.auto = stored.report?.auto === true;
   activeBrainDir = config.brainDir;
   config.fake = process.env.APP_AI_FAKE === '1';
   return config;

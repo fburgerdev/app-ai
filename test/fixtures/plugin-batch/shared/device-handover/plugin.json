@@ -1,0 +1,6 @@
+{
+  "id": "device-handover",
+  "name": "Device handover",
+  "apiVersion": 1,
+  "description": "Move the inbox between a controller and a receiver using a shared data repository."
+}

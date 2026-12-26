@@ -9,7 +9,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { WebSocket } from 'ws';
 import { Decrypter, generateX25519Identity } from 'age-encryption';
 import { cleanup, freePort, patience } from './helpers.mjs';
 
@@ -289,8 +288,10 @@ test('hub ownership survives restarts and returns only on request', async () => 
   const pluginsOnHub = (await call(lap, 'GET', '/api/state')).data;
   assert.deepEqual(pluginsOnHub.settings.pluginLibraries, [{ repo: libraryRepo, revision: libraryRevision }]);
   assert.equal(pluginsOnHub.settings.plugins['handover-example'].enabled, true);
+  // The receiver accepts ownership before its pinned plugins finish downloading.
+  await until(async () => (await call(lap, 'GET', '/api/plugins/handover-example/browser.js')).status === 200,
+    'the receiver serves the enabled plugin through the bridge');
   assert.ok(fs.existsSync(cached('hub')));
-  assert.equal((await call(lap, 'GET', '/api/plugins/handover-example/browser.js')).status, 200);
   assert.ok(!git(path.join(dir, 'hub'), 'ls-files', 'plugin-checkouts').trim());
   assert.equal((await fetch(lap + '/')).status, 200);
   await call(pi, 'POST', '/api/update/fake', { version: 'hub1111' });
@@ -341,12 +342,6 @@ test('hub ownership survives restarts and returns only on request', async () => 
   assert.equal(connections.google.email, 'hub@example.com');
   assert.ok(fs.existsSync(path.join(dir, 'hub', 'google-token.json')));
   assert.ok(!fs.existsSync(path.join(dir, 'controller', 'google-token.json')));
-  await new Promise((resolve, reject) => {
-    const talk = new WebSocket(lap.replace('http:', 'ws:') + '/walk/ws', { origin: lap, handshakeTimeout: 5000 });
-    talk.once('error', reject);
-    talk.once('open', () => talk.close());
-    talk.once('close', resolve);
-  });
   const work = (await call(lap, 'POST', '/api/threads', { text: 'Work from the hub' })).data.thread;
   await answered(pi, work.id, 1);
   await stop('hub');
@@ -354,7 +349,7 @@ test('hub ownership survives restarts and returns only on request', async () => 
   const unavailable = await fetch(lap + '/', { headers: { Accept: 'text/html' } });
   assert.equal(unavailable.status, 502);
   assert.equal(unavailable.headers.get('cache-control'), 'no-store');
-  assert.match(await unavailable.text(), /The laptop bridge is running/);
+  assert.match(await unavailable.text(), /Your inbox is still on Hub/);
   assert.equal((await call(lap, 'GET', '/api/status')).data.link.active, 'remote');
   await stop('controller');
   const fetchHead = path.join(dir, 'controller', '.git', 'FETCH_HEAD');
@@ -375,6 +370,20 @@ test('hub ownership survives restarts and returns only on request', async () => 
   start('hub', piPort, { hubHandover: true });
   await up(pi);
   assert.equal((await call(pi, 'GET', '/api/state')).status, 503);
+});
+
+test('malformed ownership stops startup without replacing the saved record', async () => {
+  const name = 'broken-owner';
+  const profile = path.join(dir, name);
+  fs.mkdirSync(profile);
+  const record = path.join(profile, 'link.json');
+  const saved = '{"choice":"remote","handedOverAt":"unknown"}';
+  fs.writeFileSync(record, saved);
+  start(name, await freePort(), { hubHandover: true, remote: pi });
+  const exit = await new Promise(resolve => procs[name].once('exit', resolve));
+  assert.notEqual(exit, 0);
+  assert.match(fs.readFileSync(path.join(dir, `${name}.log`), 'utf8'), /Invalid link.json ownership record/);
+  assert.equal(fs.readFileSync(record, 'utf8'), saved);
 });
 
 test('one encrypted Google connection moves in both directions and disconnect supersedes old logins', async () => {

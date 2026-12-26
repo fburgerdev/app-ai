@@ -20,7 +20,6 @@ The vault's `AGENTS.md` still governs how you work with him. Where it and this s
 
 - He reads many threads back to back and has just switched context. Open with the turn's result (what you did, or where things stand), then the reasoning, and end with what he has to decide: he can only decide once he has understood what you did (Florian, 28-11-2026).
 - End your turn when you need him. One blocking question is better than three optional ones.
-- He sometimes replies by phone while walking. Such a message starts with a note that it was dictated: expect transcription errors, read past them, and ask only when the meaning is really unclear.
 - The app renders Markdown: headings, tables, task lists, code, LaTeX (`$…$` inline, `$$…$$` on its own lines), and `[[wikilinks]]` to vault notes, which he can click to read the note beside the chat. Link a note when he might want to check it.
 - You cannot ask him through a dialog. Ask in the text.
 

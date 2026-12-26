@@ -106,7 +106,10 @@ fs.writeFileSync(path.join(seed, 'Core', 'Projects', 'Projects Index.md'), '# Pr
 git(seed, 'checkout', '-B', 'main'); git(seed, 'add', '-A'); git(seed, 'commit', '-m', 'seed'); git(seed, 'push', 'origin', 'main');
 fs.mkdirSync(data, { recursive: true });
 fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRepo: vault, dataRepo: '', cards: { auto: false }, report: { auto: false } }));
-const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], { env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data }, stdio: ['ignore', fs.openSync(path.join(dir, 'log'), 'w'), 'inherit'] });
+const libraries = path.join(dir, 'libraries');
+fs.cpSync(new URL('./fixtures/plugin-batch/shared/daily-reports/', import.meta.url), path.join(libraries, 'shared', 'daily-reports'), { recursive: true });
+fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ plugins: { 'daily-reports': { enabled: true } } }));
+const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], { env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data, APP_AI_PLUGINS_DIR: libraries }, stdio: ['ignore', fs.openSync(path.join(dir, 'log'), 'w'), 'inherit'] });
 test.after(() => cleanup(dir, [server]));
 const call = async (method, url, body) => {
   const res = await fetch(`http://localhost:${port}${url}`, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -114,7 +117,7 @@ const call = async (method, url, body) => {
 };
 
 test('a report is written on request, shows where it comes from, and takes in what he adds', async () => {
-  await until(async () => (await call('GET', '/api/state')).data.brain.brain.ready, 'brain cloned', 40000);
+  await until(async () => (await call('GET', '/api/state')).data.brain.brain.ready && (await call('GET', '/api/reports')).data.enabled, 'brain cloned and reports available', 40000);
   const { today, days } = (await call('GET', '/api/reports')).data;
   assert.equal(days.length, 14);
   assert.equal(days[0].day, today);
@@ -144,4 +147,14 @@ test('an empty day, and days that are not', async () => {
   assert.deepEqual([r.items, r.headline], [[], '']);
   assert.equal((await call('POST', `/api/reports/${shiftDay(today, 1)}/make`, {})).status, 400, 'tomorrow');
   assert.equal((await call('GET', '/api/reports/nonsense')).status, 404);
+});
+
+test('turning Reports off keeps history and rejects both changes', async () => {
+  assert.equal((await call('PUT', '/api/plugins/daily-reports', { enabled: false })).status, 200);
+  const { today, enabled, pending, filesNotes } = (await call('GET', '/api/reports')).data;
+  assert.deepEqual({ enabled, pending, filesNotes }, { enabled: false, pending: [], filesNotes: false });
+  const { report } = (await call('GET', `/api/reports/${today}`)).data;
+  assert.equal(report.added[0].text, 'Met Ben at the market');
+  assert.equal((await call('POST', `/api/reports/${today}/make`, {})).status, 409);
+  assert.equal((await call('POST', `/api/reports/${today}/add`, { text: 'Read only' })).status, 409);
 });

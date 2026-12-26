@@ -31,15 +31,18 @@ import { events } from './store.js';
 import * as gate from './gate.js';
 import { bridgePage } from './bridge-page.js';
 import { canShareConnection, shareExistingConnection } from './google.js';
+import { handoverBootState, selectHandoverPolicy } from './handover-policy.js';
 
 let config;
 let isBusy = () => false;
+let authorization = () => ({});
 let choice = 'local'; // local: the laptop does the work | remote: handed over to the Pi
 let lastTick = Date.now();
 let active = 'local'; // where the page's requests go right now: local | remote
 let online = false;
 let misses = 0;
 let switching = false;
+let activationMayHaveReachedPeer = false;
 let note = '';
 let step = ''; // what the handover is doing right now, in a few words
 let handedOverAt = 0;
@@ -53,18 +56,22 @@ const LEASE_MS = 3 * 60_000;
 // (`startGraceMs` in config.json; none with the stand-in Claude, so the tests need not wait.)
 let leaseAt = 0;
 let hubActive = false;
+let hubEpoch = 0;
 const durable = () => config?.hubHandover === true;
 export const hubStandby = () => durable() && !enabled() && !hubActive;
-export const handoverInProgress = () => durable() && choice !== active;
+export const receiverEpoch = () => hubEpoch;
+export const handoverInProgress = () => durable() && enabled() && (switching || choice !== active);
 export const maySyncPeriodically = () => !durable() || (enabled() ? choice === 'local' && active === 'local' : hubActive);
 export function assignHub(active) {
-  if (!durable() || enabled()) throw Error('This device is not configured as the app-ai hub.');
-  if (!active && isBusy()) throw Error('Waiting for active hub work to finish.');
+  if (!durable() || enabled()) throw Error('This device is not configured as the handover receiver.');
+  if (!active && isBusy()) throw Error('Waiting for active work on the receiver to finish.');
+  const epoch = active ? hubEpoch : hubEpoch + 1;
   const file = CHOICE_FILE();
-  fs.writeFileSync(file + '.tmp', JSON.stringify({ hubActive: active }), { flush: true });
+  fs.writeFileSync(file + '.tmp', JSON.stringify({ hubActive: active, hubEpoch: epoch }), { flush: true });
   fs.renameSync(file + '.tmp', file);
   hubActive = active;
-  if (!active) events.emit('link-switched', {});
+  hubEpoch = epoch;
+  events.emit('link-switched', {});
 }
 const streams = new Set(); // passed-on requests still open (the live updates)
 
@@ -78,13 +85,18 @@ function remember() {
   fs.writeFileSync(file + '.tmp', JSON.stringify({ choice, handedOverAt }) + '\n', { flush: true });
   fs.renameSync(file + '.tmp', file);
 }
-function recall(strict = durable()) {
-  try { return JSON.parse(fs.readFileSync(CHOICE_FILE(), 'utf8')); } catch (err) {
-    if (strict && err.code !== 'ENOENT') throw err;
-    return {};
+export function readBootState(topology) {
+  let record = {};
+  try { record = JSON.parse(fs.readFileSync(CHOICE_FILE(), 'utf8')); }
+  catch (err) {
+    if (err.code !== 'ENOENT') throw new Error(`Could not read link.json ownership: ${err.message}`);
   }
+  const state = handoverBootState(topology, record);
+  const { hubEpoch = 0 } = record;
+  if (!Number.isSafeInteger(hubEpoch) || hubEpoch < 0 || hubEpoch && topology.role !== 'receiver')
+    throw Error('Invalid link.json receiver transfer sequence.');
+  return { ...state, hubEpoch };
 }
-export const startsAsBridge = (cfg) => Boolean(cfg.hubHandover && cfg.remote && recall(true).handedOverAt);
 function setChoice(next) {
   if (choice === next) return;
   const previous = choice;
@@ -96,7 +108,8 @@ function setChoice(next) {
 // laptop while it does the work and is not handing over; on the Pi while the laptop has
 // not said for a few minutes that it does.
 // Nothing starts by itself either while locked for an update or a handover (gate.js).
-export const mayRunBackground = () => !finalizing && !gate.isLocked() && (enabled() ? choice === 'local' && !isRemote() : Date.now() - leaseAt > LEASE_MS);
+export const mayRunBackground = () => !finalizing && !gate.isLocked() && !hubStandby() &&
+  (enabled() ? choice === 'local' && !isRemote() : durable() || Date.now() - leaseAt > LEASE_MS);
 
 // Getting ready to suspend: no new background work starts, and what is here is saved, so
 // the status line can say when the computer can sleep. Any message from Florian ends it.
@@ -113,7 +126,23 @@ export function takeLease(on) { leaseAt = on ? Date.now() : 0; }
 export function status() {
   return {
     enabled: enabled(), choice, active, online, switching, note, step, handedOverAt, checkedAt, finalizing,
+    canStart: handoverPolicy().canStart,
     remote: config.remote, remoteName: config.remoteName, localName: config.localName,
+  };
+}
+
+export function handoverPolicy() {
+  const owner = hubStandby() ? 'remote' : active;
+  return selectHandoverPolicy(config.handoverTopology, { ...authorization(), active: owner,
+    choice: enabled() ? choice : owner, switching });
+}
+
+export function deviceStatus() {
+  const { role, localName, peerName } = config.handoverTopology;
+  return {
+    role, localName, peerName, active: hubStandby() ? 'remote' : active,
+    inProgress: switching || choice !== active, online: enabled() && checkedAt ? online : null,
+    sharedDataConfigured: Boolean(config.dataRepo),
   };
 }
 
@@ -175,16 +204,21 @@ function cutOver(to) {
 }
 
 async function toRemote() {
+  let epoch;
   if (durable()) {
     if (!datasync.dataSyncStatus().enabled) throw Error('Configure the shared app-ai data repository first.');
     const peer = await remoteCall('GET', '/api/sync/hub');
     if (peer.protocol !== 1) throw Error('The peer is not a prepared app-ai hub.');
+    epoch = peer.epoch;
     if (peer.active) {
-      handedOverAt = Date.now();
-      remember();
-      cutOver('remote');
+      if (!activationMayHaveReachedPeer) throw Error(`${config.remoteName} already owns another active inbox.`);
+      completeHandover('remote');
       return;
     }
+    // An earlier attempt may have reached the receiver. Probe it before
+    // consulting current settings, which only authorize new activation.
+    const policy = selectHandoverPolicy(config.handoverTopology, authorization());
+    if (!policy.canStart) throw Error('Device handover is unavailable. The receiver is still on standby.');
     if (peer.shareGoogle) await shareExistingConnection();
   }
   // The laptop's threads go to GitHub and the Pi takes them in, before anything moves.
@@ -192,26 +226,39 @@ async function toRemote() {
   await datasync.saveNow('handover');
   const unsaved = await datasync.notOnGithub();
   if (unsaved) throw new Error(`could not save to GitHub first (${unsaved})`);
+  if (!selectHandoverPolicy(config.handoverTopology, authorization()).canStart)
+    throw Error('Device handover is off or unavailable.');
   step = `${config.remoteName} takes everything in`;
   if (!durable()) await remoteCall('POST', '/api/sync/pull', { timeout: 120_000 });
   // The Pi does the background work from now on.
-  if (durable()) await remoteCall('POST', '/api/sync/hub/activate?revision=' + await datasync.handoverRevision(), { timeout: 120_000 });
-  else await remoteCall('POST', '/api/sync/lease?release=1', { timeout: 10_000 }).catch(() => {});
+  if (durable()) {
+    const revision = await datasync.handoverRevision();
+    activationMayHaveReachedPeer = true;
+    const query = new URLSearchParams({ revision });
+    if (Number.isSafeInteger(epoch)) query.set('epoch', epoch);
+    await remoteCall('POST', '/api/sync/hub/activate?' + query, { timeout: 120_000 });
+  } else await remoteCall('POST', '/api/sync/lease?release=1', { timeout: 10_000 }).catch(() => {});
   step = '';
-  handedOverAt = Date.now();
-  cutOver('remote');
-  remember();
+  completeHandover('remote');
+}
+
+function completeHandover(owner) {
+  const previous = handedOverAt;
+  const previousChoice = choice;
+  choice = owner;
+  handedOverAt = owner === 'remote' ? Date.now() : 0;
+  try { remember(); } catch (err) { handedOverAt = previous; choice = previousChoice; throw err; }
+  activationMayHaveReachedPeer = false;
+  cutOver(owner);
 }
 
 async function toLocal() {
   if (durable()) {
     if (!datasync.dataSyncStatus().enabled) throw Error('Configure the shared app-ai data repository first.');
-    step = 'Waiting for the hub to save';
+    step = `Waiting for ${config.remoteName} to save`;
     const saved = await remoteCall('POST', '/api/sync/hub/pause' + (canShareConnection() ? '?shareGoogle=1' : ''), { timeout: 120_000 });
     await datasync.receiveHandover(saved.revision);
-    handedOverAt = 0;
-    remember();
-    cutOver('local');
+    completeHandover('local');
     step = '';
     return;
   }
@@ -220,9 +267,7 @@ async function toLocal() {
   step = 'Taking everything in';
   await datasync.pullNow().catch((err) => log(`link: working from what is on this computer (${err.message})`));
   step = '';
-  handedOverAt = 0;
-  cutOver('local');
-  remember();
+  completeHandover('local');
   if (online) remoteCall('POST', '/api/sync/lease', { timeout: 10_000 }).catch(() => {});
 }
 
@@ -237,7 +282,7 @@ async function settle() {
     return;
   }
   if (want === 'remote' && !online) {
-    if (durable()) { setNote('Waiting for the hub to reconnect.'); return; }
+    if (durable()) { setNote(`Waiting for ${config.remoteName} to reconnect.`); return; }
     // Not handed over yet, and the Pi is off: no handing over to a Pi that is off. One
     // missed answer is not "off": only two in a row give up.
     if (misses < 2) return;
@@ -280,37 +325,54 @@ export async function remoteSave() {
   try { await remoteCall('POST', '/api/sync/push', { timeout: 120_000 }); return true; } catch { return false; }
 }
 
-export function choose(next) {
-  if (durable() && (switching || choice !== active)) return Promise.resolve(status());
-  setChoice(next === 'remote' ? 'remote' : 'local');
+export async function choose(next) {
+  const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+  if (next !== 'local' && next !== 'remote') fail(400, 'Choose local or remote.');
+  if (!enabled()) fail(409, 'This installation is not configured as the handover controller.');
+  if (next === choice) return status();
+  if (durable() && switching) fail(409, 'Handover is in progress.');
+  if (durable() && next === 'local' && active === 'local' && activationMayHaveReachedPeer) {
+    switching = true;
+    void toLocal().then(() => setNote(''), error => {
+      step = '';
+      setNote(`Could not confirm the receiver has paused: ${error.message}`);
+    }).finally(() => { switching = false; });
+    return status();
+  }
+  if (next === 'remote') {
+    if (!handoverPolicy().canStart) fail(409, 'Enable Device handover and configure shared data sync before transferring the inbox.');
+    if (durable() && !await datasync.handoverDataReachable()) fail(503, 'Shared data sync is unreachable.');
+    if (next === choice) return status();
+    if (!handoverPolicy().canStart) fail(409, 'Device handover is off or unavailable.');
+  }
+  setChoice(next);
   note = '';
   if ((choice === 'remote') !== (active === 'remote')) step = choice === 'remote' ? 'Starting the handover' : 'Taking everything back';
   else step = '';
   tick();
-  return Promise.resolve(status());
+  return status();
 }
 
-export async function initLink(cfg, { busy }) {
+export async function initLink(cfg, { busy, boot, authorize }) {
   config = cfg;
   isBusy = busy;
+  authorization = authorize;
   if (durable()) gate.alsoWhen(() => hubStandby() || (enabled() && (choice !== 'local' || active !== 'local')) ? 'handover' : '');
   // A handover he asked for locks this computer until it has gone through: what is sent
   // meanwhile waits, and the Pi starts it once it has taken over (Florian, 23-11-2026).
   gate.alsoWhen(() => (enabled() && choice === 'remote' && active === 'local' ? 'handover' : ''));
   if (!enabled()) {
-    if (durable()) { hubActive = recall().hubActive === true; return; }
+    if (durable()) { hubActive = boot.receiverActive; hubEpoch = boot.hubEpoch; return; }
     const grace = Number(cfg.startGraceMs ?? (cfg.fake ? 0 : 45_000));
     if (grace > 0) leaseAt = Date.now() - LEASE_MS + grace;
     return;
   }
   // Handed over before the app stopped: still handed over. The laptop did nothing since,
   // so the page goes straight to the Pi.
-  const kept = recall();
-  if (durable() && kept.handedOverAt) { handedOverAt = kept.handedOverAt; active = 'remote'; }
-  if (kept.choice === 'remote') {
-    choice = 'remote';
-    if (kept.handedOverAt) { handedOverAt = kept.handedOverAt; active = 'remote'; }
-    log(`link: ${kept.handedOverAt ? 'still handed over to' : 'handing over to'} ${config.remoteName}, as before the restart`);
+  ({ active, choice, handedOverAt } = boot);
+  activationMayHaveReachedPeer = durable() && active === 'local' && boot.inProgress;
+  if (active === 'remote' || choice === 'remote') {
+    log(`link: ${active === 'remote' ? 'still handed over to' : 'handing over to'} ${config.remoteName}, as before the restart`);
   } else log(`link: ${config.localName} does the work; ${config.remoteName} is ${config.remote}`);
   // Starting up: whatever the Pi has that is not on GitHub yet comes over first.
   if (!durable()) ping().then(async (up) => {
@@ -364,37 +426,10 @@ export function passOn(req, res) {
   out.on('error', (err) => {
     streams.delete(out);
     if (res.headersSent) { res.destroy(); return; }
-    if (page) res.status(502).set('Cache-Control', 'no-store').type('html').send(bridgePage);
+    if (page) res.status(502).set('Cache-Control', 'no-store').type('html').send(bridgePage(config.remoteName));
     else res.status(502).json({ error: `${config.remoteName} did not answer (${err.code || err.message}). Checking whether it is still there…` });
     tick();
   });
   res.on('close', () => { if (!res.writableEnded) out.destroy(); streams.delete(out); });
   req.pipe(out);
-}
-
-// Talk uses the same browser address as the rest of the app, including in an SSH
-// tunnel. The caller has already checked the browser's Host and Origin.
-export function passUpgrade(req, socket, head) {
-  const { target, headers, lib } = upstream(req);
-  if (headers.upgrade?.toLowerCase() !== 'websocket') return socket.destroy();
-  if (req.url.split('?')[0] === '/walk/ws') headers.origin = target.origin;
-  const out = lib.request(target, { method: req.method, headers });
-  streams.add(socket);
-  socket.on('error', () => socket.destroy());
-  socket.once('close', () => { streams.delete(socket); out.destroy(); });
-  out.once('error', () => socket.destroy());
-  out.once('response', (back) => { back.resume(); socket.destroy(); });
-  out.once('upgrade', (res, peer, pending) => {
-    peer.on('error', () => socket.destroy());
-    peer.once('close', () => socket.destroy());
-    socket.once('close', () => peer.destroy());
-    if (socket.destroyed) return peer.destroy();
-    const lines = [`HTTP/1.1 ${res.statusCode} ${res.statusMessage}`];
-    for (let i = 0; i < res.rawHeaders.length; i += 2) lines.push(`${res.rawHeaders[i]}: ${res.rawHeaders[i + 1]}`);
-    socket.write(lines.join('\r\n') + '\r\n\r\n');
-    if (pending.length) socket.write(pending);
-    if (head.length) peer.write(head);
-    socket.pipe(peer).pipe(socket);
-  });
-  out.end();
 }

@@ -20,7 +20,7 @@ import { logRead, logToolRead } from './reads.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { messageText, readPrompt, todayLine, dateDMY, dateTimeDMY, voiceActivity } from './util.js';
+import { messageText, readPrompt, todayLine, dateDMY, dateTimeDMY } from './util.js';
 import { getState, setState, MODELS, TIERS, TIER_NAMES, isTier, allTiers, quickNames } from './state.js';
 import { projectContext, repoOf, projectChoices, followRenames } from './projects.js';
 import { lastThreadOn } from './threadexport.js';
@@ -35,6 +35,7 @@ import { calendarProfile } from './calendar-policy.js';
 import { limitLabel, resumeAt, clock } from './limits.js';
 import * as retry from './retry.js';
 import { supervise } from './supervise.js';
+import { supervisorProfile } from './supervisor-policy.js';
 import * as gate from './gate.js';
 import * as stack from './stack.js';
 import { threadProvider } from './providers/index.js';
@@ -485,6 +486,11 @@ function startHeld(t, now = Date.now()) {
   const { held } = t;
   const added = t.pending || [];
   const kind = held.kind || 'limit';
+  if (kind === 'goahead' && (config.autoRetry.enabled === false || !supervisorProfile()?.continueWhenNoDecision)) {
+    store.updateThread(t.id, { state: 'ready', held: null, remerge: null, activity: '', queuedAt: now });
+    supervisorNote(t.id, '[The supervisor’s automatic continuation is off. Send a message to pick up the work.]');
+    return;
+  }
   const own = kind === 'limit' ? null : retry.resumeText(held, now);
   const prompt = [
     own ? own.prompt : `[The app: this turn was cut off by Claude's usage limit (the ${limitLabel(held.type)}) at ${dateTimeDMY(held.at)}. The limit has lifted now and the app started the turn again by itself; Florian has not written anything since, unless a message follows below. Carry on where you stopped and finish the work. Do not start over: look first at what is already there (what you wrote above, the files in the artifacts folder, commits on the thread's branch), and open the repo again if you were working in one. The message the turn was about:]`,
@@ -1202,17 +1208,24 @@ async function runTurn(threadId, prompt) {
     const queued = latest?.queued || [];
     const didWork = run.didWork;
     const clean = latest && !limited && !result.aborted && !result.error && !run.carryOn;
-    const autoGoAhead = config.autoRetry?.goAhead ?? brain.vaultWritable();
+    const profile = clean ? supervisorProfile() : null;
+    const autoGoAhead = profile?.continueWhenNoDecision === true && config.autoRetry.enabled !== false &&
+      didWork && !queued.length && !latest.doneAfter && latest.kind !== 'card' && !run.stackWait;
+    const reviewNext = profile?.reviewQueuedNext === true && queued.length > 0;
     let verdict = null;
-    if (clean && (queued.length || (autoGoAhead && didWork && !latest.doneAfter && latest.kind !== 'card'))) {
+    if (autoGoAhead || reviewNext) {
       activity('The supervisor looks at the reply');
-      verdict = await supervise({ reply: run.text, queued: queued.map((q) => q.text || '(only files)'), model: config.queue?.pickModel || 'haiku', fake: config.fake });
+      verdict = await supervise({
+        reply: run.text, queued: queued.map((q) => q.text || '(only files)'),
+        model: config.queue?.pickModel || 'haiku', fake: config.fake,
+        profile, continueWhenNoDecision: autoGoAhead, reviewQueuedNext: reviewNext,
+      });
     }
     // Ended on an error, Claude asked to look again later, or the reply only waited for a
     // go-ahead: it carries on by itself (retry.js), unless he added something meanwhile
     // (that goes first) or a safety handle is reached.
     // A lead waiting for its stack is woken by its subthreads, not by the supervisor.
-    const goahead = autoGoAhead && verdict?.verdict === 'goahead' && !queued.length && !run.stackWait ? (verdict.why || 'it only asked for a go-ahead') : '';
+    const goahead = autoGoAhead && verdict?.verdict === 'goahead' ? (verdict.why || 'it only asked for a go-ahead') : '';
     const plan = !limited && !result.aborted && latest && !(latest.pending || []).length && !(clean && queued.length)
       ? retry.turnPlan({ auto: latest.auto, error: result.error, carryOn: run.carryOn, goahead, didWork, opts: config.autoRetry })
       : null;
@@ -1247,7 +1260,8 @@ async function runTurn(threadId, prompt) {
     // or a stop it waits for him too.
     let nextTier = '';
     if (fresh.queued?.length) {
-      const why = result.aborted ? 'you stopped the assistant' : result.error ? 'the turn ended on an error' : verdict?.next === 'hold' ? (verdict.why || 'The assistant asked you something first') : '';
+      const holdNext = verdict?.next === 'hold' && supervisorProfile()?.reviewQueuedNext;
+      const why = result.aborted ? 'you stopped the assistant' : result.error ? 'the turn ended on an error' : holdNext ? (verdict.why || 'The assistant asked you something first') : '';
       if (why) {
         store.updateThread(threadId, { queuedHeld: why });
         if (!result.aborted) supervisorNote(threadId, `[The supervisor held what you queued as "Next": ${why}. Run it as it is, change it, or write something else.]`);
@@ -1295,9 +1309,6 @@ async function runTurn(threadId, prompt) {
       if (!result.error && !result.aborted) sign(threadId, { again: close }).catch(() => {});
       // All of its stack is in: it goes into main by itself (stack.js).
       if (!result.error && !result.aborted) stack.leadEnded(threadId);
-      if (close || stack.isPart(fresh)) return;
-      const walking = Date.now() - voiceActivity.at < 2 * 60 * 60_000;
-      if (config.voice.enabled || walking) spokenDigest(threadId, walking ? voiceActivity.lang : 'en').catch(() => {});
     }
   } finally {
     // A turn that broke off still gives the vault back, with nothing of it kept.
@@ -1358,60 +1369,6 @@ export function mergeFailed(threadId, { failure, detail = '', repo = '', branch 
   const prompt = retry.mergeFixPrompt({ repo: repo || t.repo, branch: branch || t.repoBranch, main: main || t.repoMain || 'main', failure, detail });
   holdAuto(threadId, { kind: 'merge', until: plan.until, reason: failure === 'clash' ? 'main clashes with the branch' : 'the tests failed', prompt, tier: t.lastTier || '', tries: plan.tries });
   return { fix: true };
-}
-
-// ---------- for calls: a reply as something to listen to ----------
-
-const digesting = new Map(); // threadId -> promise
-
-function plainSpeech(text) {
-  return String(text)
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (m, a, b) => b || a)
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/[#*_`>|]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-// The spoken version of a thread's latest reply, in the language the listener speaks.
-// Made once per reply and kept with the thread, so it can be read out without waiting
-// for a model.
-const LANGUAGES = { en: 'English', de: 'German' };
-
-export function spokenDigest(threadId, lang = 'en') {
-  const thread = store.getThread(threadId);
-  if (!thread) return Promise.resolve('');
-  if (thread.spoken && thread.spoken.at === thread.messageCount && (thread.spoken.lang || 'en') === lang) return Promise.resolve(thread.spoken.text);
-  const key = `${threadId}:${lang}`;
-  if (digesting.has(key)) return digesting.get(key);
-  const job = (async () => {
-    const at = thread.messageCount;
-    const last = store.readMessages(threadId).filter((m) => m.role === 'assistant').at(-1);
-    if (!last) return '';
-    let text;
-    if (last.error && !(last.parts || []).length) {
-      text = lang === 'de'
-        ? 'Der Assistent hat in diesem Thread mit einem Fehler aufgehört. Schau ihn dir am Bildschirm an.'
-        : 'The assistant stopped with an error in this thread. Have a look at it on a screen.';
-    } else {
-      const reply = messageText(last);
-      const result = await runAgent({
-        prompt: `The reply to turn into speech:\n\n---\n\n${reply.slice(0, 30_000)}`,
-        cwd: DATA_DIR,
-        systemAppend: readPrompt('digest.md', { language: LANGUAGES[lang] || 'English' }),
-        model: config.voice.digestModel,
-        mode: 'plain',
-        fake: config.fake,
-      });
-      // If the model is unavailable, the start of the reply itself is better than silence.
-      text = plainSpeech(result.finalText || result.text) || `${plainSpeech(reply).slice(0, 500)}`;
-    }
-    store.updateThread(threadId, { spoken: { at, text, lang } });
-    return text;
-  })().finally(() => digesting.delete(key));
-  digesting.set(key, job);
-  return job;
 }
 
 // ---------- a thread's signature: its name, its project, its type ----------

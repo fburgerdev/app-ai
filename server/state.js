@@ -82,7 +82,7 @@ export function quickNames(quick = load().quick) {
   return quick.length ? quick.map((q) => q.id) : [...TIER_NAMES];
 }
 
-// Which AI runs the small jobs without tools (the queue, the router, digests, labels, the
+// Which AI runs the small jobs without tools (the queue, the router, labels, the
 // daily report): Claude, or ChatGPT through Codex (providers/). Florian, 30-11-2026.
 export const BACKGROUND_PROVIDERS = ['claude', 'codex'];
 
@@ -294,6 +294,7 @@ export function setState(patch) {
   if (patch.look && typeof patch.look === 'object') next.look = cleanLook(patch.look, next.look);
   if (patch.alt && typeof patch.alt === 'object') next.alt = cleanAlt(patch.alt, next.alt);
   if (patch.plugins) next.plugins = patch.plugins;
+  if (patch.supervisorLegacy === false) next.supervisorLegacy = false;
   if (patch.pluginLibraries) next.pluginLibraries = librarySettings(patch.pluginLibraries);
   if (patch.focus != null) { const f = focusFrom(patch.focus, next.sleep); if (f) next.focus = f; }
   if (patch.sleep && typeof patch.sleep === 'object') {
@@ -316,9 +317,8 @@ export function setState(patch) {
 //   scratchpad   yours alone. Claude never reads it, in any run.
 //   notes        notes for Claude. The next brain update files them and empties the pad.
 //   profile      what the queue has learned about your choices. You can correct it.
-//   words        names and words you use, so the voice host can repair what the phone mishears.
 
-const PADS = { scratchpad: 'scratchpad.md', notes: 'notes-for-claude.md', profile: path.join('queue', 'profile.md'), words: 'voice-words.md' };
+const PADS = { scratchpad: 'scratchpad.md', notes: 'notes-for-claude.md', profile: path.join('queue', 'profile.md') };
 
 export function padFile(name) {
   return PADS[name] ? path.join(DATA_DIR, PADS[name]) : null;

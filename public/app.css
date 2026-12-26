@@ -177,7 +177,7 @@ kbd {
 @media (prefers-reduced-motion: reduce) { .pulse::before { animation: none; } .pulse::after { display: none; } }
 
 /* ---------- frame ----------
-   A top bar that is always there (inbox, mood line, talk, scratchpad, settings), and
+   A top bar that is always there (inbox, focus, usage, search, settings), and
    under it: the inbox (a drawer on the left), the thread, the side panel for files and
    notes, and the folder outline on the right. */
 
@@ -1576,7 +1576,7 @@ a.chip:hover { border-color: var(--muted); }
 .git-diff .is-del { color: var(--bad); background: rgba(255, 143, 143, 0.07); }
 .git-diff .is-hunk { color: var(--muted); }
 
-/* ---------- sleep time ---------- */
+/* Kept for pinned Wellbeing revisions and the temporary sleep screen fallback. */
 .sleep {
   position: fixed; inset: 0; z-index: 1000;
   display: grid; place-items: center;
@@ -1584,6 +1584,7 @@ a.chip:hover { border-color: var(--muted); }
   animation: sleep-in 0.6s ease;
 }
 .sleep[hidden] { display: none; }
+.sleep-night { z-index: 1001; }
 /* The night screen is dark in the light look too, so it carries its own colours. */
 .sleep { --text: #dfe1ee; --muted: #a9adc4; --faint: #7d819b; color: #dfe1ee; }
 .sleep .link { color: #a9adc4; }
@@ -1730,6 +1731,7 @@ a.chip:hover { border-color: var(--muted); }
 .sleep-z { flex: none; width: 12px; margin-left: -2px; color: var(--faint); font: italic 600 12px/1.5 var(--sans); text-align: center; }
 .sleep-main { min-width: 0; flex: 1; }
 .sleep-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; color: var(--text); font-size: 13.5px; }
+.sleep .sleep-text { display: block; color: var(--muted); font-size: inherit; }
 .sleep-sub { display: block; color: var(--faint); font-size: 12px; margin-top: 1px; }
 
 /* ---------- usage ---------- */
@@ -2061,7 +2063,7 @@ html.is-arranging .out-folded-list { max-height: 60vh; overflow: auto; }
 /* ---------- daily reports ---------- */
 
 .reports-new { width: 7px; height: 7px; border-radius: 50%; background: var(--you); }
-.reports-new[hidden] { display: none; }
+#open-reports[hidden], .reports-new[hidden] { display: none; }
 .reports { width: min(60rem, 94vw); height: min(48rem, 90dvh); }
 .reports[open] { grid-template-columns: 8.5rem minmax(0, 1fr); }
 .reports-days { overflow-y: auto; }

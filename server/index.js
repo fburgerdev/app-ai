@@ -21,7 +21,6 @@ import * as checkins from './checkins.js';
 import * as repos from './repos.js';
 import * as videokit from './videokit.js';
 import { COMPANION_PLUGIN, companionEntries, createCompanionRuntime } from './companion-apps.js';
-import * as speech from './speech.js';
 import * as datasync from './datasync.js';
 import * as link from './link.js';
 import * as events from './events.js';
@@ -46,7 +45,6 @@ import * as drafts from './drafts.js';
 import * as secrets from './secrets.js';
 import { addSecret, SecretError } from './addsecret.js';
 import { dateDMY, dateTimeDMY, readPrompt, todayLine } from './util.js';
-import { answerCall, attachVoice, voiceStatus, words as voiceWords } from './voice.js';
 import { ROOT } from './util.js';
 import { MAX_OWN_PINS, isOwnPin } from './pings.js';
 import { mountPlugins } from './plugins.js';
@@ -57,8 +55,16 @@ import { OUTLINE_PLUGIN, initOutline, outline, selectOutline } from './brain-out
 import { GMAIL_PLUGIN, legacyGmail } from './gmail-policy.js';
 import { CALENDAR_PLUGIN, initCalendar, legacyCalendar } from './calendar-policy.js';
 import { OPPORTUNITIES_PLUGIN, OPPORTUNITY_RULES_PLUGIN, initOpportunities, legacyOpportunity } from './opportunity-policy.js';
+import { DAILY_REPORT_PLUGIN, initReportPolicy, legacyReport } from './report-policy.js';
+import { SUPERVISOR_PLUGIN, initSupervisor, legacySupervisor } from './supervisor-policy.js';
+import { HANDOVER_PLUGIN } from './handover-policy.js';
 
 const config = loadConfig();
+const topology = config.handoverTopology;
+const linkBoot = link.readBootState(topology);
+const dedicatedHub = topology.role === 'receiver';
+const hubController = topology.role === 'controller' && topology.durable;
+const stateFile = path.join(DATA_DIR, 'state.json');
 let plugins;
 config.vaultReadOnly = false;
 const configuredVault = legacyVault(config);
@@ -104,22 +110,70 @@ initOpportunities(() => {
     : legacyOpportunityEligible(shared) ? legacyOpportunity.opportunityRules : null;
   return { opportunities, opportunityRules };
 });
+const configuredReportTime = String(config.report.at ?? '').trim();
+const legacyReportTime = config.report.auto && /^([01]?\d|2[0-3]):[0-5]\d$/.test(configuredReportTime)
+  ? configuredReportTime.padStart(5, '0') : '';
+initReportPolicy(() => {
+  const saved = getState().plugins[DAILY_REPORT_PLUGIN];
+  if (!saved) return config.report.auto ? { ...legacyReport, at: legacyReportTime } : null;
+  const policy = plugins?.backend(DAILY_REPORT_PLUGIN)?.dailyReports;
+  if (typeof policy?.template !== 'string' || !policy.template.trim()) return null;
+  try { return { template: policy.template, at: policy.schedule(saved.data) }; }
+  catch { return null; }
+});
+
+let existingProfile;
+const usesLegacySupervisor = state => existingProfile && state.supervisorLegacy !== false;
+const legacySupervisorSettings = () => ({
+  continueWhenNoDecision: config.autoRetry.goAhead ?? brain.vaultWritable(),
+  reviewQueuedNext: true,
+});
+initSupervisor(() => {
+  const state = getState();
+  const saved = state.plugins[SUPERVISOR_PLUGIN];
+  if (saved) return plugins?.backend(SUPERVISOR_PLUGIN)?.supervisor(saved.data);
+  return usesLegacySupervisor(state) ? { ...legacySupervisor, ...legacySupervisorSettings() } : null;
+});
+
+function installed(id) {
+  const entry = plugins?.catalog().entries.find(entry => entry.id === id);
+  return Boolean(entry && (!entry.repo || getState().pluginLibraries.some(
+    library => library.repo === entry.repo && library.revision === entry.revision,
+  )));
+}
+function handoverPreference() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    const isRecord = value => value && typeof value === 'object' && !Array.isArray(value);
+    if (!isRecord(saved) || Object.hasOwn(saved, 'plugins') && !isRecord(saved.plugins)) return null;
+    if (!Object.hasOwn(saved.plugins || {}, HANDOVER_PLUGIN)) return undefined;
+    const value = saved.plugins[HANDOVER_PLUGIN]?.enabled;
+    return typeof value === 'boolean' ? value : null;
+  } catch (error) {
+    return error.code === 'ENOENT' && !Object.hasOwn(getState().plugins, HANDOVER_PLUGIN) ? undefined : null;
+  }
+}
 
 // Keep the personal fallback through a staggered library update on an existing Brain.
 function legacyOpportunityEligible(shared) {
   return !shared || shared.enabled === true && shared.data?.legacyBrain === true;
 }
 initReads(config);
-speech.initSpeech(config);
 queue.initQueue(config);
 cards.initCards(config);
 initWorkFiles({ log });
-await datasync.initDataSync(config, { restore: !link.startsAsBridge(config) });
+await datasync.initDataSync(config, { restore: linkBoot.restoreOnBoot });
+existingProfile = fs.existsSync(stateFile) || fs.readdirSync(path.join(DATA_DIR, 'threads')).length > 0 ||
+  fs.existsSync(path.join(DATA_DIR, 'brain', '.git')) || typeof config.autoRetry.goAhead === 'boolean';
 await google.reloadSharedConnection();
 // Threads are loaded after the data repo had its chance to restore them.
 store.loadThreads();
 // When the other computer's state comes in later, everything kept in memory is read again.
-datasync.onReload(() => { store.reloadThreads(); reloadState(); queue.reloadQueue(); reloadLabels(); });
+datasync.onReload(() => {
+  store.reloadThreads(); reloadState(); queue.reloadQueue(); reloadLabels();
+  existingProfile ||= fs.existsSync(stateFile);
+  days.policyChanged();
+});
 datasync.onReload(google.reloadSharedConnection);
 
 const app = express();
@@ -136,18 +190,6 @@ const allowedHosts = new Set([...localHosts, ...(config.allowedHosts || []).map(
 const arrivesThroughBridge = (req) => req.headers['x-app-ai-bridge'] === '1';
 const isLoopbackHost = (req) => localHosts.has(String(req.headers.host || '').toLowerCase());
 const isLocal = (req) => isLoopbackHost(req) && !arrivesThroughBridge(req);
-
-// Twilio's "a call is coming in". It arrives from the internet, so it is checked on its
-// own terms (Twilio's signature and your phone number) instead of by address.
-app.post('/voice/twiml', (req, res, next) => {
-  if (link.hubStandby() || link.handoverInProgress()) return res.sendStatus(503);
-  if (link.isRemote()) return link.passOn(req, res);
-  next();
-}, express.urlencoded({ extended: false }), (req, res) => {
-  const out = answerCall(config, { path: req.originalUrl, params: req.body || {}, signature: req.headers['x-twilio-signature'] });
-  if (out.type) res.type(out.type);
-  res.status(out.status).send(out.body);
-});
 
 app.use((req, res, next) => {
   if (!allowedHosts.has(String(req.headers.host || '').toLowerCase())) return res.status(403).send('Forbidden');
@@ -217,9 +259,14 @@ const pruner = createPruner({
 // Only this computer's own turns: the other computer's are its to wait for. (The Pi's
 // update waited an hour on 23-11-2026 for a turn the laptop ran.)
 const isBusy = () => store.listThreads().some((t) => t.state === 'working' && !t.held && store.mine(t)) || extraction.extractionStatus().running || cards.cardsStatus().running || Boolean(days.reportsRunning()) || pruner.status().partRunning || anyShipping() || google.changingGoogleConnection();
-await link.initLink(config, { busy: () => Boolean(isBusy()) });
-const dedicatedHub = config.hubHandover && !config.remote;
-const hubController = config.hubHandover && Boolean(config.remote);
+await link.initLink(config, {
+  boot: linkBoot,
+  busy: () => Boolean(isBusy()),
+  authorize: () => {
+    const data = datasync.dataSyncStatus();
+    return { preference: handoverPreference(), installed: installed(HANDOVER_PLUGIN), dataSyncEnabled: data.enabled && !data.error };
+  },
+});
 // A reload checks both sides of a durable pairing, including a hub in standby.
 // A busy host keeps working and its normal updater will try again.
 let lastReloadCheck = 0;
@@ -234,31 +281,65 @@ app.post('/api/update/refresh', (req, res) => {
   res.sendStatus(202);
   refreshLocalAndHub();
 });
+let receiving = false;
+app.get('/api/device-handover', (req, res) => {
+  const status = link.deviceStatus();
+  res.set('Cache-Control', 'no-store').json({ ...status, inProgress: status.inProgress || receiving });
+});
+function guardHandoverPreference(id) {
+  if (id === HANDOVER_PLUGIN && (dedicatedHub || !link.handoverPolicy().canTurnOff))
+    throw Object.assign(new Error('Take the inbox back to the controller before changing Device handover.'), { status: 409 });
+}
+app.put('/api/plugins/:id', (req, res, next) => {
+  try { guardHandoverPreference(req.params.id); next(); }
+  catch (error) { res.status(error.status).json({ error: error.message }); }
+});
 if (dedicatedHub) {
-  app.get('/api/sync/hub', (req, res) => res.json({ protocol: 1, active: !link.hubStandby(), shareGoogle: google.canShareConnection() }));
-  app.post('/api/sync/hub/activate', async (req, res) => {
-    if (!datasync.dataSyncStatus().enabled) return res.status(503).json({ error: 'Hub data sync is unavailable.' });
+  const transfer = fn => async (req, res) => {
+    if (!datasync.dataSyncStatus().enabled) return res.status(503).json({ error: 'Shared data sync is unavailable.' });
+    if (receiving) return res.status(409).json({ error: 'Another transfer is in progress.' });
+    receiving = true;
+    try { await fn(req, res); }
+    catch (error) { res.status(503).json({ error: error.message }); }
+    finally { receiving = false; }
+  };
+  app.get('/api/sync/hub', (req, res) => res.json({
+    protocol: 1, active: !link.hubStandby(), shareGoogle: google.canShareConnection(), epoch: link.receiverEpoch(),
+  }));
+  app.post('/api/sync/hub/activate', transfer(async (req, res) => {
+    // Pausing advances the local sequence so a late activation request
+    // cannot wake the receiver after the controller has taken work back.
+    const oldController = topology.source === 'legacy' && req.query.epoch === undefined;
+    if (!oldController && req.query.epoch !== String(link.receiverEpoch()))
+      return res.status(409).json({ error: 'The receiver has already settled that handover.' });
     if (link.hubStandby()) {
       await datasync.receiveHandover(req.query.revision);
+      const desired = handoverPreference();
+      // The preference arrives in the transferred revision. A new receiver
+      // need not have loaded the library or opened the inbox in standby.
+      if (desired !== true && !(desired === undefined && topology.source === 'legacy'))
+        return res.status(409).json({ error: 'Device handover is off or its shared preference is unavailable.' });
       link.assignHub(true);
     }
     res.json({ ok: true });
-  });
-  app.post('/api/sync/hub/pause', async (req, res) => {
-    if (!datasync.dataSyncStatus().enabled) return res.status(503).json({ error: 'Hub data sync is unavailable.' });
+  }));
+  app.post('/api/sync/hub/pause', transfer(async (req, res) => {
     if (!link.hubStandby() && req.query.shareGoogle === '1') await google.shareExistingConnection();
     link.assignHub(false);
     await datasync.saveNow('handover');
     const error = await datasync.notOnGithub();
     if (error) return res.status(503).json({ error });
     res.json({ ok: true, revision: await datasync.handoverRevision() });
-  });
-  app.use('/api', (req, res, next) => link.hubStandby() && req.path !== '/health'
-    ? res.status(503).json({ error: 'The laptop owns app-ai.' }) : next());
+  }));
   app.get('/api/sync/hub/repos', (req, res) => res.json({ repos: repos.clonedRepos() }));
+  app.use('/api', (req, res, next) => link.hubStandby() && req.path !== '/health'
+    ? res.status(503).json({ error: `${topology.peerName} owns app-ai.` }) : next());
 }
 app.get('/api/link', (req, res) => res.json(link.status()));
-app.post('/api/link', express.json(), async (req, res) => res.json(await link.choose(req.body?.choice)));
+app.post('/api/link', express.json(), async (req, res) => {
+  try { res.json(await link.choose(req.body?.choice)); }
+  catch (error) { res.status(error.status || 500).json({ error: error.message }); }
+});
 if (config.hubHandover && config.remote) {
   app.use('/api', (req, res, next) => {
     if (link.handoverInProgress() && !['GET', 'HEAD'].includes(req.method))
@@ -268,6 +349,7 @@ if (config.hubHandover && config.remote) {
 }
 // The other computer hands over: take in what it saved, or save what is here.
 app.post('/api/sync/pull', async (req, res) => {
+  if (hubController && !link.maySyncPeriodically()) return res.status(409).json({ error: 'This device is waiting for the inbox.' });
   try { res.json({ ok: true, changed: await datasync.pullNow() }); } catch (err) { res.status(502).json({ error: err.message }); }
 });
 // The laptop says every few seconds that it is doing the work, so the Pi leaves the
@@ -287,7 +369,7 @@ app.get('/api/status', async (req, res) => {
     return res.json({
       show: true, link: l, busy: { threads: [], extracting: false, cards: false },
       saved: { enabled: false }, unpushed: [], locked: true,
-      stage: l.switching ? 'getting-ready' : 'safe', safe: !l.switching,
+      stage: link.handoverInProgress() ? 'getting-ready' : 'safe', safe: !link.handoverInProgress(),
       canFetchHubRepos: isLocal(req),
       bridgeVersion: version.commit,
     });
@@ -326,7 +408,7 @@ app.get('/api/status', async (req, res) => {
 if (hubController) {
   let fetchingRepos;
   app.post('/api/link/fetch-repos', async (req, res) => {
-    if (!isLocal(req)) return res.status(403).json({ error: 'Open app-ai on the laptop to fetch hub repos.' });
+    if (!isLocal(req)) return res.status(403).json({ error: 'Open app-ai on the controller to fetch the receiver’s repos.' });
     if (!link.isRemote()) return res.status(409).json({ error: 'The hub needs to own the inbox to fetch its repos.' });
     fetchingRepos ??= (async () => {
       const names = await link.remoteRepos();
@@ -470,9 +552,8 @@ app.get('/api/companion-apps/configuration', (req, res) => res.json({ entries: c
 
 // Uploads carry a whole file and get a larger limit; everything else stays small.
 const smallJson = express.json({ limit: '5mb' });
-const BIG = new Set(['/api/uploads', '/api/speech/hear']);
 const uploadJson = express.json({ limit: '36mb' });
-app.use((req, res, next) => (BIG.has(req.path) ? uploadJson : smallJson)(req, res, next));
+app.use((req, res, next) => (req.path === '/api/uploads' ? uploadJson : smallJson)(req, res, next));
 app.post('/api/handoff', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (!handoffEnabled()) return res.status(404).json({ error: 'Enable Handoff in Settings → Plugins.' });
@@ -495,6 +576,7 @@ async function syncVault({ warm = true } = {}) {
   });
   if (result === 'busy') vaultRetry = setTimeout(() => syncVault().catch(error => log(`vault: ${error.message}`)), 1000).unref();
   if (result === 'changed' && warm) void refreshVault();
+  days.policyChanged();
   await syncOpportunities();
 }
 
@@ -560,10 +642,33 @@ async function syncOpportunities() {
   store.events.emit('cards', cards.cardsStatus());
 }
 
+async function syncWorkflowPlugins() {
+  if (!link.maySyncPeriodically()) return;
+  const state = getState();
+  const saved = state.plugins;
+  const next = { ...saved };
+  if (installed(DAILY_REPORT_PLUGIN) && config.report.auto && !Object.hasOwn(saved, DAILY_REPORT_PLUGIN)) {
+    next[DAILY_REPORT_PLUGIN] = { enabled: true, data: { at: legacyReportTime } };
+  }
+  if (installed(SUPERVISOR_PLUGIN) && usesLegacySupervisor(state) && !Object.hasOwn(saved, SUPERVISOR_PLUGIN)) {
+    next[SUPERVISOR_PLUGIN] = { enabled: true, data: legacySupervisorSettings() };
+  }
+  if (installed(HANDOVER_PLUGIN) && topology.source === 'legacy' && handoverPreference() === undefined) {
+    next[HANDOVER_PLUGIN] = { enabled: true };
+  }
+  if (Object.keys(next).length !== Object.keys(saved).length) setState({ plugins: next });
+  await Promise.all([plugins.prepareBackend(DAILY_REPORT_PLUGIN), plugins.prepareBackend(SUPERVISOR_PLUGIN)]);
+  days.policyChanged();
+}
+
 plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'plugins'), log, {
   checkout: libraryCheckouts(path.join(DATA_DIR, 'plugin-checkouts')),
+  beforeChange: guardHandoverPreference,
   changed: async (catalog) => {
+    days.policyChanged();
+    if (link.isRemote() || !link.maySyncPeriodically() && topology.durable) return;
     await syncVault();
+    await syncWorkflowPlugins();
     await syncOutline();
     await syncFiling();
     await syncGmail();
@@ -578,13 +683,26 @@ plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'p
     if (id === GMAIL_PLUGIN) return syncGmail();
     if (id === CALENDAR_PLUGIN) return syncCalendar();
     if (id === OPPORTUNITIES_PLUGIN || id === OPPORTUNITY_RULES_PLUGIN) return syncOpportunities();
+    if (id === DAILY_REPORT_PLUGIN || id === SUPERVISOR_PLUGIN) return syncWorkflowPlugins();
   },
 });
-datasync.onReload(plugins.reconcile);
+const reconcilePlugins = () => { void plugins.reconcile().catch(error => log(`plugins: ${error.message}`)); };
+datasync.onReload(() => {
+  if (!topology.durable || link.maySyncPeriodically()) return plugins.reconcile();
+});
+store.events.on('link-switched', () => { if (topology.durable && link.maySyncPeriodically()) reconcilePlugins(); });
 // A pinned plugin may still be downloading. Apply the saved switch immediately
 // so the legacy connection cannot be used while an explicitly disabled plugin loads.
-await syncVault({ warm: false });
-void plugins.reconcile();
+if (!topology.durable || link.maySyncPeriodically()) {
+  const saved = getState().plugins;
+  if (!existingProfile && !Object.hasOwn(saved, SUPERVISOR_PLUGIN)) {
+    // Keep a fresh profile opt-in across restarts and handover, even before a
+    // library is installed and it has any plugin preferences.
+    setState({ supervisorLegacy: false });
+  }
+  await syncVault({ warm: false });
+}
+reconcilePlugins();
 
 // ---------- the interface and its libraries ----------
 const vendor = (route, dir) => app.use(route, express.static(path.join(ROOT, 'node_modules', dir), { maxAge: '1d' }));
@@ -614,10 +732,9 @@ function publicConfig(req) {
 function connections(req) {
   return {
     google: google.googleStatus(),
-    voice: voiceStatus(config),
     remote: {
       local: isLocal(req),
-      name: config.remote ? config.localName : config.hubHandover ? 'Hub' : '',
+      name: config.remote || topology.source === 'configured' ? config.localName : dedicatedHub ? 'Hub' : '',
       allowedHosts: config.allowedHosts || [],
     },
     data: datasync.dataSyncStatus(),
@@ -714,26 +831,6 @@ app.put('/api/pads/:name', (req, res) => {
   if (!writePad(req.params.name, String(req.body.text ?? ''))) return res.status(404).json({ error: 'No such pad' });
   if (req.params.name === 'notes') store.events.emit('brain', extraction.extractionStatus());
   res.json({ ok: true });
-});
-
-// ---------- listening and speaking for the Talk page ----------
-app.get('/api/speech', (req, res) => res.json(speech.speechStatus()));
-
-app.post('/api/speech/hear', async (req, res) => {
-  try {
-    const audio = Buffer.from(String(req.body.audio || ''), 'base64');
-    if (audio.length < 200) return res.json({ text: '' });
-    res.json(await speech.hear({ audio, mime: String(req.body.mime || ''), lang: req.body.lang, words: voiceWords() }));
-  } catch (err) { res.status(502).json({ error: err.message }); }
-});
-
-app.post('/api/speech/say', async (req, res) => {
-  try {
-    const out = await speech.say({ text: req.body.text, lang: req.body.lang, engine: req.body.engine });
-    res.setHeader('Content-Type', out.type);
-    res.setHeader('Cache-Control', 'no-store');
-    res.end(out.audio);
-  } catch (err) { res.status(502).json({ error: err.message }); }
 });
 
 app.get('/api/projects', (req, res) => res.json(projects.projectTree()));
@@ -1101,10 +1198,10 @@ app.get('/api/stats', async (req, res) => {
 app.get('/api/reports', (req, res) => res.json(days.status()));
 app.get('/api/reports/:day', (req, res) => (days.isDay(req.params.day) ? res.json({ report: days.readReport(req.params.day) }) : res.status(404).json({ error: 'No such day' })));
 app.post('/api/reports/:day/make', (req, res) => {
-  try { res.json(days.request(req.params.day)); } catch (err) { res.status(400).json({ error: err.message }); }
+  try { res.json(days.request(req.params.day)); } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
 });
 app.post('/api/reports/:day/add', (req, res) => {
-  try { res.json(days.addLine(req.params.day, req.body?.text)); } catch (err) { res.status(400).json({ error: err.message }); }
+  try { res.json(days.addLine(req.params.day, req.body?.text)); } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
 });
 // Check for a new version now; `force` updates even while Claude is working.
 app.post('/api/update/check', async (req, res) => res.json(await checkNow({ force: req.body?.force === true })));
@@ -1629,11 +1726,6 @@ const server = app.listen(config.port, '127.0.0.1', () => {
   void refreshVault();
 });
 
-attachVoice(server, config, allowedHosts, {
-  passUpgrade: link.passUpgrade,
-  isRemote: link.isRemote,
-  available: () => !link.hubStandby() && !link.handoverInProgress(),
-});
 datasync.startDataSync(link.maySyncPeriodically);
 startSelfUpdate(config, { busy: () => Boolean(isBusy() || link.handoverInProgress()), commit: version.revision });
 initRepair(config, { send: runner.sendMessage, mayRun: link.mayRunBackground });
@@ -1667,6 +1759,7 @@ runner.watchLeftOver(link.mayRunBackground);
 // The last line of what Claude runs in the background, for the thread's status line.
 runner.watchBackground();
 days.initDays(config, { mayRun: link.mayRunBackground, notesChanged: () => store.events.emit('brain', extraction.extractionStatus()) });
+days.policyChanged();
 events.initEvents({ mayRunHere: link.mayRunBackground, mailConnected: () => config.fake ? google.gmailEnabled() : google.gmailConnected() });
 // Threads from before the app named and sorted them by itself get their name, project and
 // type now, in the background.
