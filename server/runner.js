@@ -813,7 +813,7 @@ async function runTurn(threadId, prompt) {
   let sessionVault = '';
   const onEvent = (ev) => {
     if (ev.type === 'session') {
-      store.updateThread(threadId, { sessionId: ev.sessionId, sessionProvider: turnProvider, sessionWithVault: usingVault, sessionVault, codexWorkbenchTool: Boolean(ev.codexWorkbenchTool), codexOdysseusTools: Boolean(ev.codexOdysseusTools) });
+      store.updateThread(threadId, { sessionId: ev.sessionId, sessionProvider: turnProvider, sessionWithVault: usingVault, sessionVault, codexWorkbenchTool: Boolean(ev.codexWorkbenchTool), codexOdysseusTools: ev.codexOdysseusTools ?? null });
     } else if (ev.type === 'text-start') {
       run.parts.push({ type: 'text', text: '' });
       activity('Writing');
@@ -1117,7 +1117,7 @@ async function runTurn(threadId, prompt) {
       // Codex fixes the tool list at thread/start. Replay the transcript once when
       // upgrading an existing session that now has access to the workbench tool.
       const needsWorkbench = p === 'codex' && base.secretsKey && base.artifactsShell && !thread.codexWorkbenchTool;
-      const browserChanged = p === 'codex' && Boolean(browser) !== Boolean(thread.codexOdysseusTools);
+      const browserChanged = p === 'codex' && (browser ? 'input-v1' : null) !== (thread.codexOdysseusTools || null);
       const resume = needsWorkbench || browserChanged ? undefined : sessionOf(p);
       const cold = !resume && store.readMessages(threadId).length > 1;
       let out = await runAgent({ ...base, provider: p, prompt: cold ? recap(threadId, ask) : ask, resume });

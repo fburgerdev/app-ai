@@ -129,7 +129,12 @@ export const deviceRoutes = {
   register: '/api/devices/register',
   transfer: '/api/devices/transfer',
   reachable: '/api/devices/reachable',
+  browser: '/api/devices/browser/v1',
 };
+
+const browserActions = new Set(['status', 'open', 'read', 'observe', 'screenshot',
+  'move', 'click', 'scroll', 'type', 'press']);
+const browserWindowMs = 60_000;
 
 // Only the settled owner may publish the next epoch. It fsyncs its own fence
 // first. Git's compare-and-swap is the publication point and a failed push can
@@ -144,6 +149,7 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
   let syncing;
   let note = '';
   let storageFailed = false;
+  const browserNonces = new Map();
   const current = () => state.current?.entry.value;
   const owner = () => current()?.devices.find(device => device.id === current().owner);
   const owns = () => !storageFailed && !state.fence && owner()?.id === id && owner().instance === state.instance &&
@@ -186,6 +192,56 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
       epoch: current()?.epoch ?? null,
       activeHere: owns(),
     };
+  }
+
+  function browserPeers() {
+    return owns() ? advertisedEndpoints().members.filter(device => device.id !== id) : [];
+  }
+
+  async function sendBrowserCommand(peerId, command) {
+    const peer = browserPeers().find(device => device.id === peerId);
+    if (!peer || !browserActions.has(command.action)) throw fail(409, 'This inbox can no longer control that browser.');
+    const packet = {
+      from: id, to: peer.id, epoch: current().epoch, issuedAt: Date.now(),
+      nonce: randomBytes(32).toString('hex'), command,
+    };
+    const signature = mac(membership, 'browser-v1', [config.dataBranch, packet]);
+    let response;
+    try {
+      response = await fetch(peer.url + deviceRoutes.browser, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ packet, signature }), redirect: 'error',
+        signal: AbortSignal.timeout(command.action === 'status' ? 2000 : 35000),
+      });
+    } catch {
+      throw fail(503, `${peer.name} did not answer the browser command. Check the browser before retrying an input.`);
+    }
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result) throw fail(response.ok ? 502 : response.status, result?.error || `Browser relay unavailable on ${peer.name}.`);
+    return result;
+  }
+
+  async function acceptBrowserCommand(message, execute) {
+    const { packet, signature } = message || {};
+    if (!record(packet) || packet.to !== id || !record(packet.command) ||
+        !matches(mac(membership, 'browser-v1', [config.dataBranch, packet]), signature) ||
+        !Number.isSafeInteger(packet.issuedAt) || Math.abs(Date.now() - packet.issuedAt) >= browserWindowMs ||
+        typeof packet.nonce !== 'string' || !HEX.test(packet.nonce))
+      throw fail(403, 'Invalid browser relay authorization.');
+    if (packet.epoch > (current()?.epoch ?? 0) && !owns()) await refresh({ publishHandoff: false });
+    if (!advertisedEndpoints().local || packet.from === id || owner()?.id !== packet.from ||
+        current()?.epoch !== packet.epoch || storageFailed || Date.now() >= packet.issuedAt + browserWindowMs)
+      throw fail(409, 'Browser relay sender does not own this inbox.');
+    if (typeof packet.command.thread !== 'string' || !/^[\w-]{1,100}$/.test(packet.command.thread) ||
+        !browserActions.has(packet.command.action))
+      throw fail(400, 'Invalid browser relay command.');
+    const now = Date.now();
+    for (const [nonce, expires] of browserNonces) if (expires <= now) browserNonces.delete(nonce);
+    if (browserNonces.has(packet.nonce)) throw fail(409, 'This browser command has already been received.');
+    if (browserNonces.size >= 2048) throw fail(429, 'Too many browser commands.');
+    browserNonces.set(packet.nonce, packet.issuedAt + browserWindowMs);
+    const { thread, action, ...params } = packet.command;
+    return execute(thread, action, params);
   }
 
   async function proof(challenge, expected = '', authorization) {
@@ -390,6 +446,7 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
 
   return {
     status, advertisedEndpoints, owns, moving, owner, proof, transfer, register, refresh, publishHandoffEndpoint,
+    browserPeers, sendBrowserCommand, acceptBrowserCommand,
     start() {
       persist(state);
       void refresh();

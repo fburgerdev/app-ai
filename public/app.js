@@ -5757,9 +5757,13 @@ function connect(started = false) {
 }
 
 async function load() {
-  const state = await api('GET', '/api/state');
+  const [state, browser] = await Promise.all([
+    api('GET', '/api/state'),
+    api('GET', '/api/odysseus/local').catch(() => ({})),
+  ]);
   S.threads = new Map(state.threads.map((t) => [t.id, t]));
   S.config = state.config;
+  S.odysseusDesktop = browser.available === true;
   S.connections = state.connections;
   S.settings = state.settings;
   setPluginCatalog(state.plugins);
@@ -5927,7 +5931,7 @@ const pluginHost = createPluginHost({
 
 function refreshPlugins() {
   const companion = savedPlugin('companion-apps');
-  const odysseus = Boolean(S.config.odysseusDesktop && companion?.enabled &&
+  const odysseus = Boolean(S.odysseusDesktop && companion?.enabled &&
     pluginCatalog.entries.some(entry => entry.id === 'companion-apps') &&
     Array.isArray(companion.data?.apps) && companion.data.apps.some(entry =>
       entry?.enabled !== false && String(entry?.repo).toLowerCase() === 'fburgerdev/app-browser'));
