@@ -3669,10 +3669,14 @@ const connBlock = (title, state, ...rest) => h('section', { class: 'conn-block' 
   h('h3', { class: 'conn-title' }, title, h('span', { class: `conn-state${state.on ? ' is-on' : ''}${state.bad ? ' is-error' : ''}` }, state.text)), ...rest);
 const connNote = (text) => h('p', { class: 'panel-note' }, text);
 
-// What the app is linked to: Google, a phone number, the data repo.
+// Connections managed from this installation.
 async function fillConnections(body, token) {
-  const c = await loadConnections(body, token, 'Connections');
-  if (!c) return;
+  const connections = loadConnections(body, token, 'Connections');
+  const devices = await api('GET', '/api/device-handover/candidates').catch(() => null);
+  if (token !== settingsToken) return;
+  if (devices?.available) body.append(handoverConnections(devices));
+  const c = await connections;
+  if (!c || token !== settingsToken) return;
   const block = connBlock;
   const note = connNote;
 
@@ -3711,6 +3715,54 @@ async function fillConnections(body, token) {
   }
 
   body.append(secretsBlock());
+}
+
+function handoverConnections(initial) {
+  const route = '/api/device-handover/candidates';
+  const bad = h('p', { class: 'panel-note is-error', role: 'status' });
+  const state = h('span', { class: 'conn-state' });
+  const note = connNote('');
+  const selected = h('select', { 'aria-label': 'Handover candidate', onchange: () => change('PUT', { url: selected.value }) });
+  const remove = h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => change('DELETE', { url: selected.value }) }, 'Remove');
+  const picker = h('div', { class: 'handover-fields' }, h('label', {}, 'Handover candidate', selected), remove);
+  const name = h('input', { required: true, maxlength: 80, autocomplete: 'off', placeholder: 'Workshop' });
+  const address = h('input', { type: 'url', required: true, spellcheck: false, autocomplete: 'off', placeholder: 'http://127.0.0.1:4318' });
+  const add = h('button', { type: 'submit', class: 'btn' }, 'Add device');
+  const form = h('form', { class: 'handover-fields', onsubmit: event => {
+    event.preventDefault();
+    void change('POST', { name: name.value, url: address.value });
+  } }, h('label', {}, 'Device name', name), h('label', {}, 'Private address', address), add);
+  let view = initial;
+  function draw() {
+    state.textContent = view.inProgress ? 'moving inbox' : view.active === 'remote' && view.role === 'controller' ? 'handed over' : view.enabled ? 'on' : 'off';
+    state.classList.toggle('is-on', view.enabled);
+    note.textContent = view.reason || (!view.sharedDataConfigured ? 'Set up the same Git data repository and branch on both devices to transfer the inbox.'
+      : !view.enabled ? 'Enable Device handover under Plugins to transfer the inbox.'
+      : 'Use the inbox status menu to hand over to the selected device.');
+    picker.hidden = !view.candidates.length;
+    selected.replaceChildren(...view.candidates.map(device => h('option', { value: device.url }, `${device.name} (${device.url})`)));
+    selected.value = view.selected;
+    selected.disabled = Boolean(view.reason);
+    remove.hidden = !view.candidates.some(device => device.url === view.selected && !device.configured);
+    remove.disabled = Boolean(view.reason);
+    form.hidden = Boolean(view.reason);
+    name.disabled = address.disabled = add.disabled = Boolean(view.reason);
+  }
+  async function change(method, body) {
+    selected.disabled = remove.disabled = name.disabled = address.disabled = add.disabled = true;
+    bad.textContent = '';
+    try {
+      view = await api(method, route, body);
+      if (method === 'POST') { name.value = ''; address.value = ''; }
+      void checkStatus();
+    } catch (error) {
+      bad.textContent = error.message;
+      view = await api('GET', route).catch(() => view);
+    } finally { draw(); }
+  }
+  draw();
+  return h('section', { class: 'conn-block' }, h('h3', { class: 'conn-title' }, 'Device handover', state),
+    note, picker, form, bad);
 }
 
 // Secrets (Florian, 01-12-2026): an API key or a code goes in here, never into a thread.
@@ -4328,7 +4380,10 @@ function renderStatus() {
   let text;
   const buttons = [];
   const act = (label, choice, opts = {}) => h('button', { class: `btn ${opts.quiet ? 'btn-quiet' : ''} status-btn`, type: 'button', disabled: Boolean(opts.off), title: opts.title || '', onclick: async () => {
-    try { statusNow = { ...st, link: await api('POST', '/api/link', { choice }) }; renderStatus(); setTimeout(checkStatus, 400); } catch (err) { toast(err.message); }
+    try {
+      statusNow = { ...st, link: await api('POST', '/api/link', { choice, peer: l.remote }) };
+      renderStatus(); setTimeout(checkStatus, 400);
+    } catch (err) { toast(err.message); void checkStatus(); }
   } }, label);
   const lockButton = (on) => h('button', { class: `btn ${on ? '' : 'btn-quiet'} status-btn`, type: 'button', title: on ? 'Work as usual again: the app may start work by itself.' : 'Finish what is running, start nothing new, save everything, and say when it is safe to suspend. Anything you send unlocks it again.', onclick: async () => {
     try { await api('POST', '/api/status/finalize', { on: !on }); checkStatus(); } catch (err) { toast(err.message); }
@@ -4375,7 +4430,7 @@ function renderStatus() {
         : missing.length ? `Still to transfer: ${missing.join(', ')}. The handover waits for that.` : `Ready for ${pi} to take over.`;
       buttons.push(h('span', { class: `status-ready ${l.online ? (missing.length ? 'is-wait' : 'is-go') : 'is-off'}`, title },
         !l.online ? `${pi} off` : missing.length ? `waits for ${missing.length === 1 ? 'one thing' : `${missing.length} things`}` : 'ready'));
-      buttons.push(act(h('span', { class: 'pi-name' }, svg(BOARD), 'Handover'), 'remote', { off: !l.online, title: l.online ? `Move the inbox from ${lap} to ${pi}.` : `${pi} is unreachable.` }));
+      buttons.push(act(h('span', { class: 'pi-name' }, svg(BOARD), `Handover to ${pi}`), 'remote', { off: !l.online, title: l.online ? `Move the inbox from ${lap} to ${pi}.` : `${pi} is unreachable.` }));
     }
   }
   const warn = st.unpushed.length

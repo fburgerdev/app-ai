@@ -31,7 +31,7 @@ import { events } from './store.js';
 import * as gate from './gate.js';
 import { bridgePage } from './bridge-page.js';
 import { canShareConnection, shareExistingConnection } from './google.js';
-import { handoverBootState, selectHandoverPolicy } from './handover-policy.js';
+import { handoverBootState, handoverCandidate, handoverProtocolConfig, selectHandoverPolicy } from './handover-policy.js';
 
 let config;
 let isBusy = () => false;
@@ -57,6 +57,9 @@ const LEASE_MS = 3 * 60_000;
 let leaseAt = 0;
 let hubActive = false;
 let hubEpoch = 0;
+let configuredTopology;
+let candidates = [];
+let selectedPeer = '';
 const durable = () => config?.hubHandover === true;
 export const hubStandby = () => durable() && !enabled() && !hubActive;
 export const receiverEpoch = () => hubEpoch;
@@ -80,10 +83,19 @@ export const isRemote = () => active === 'remote';
 
 // Where the choice is kept on this computer.
 const CHOICE_FILE = () => path.join(DATA_DIR, 'link.json');
-function remember() {
+function remember(devices = candidates, selected = selectedPeer) {
   const file = CHOICE_FILE();
-  fs.writeFileSync(file + '.tmp', JSON.stringify({ choice, handedOverAt }) + '\n', { flush: true });
+  const record = { choice, handedOverAt, candidates: devices, selectedPeer: selected };
+  if (choice === 'remote' || handedOverAt) record.ownerPeer = config.remote;
+  fs.writeFileSync(file + '.tmp', JSON.stringify(record) + '\n', { flush: true });
   fs.renameSync(file + '.tmp', file);
+}
+function candidateTopology(base, devices, selected) {
+  if (selected === '') return base;
+  const peer = devices.find(device => device.url === selected);
+  if (!peer || base.role === 'receiver' || (base.role === 'controller' && !base.durable))
+    throw Error('The saved Device handover candidate conflicts with this installation. Restore the controller configuration to recover ownership.');
+  return { ...base, role: 'controller', source: 'configured', durable: true, peerUrl: peer.url, peerName: peer.name };
 }
 export function readBootState(topology) {
   let record = {};
@@ -91,11 +103,20 @@ export function readBootState(topology) {
   catch (err) {
     if (err.code !== 'ENOENT') throw new Error(`Could not read link.json ownership: ${err.message}`);
   }
-  const state = handoverBootState(topology, record);
+  // Resolve the selected address before deciding whether to restore or sync data.
+  const { candidates: saved = [], selectedPeer: selected = '' } = record ?? {};
+  if (!Array.isArray(saved) || typeof selected !== 'string') throw Error('Invalid Device handover candidate list in link.json.');
+  const devices = saved.map(handoverCandidate);
+  if (new Set(devices.map(device => device.url)).size !== devices.length)
+    throw Error('Duplicate Device handover addresses in link.json.');
+  const effective = candidateTopology(topology, devices, selected);
+  const state = handoverBootState(effective, record);
+  if (record.ownerPeer !== undefined && record.ownerPeer !== effective.peerUrl)
+    throw Error('The handover owner address has changed. Restore the original address in order to take back the inbox.');
   const { hubEpoch = 0 } = record;
   if (!Number.isSafeInteger(hubEpoch) || hubEpoch < 0 || hubEpoch && topology.role !== 'receiver')
     throw Error('Invalid link.json receiver transfer sequence.');
-  return { ...state, hubEpoch };
+  return { ...state, hubEpoch, topology: effective, configuredTopology: topology, devices, selected };
 }
 function setChoice(next) {
   if (choice === next) return;
@@ -146,17 +167,80 @@ export function deviceStatus() {
   };
 }
 
+export function candidateStatus() {
+  const status = deviceStatus();
+  const { role, peerUrl, peerName } = configuredTopology;
+  const { installed, preference } = authorization();
+  const legacyEnabled = preference === undefined && config.handoverTopology.source === 'legacy' && status.role === 'controller';
+  const reason = role === 'receiver' ? 'Register and select devices from the controller.'
+    : role === 'controller' && !configuredTopology.durable ? 'Upgrade the existing pair to durable handover to add devices.'
+    : status.active === 'remote' || status.inProgress ? 'Take back the inbox before changing devices.' : '';
+  return {
+    ...status, available: installed || Boolean(status.role), reason,
+    enabled: legacyEnabled || preference === true && installed,
+    candidates: [...(peerUrl ? [{ name: peerName, url: peerUrl, configured: true }] : []),
+      ...candidates.filter(device => device.url !== peerUrl)],
+    selected: config.remote,
+  };
+}
+
+export function changeCandidate(action, input) {
+  const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+  const view = candidateStatus();
+  if (!view.available) fail(409, 'Install Device handover to register devices.');
+  if (view.reason) fail(409, view.reason);
+  let devices = candidates;
+  let selected = selectedPeer;
+  if (action === 'add') {
+    let device;
+    try { device = handoverCandidate(input ?? {}); }
+    catch (error) { fail(400, error.message); }
+    const url = new URL(device.url);
+    if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) &&
+        Number(url.port || (url.protocol === 'https:' ? 443 : 80)) === config.port)
+      fail(400, 'Enter the address of another app-ai installation.');
+    if (view.candidates.some(peer => peer.url === device.url)) fail(409, 'That device address is already registered.');
+    devices = [...devices, device];
+    if (!view.selected) selected = device.url;
+  } else {
+    const device = view.candidates.find(peer => peer.url === input?.url);
+    if (!device) fail(404, 'That device is no longer registered.');
+    if (action === 'select') selected = device.configured ? '' : device.url;
+    else {
+      if (device.configured) fail(409, 'This device is set in config.json.');
+      devices = devices.filter(peer => peer !== device);
+      if (device.url === selected) selected = configuredTopology.peerUrl ? '' : devices[0]?.url ?? '';
+    }
+  }
+  const topology = candidateTopology(configuredTopology, devices, selected);
+  remember(devices, selected);
+  candidates = devices;
+  selectedPeer = selected;
+  if (config.remote !== topology.peerUrl) {
+    Object.assign(config, handoverProtocolConfig(topology), { handoverTopology: topology });
+    online = false;
+    checkedAt = 0;
+    misses = 0;
+    note = '';
+    step = '';
+    watchPeer();
+    void tick();
+  }
+  return candidateStatus();
+}
+
 function setNote(text) { if (note !== text) { note = text; if (text) log(`link: ${text}`); } }
 
-async function remoteCall(method, route, { timeout = 5000 } = {}) {
-  const res = await fetch(config.remote + route, {
+async function remoteCall(method, route, { timeout = 5000, peer = config.handoverTopology } = {}) {
+  const res = await fetch(peer.peerUrl + route, {
     method,
     headers: method === 'GET' ? {} : { 'Content-Type': 'application/json' },
     body: method === 'GET' ? undefined : '{}',
     signal: AbortSignal.timeout(timeout),
+    redirect: 'error',
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `${config.remoteName} answered ${res.status}`);
+  if (!res.ok) throw new Error(data.error || `${peer.peerName} answered ${res.status}`);
   return data;
 }
 
@@ -178,15 +262,17 @@ export async function remoteCompanionApps() {
 }
 
 async function ping() {
+  const peer = config.handoverTopology;
   const probe = async () => {
-    try { return Boolean((await remoteCall('GET', '/api/health', { timeout: 4000 })).ok); }
+    try { return Boolean((await remoteCall('GET', '/api/health', { timeout: 4000, peer })).ok); }
     catch { return false; }
   };
   let ok = await probe();
-  if (!ok && durable() && online) {
+  if (!ok && peer === config.handoverTopology && durable() && online) {
     await new Promise(resolve => setTimeout(resolve, 750));
     ok = await probe();
   }
+  if (peer !== config.handoverTopology) return false;
   online = ok;
   checkedAt = Date.now();
   misses = online ? 0 : misses + 1;
@@ -306,16 +392,22 @@ async function settle() {
 
 let ticking = false;
 async function tick() {
-  if (ticking) return;
+  if (!enabled() || ticking) return;
   ticking = true;
+  const peer = config.handoverTopology;
   try {
     // Awake again after sleeping, the laptop stays handed over: only his click takes back.
     lastTick = Date.now();
     await ping();
+    if (peer !== config.handoverTopology) return;
     await settle();
     // Doing the work here: the Pi leaves the background work to the laptop.
     if (!durable() && online && active === 'local' && choice === 'local') remoteCall('POST', '/api/sync/lease', { timeout: 10_000 }).catch(() => {});
-  } finally { ticking = false; lastTick = Date.now(); }
+  } finally {
+    ticking = false;
+    lastTick = Date.now();
+    if (peer !== config.handoverTopology) void tick();
+  }
 }
 
 // Returns at once; the status says how the change goes.
@@ -325,10 +417,13 @@ export async function remoteSave() {
   try { await remoteCall('POST', '/api/sync/push', { timeout: 120_000 }); return true; } catch { return false; }
 }
 
-export async function choose(next) {
+export async function choose(next, expectedPeer) {
   const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
   if (next !== 'local' && next !== 'remote') fail(400, 'Choose local or remote.');
   if (!enabled()) fail(409, 'This installation is not configured as the handover controller.');
+  const peer = config.handoverTopology;
+  if (expectedPeer !== undefined && expectedPeer !== peer.peerUrl)
+    fail(409, 'The selected device changed. Refresh the status and try again.');
   if (next === choice) return status();
   if (durable() && switching) fail(409, 'Handover is in progress.');
   if (durable() && next === 'local' && active === 'local' && activationMayHaveReachedPeer) {
@@ -342,6 +437,7 @@ export async function choose(next) {
   if (next === 'remote') {
     if (!handoverPolicy().canStart) fail(409, 'Enable Device handover and configure shared data sync before transferring the inbox.');
     if (durable() && !await datasync.handoverDataReachable()) fail(503, 'Shared data sync is unreachable.');
+    if (peer !== config.handoverTopology) fail(409, 'The selected device changed. Refresh the status and try again.');
     if (next === choice) return status();
     if (!handoverPolicy().canStart) fail(409, 'Device handover is off or unavailable.');
   }
@@ -355,9 +451,12 @@ export async function choose(next) {
 
 export async function initLink(cfg, { busy, boot, authorize }) {
   config = cfg;
+  configuredTopology = boot.configuredTopology;
+  candidates = boot.devices;
+  selectedPeer = boot.selected;
   isBusy = busy;
   authorization = authorize;
-  if (durable()) gate.alsoWhen(() => hubStandby() || (enabled() && (choice !== 'local' || active !== 'local')) ? 'handover' : '');
+  gate.alsoWhen(() => durable() && (hubStandby() || (enabled() && (choice !== 'local' || active !== 'local'))) ? 'handover' : '');
   // A handover he asked for locks this computer until it has gone through: what is sent
   // meanwhile waits, and the Pi starts it once it has taken over (Florian, 23-11-2026).
   gate.alsoWhen(() => (enabled() && choice === 'remote' && active === 'local' ? 'handover' : ''));
@@ -382,10 +481,15 @@ export async function initLink(cfg, { busy, boot, authorize }) {
   });
   // What the laptop saves, the Pi takes in straight away, so the phone is not behind.
   if (!durable()) datasync.onPushed(() => { if (online && active === 'local') remoteCall('POST', '/api/sync/pull', { timeout: 120_000 }).catch(() => {}); });
-  if (durable()) {
-    tick();
-    setInterval(() => { if (!online) tick(); }, 3000).unref?.();
-  }
+  watchPeer();
+  if (durable()) void tick();
+}
+
+let watching = false;
+function watchPeer() {
+  if (watching || !enabled()) return;
+  watching = true;
+  setInterval(() => { if (durable() && !online) tick(); }, 3000).unref?.();
   const timer = setInterval(tick, Math.max(1, Number(config.remoteCheckSeconds) || 15) * 1000);
   timer.unref?.();
   // A handover waiting for Claude goes ahead as soon as Claude has finished.

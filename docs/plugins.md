@@ -88,7 +88,7 @@ Existing profiles use their prior go-ahead and Next review behavior until first 
 
 ## Device handover
 
-For a private pair, configure the devices and shared data repository as in [Device handover](laptop.md#device-handover). Install or update the shared library and turn on **Device handover** on the controller. Transfer and take-back are in the controller's inbox status menu. The controller must own the inbox to change this shared switch.
+For a private pair, configure the receiver and shared data repository as in [Device handover](laptop.md#device-handover). Install or update the shared library and turn on **Device handover** on the controller. Register and select receivers in **Settings → Connections** on the controller. Transfer and take-back are in its inbox status menu. The controller must own the inbox to change candidates or this shared switch.
 
 Legacy pairs keep their saved owner and adopt the plugin on discovery. The local ownership record also allows recovery if the library cannot load. Git backup and restore are configured separately, and work on a single installation.
 

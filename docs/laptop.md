@@ -12,24 +12,11 @@ On an always-on hub, enable the user manager at boot as described in [the Pi set
 
 ## Device handover
 
-Choose one device as the controller and the other as the receiver. Open the inbox at the controller's usual address. The controller starts with the inbox and the receiver waits in standby. Sleep, restart and disconnection preserve the selected owner.
+Choose one device as the controller and prepare one or more receivers. Open the inbox at the controller's usual address. The controller starts with the inbox and each receiver waits in standby. Sleep, restart and disconnection preserve the selected owner.
 
 On both installations, set `dataRepo` and `dataBranch` to the same private repository and branch. Each installation can use its own Git URL for the repository. This is the same configuration used for ordinary backup and restore on one device.
 
-Put the receiver's private origin in `peerUrl` on the controller. An SSH loopback tunnel or a private reverse proxy into the receiver's loopback listener can provide this address. For example, forward the receiver's port 4318 with `ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:4318:127.0.0.1:4318 user@receiver`. Keep the protocol reachable only by the trusted devices.
-
-Set these fields in the controller’s `config.json`.
-
-```json
-{
-  "deviceHandover": {
-    "role": "controller",
-    "localName": "Desk",
-    "peerName": "Workshop",
-    "peerUrl": "http://127.0.0.1:4318"
-  }
-}
-```
+Make the receiver reachable from the controller at a private origin. An SSH loopback tunnel or a private reverse proxy into the receiver's loopback listener can provide this address. For example, forward the receiver's port 4318 with `ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:4318:127.0.0.1:4318 user@receiver`. Keep the protocol reachable only by the trusted devices.
 
 Set these fields in the receiver’s `config.json`.
 
@@ -43,9 +30,11 @@ Set these fields in the receiver’s `config.json`.
 }
 ```
 
-Confirm each device's AI sign-in. On the controller, install or update the shared library in **Settings → Plugins**, turn on **Device handover**, then open the inbox status menu and choose **Handover**. The first transfer brings the shared plugin settings to a receiver in standby. Both devices verify the revision before accepting work. The controller then forwards the interface, Settings and Google sign-in to the receiver. With the same OAuth client and age key on both, a [Google sign-in](google.md#one-sign-in-across-the-laptop-and-hub) can follow the inbox.
+Confirm each device's AI sign-in. On the controller, install or update the shared library in **Settings → Plugins** and turn on **Device handover**. Open the controller's local app address, then go to **Settings → Connections → Device handover**. Enter the receiver's name and private address, such as `http://127.0.0.1:4318`, and click **Add device**. An existing receiver from `config.json` already appears in the **Handover candidate** list. Select the destination there, then choose **Handover to** that device in the inbox status menu.
 
-Use the controller's status menu to take back the inbox. Wait for the receiver to reconnect if necessary. The receiver saves and pauses before the controller resumes. Each device keeps its ownership record in its local `link.json`. Keep those files when upgrading. The controller must own the inbox to change the Device handover switch. Removing the library or losing access to it pauses new transfers and leaves take-back available.
+The first transfer brings the shared plugin settings to a receiver in standby. Both devices verify the revision before accepting work. The controller then forwards the interface, Settings and Google sign-in to the receiver. With the same OAuth client and age key on both, a [Google sign-in](google.md#one-sign-in-across-the-laptop-and-hub) can follow the inbox.
+
+Use the controller's status menu to take back the inbox. Wait for the receiver to reconnect if necessary. The receiver saves and pauses before the controller resumes. Register, select or remove candidates while the controller owns the inbox. The candidate list and the selected destination live on the controller. Each device keeps its own `link.json` with its ownership record. Keep those files when upgrading. The controller must own the inbox to change the Device handover switch. Removing the library or losing access to it pauses new transfers and leaves take-back available.
 
 Video Kit and Code Kit run on the controller. Use **Fetch repos** in the status menu to fetch published branches while the receiver owns the inbox. Existing checkouts stay on their current branches. **Settings → System** shows the receiver and controller versions during handover.
 
@@ -57,7 +46,8 @@ Existing pairs using `hubHandover: true` and `remote` keep their device roles an
 
 The instructions below describe the older heartbeat-based pairing. Its background lease
 expires after three minutes without the laptop. A hub deployment that must preserve a
-laptop exception through disconnection needs durable ownership.
+laptop exception through disconnection needs durable ownership. Set up durable handover
+before adding more candidates.
 
 ### Setting up an earlier Pi pair
 

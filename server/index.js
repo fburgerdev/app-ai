@@ -57,13 +57,14 @@ import { CALENDAR_PLUGIN, initCalendar, legacyCalendar } from './calendar-policy
 import { OPPORTUNITIES_PLUGIN, OPPORTUNITY_RULES_PLUGIN, initOpportunities, legacyOpportunity } from './opportunity-policy.js';
 import { DAILY_REPORT_PLUGIN, initReportPolicy, legacyReport } from './report-policy.js';
 import { SUPERVISOR_PLUGIN, initSupervisor, legacySupervisor } from './supervisor-policy.js';
-import { HANDOVER_PLUGIN } from './handover-policy.js';
+import { HANDOVER_PLUGIN, handoverProtocolConfig } from './handover-policy.js';
 
 const config = loadConfig();
-const topology = config.handoverTopology;
-const linkBoot = link.readBootState(topology);
+const linkBoot = link.readBootState(config.handoverTopology);
+const topology = linkBoot.topology;
+Object.assign(config, handoverProtocolConfig(topology), { handoverTopology: topology });
 const dedicatedHub = topology.role === 'receiver';
-const hubController = topology.role === 'controller' && topology.durable;
+const hubController = () => config.handoverTopology.role === 'controller' && config.hubHandover;
 const stateFile = path.join(DATA_DIR, 'state.json');
 let plugins;
 config.vaultReadOnly = false;
@@ -273,19 +274,32 @@ let lastReloadCheck = 0;
 const refreshLocalAndHub = () => {
   if (Date.now() - lastReloadCheck < 10_000) return;
   lastReloadCheck = Date.now();
-  if (hubController) void link.refreshRemoteUpdate();
+  if (hubController()) void link.refreshRemoteUpdate();
   if (!link.handoverInProgress()) void checkNow();
 };
 app.post('/api/update/refresh', (req, res) => {
-  if (hubController && !isLocal(req)) return res.sendStatus(403);
+  if (hubController() && !isLocal(req)) return res.sendStatus(403);
   res.sendStatus(202);
   refreshLocalAndHub();
 });
 let receiving = false;
 app.get('/api/device-handover', (req, res) => {
   const status = link.deviceStatus();
-  res.set('Cache-Control', 'no-store').json({ ...status, inProgress: status.inProgress || receiving });
+  res.set('Cache-Control', 'no-store').json({ ...status, inProgress: status.inProgress || receiving, managesCandidates: true });
 });
+const candidatesRoute = '/api/device-handover/candidates';
+app.use(candidatesRoute, (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  if (!isLocal(req)) return res.status(403).json({ error: 'Open app-ai locally on the controller to manage devices.' });
+  next();
+});
+app.get(candidatesRoute, (req, res) => res.json(link.candidateStatus()));
+for (const [method, action] of [['post', 'add'], ['put', 'select'], ['delete', 'remove']]) {
+  app[method](candidatesRoute, express.json({ limit: '4kb' }), (req, res) => {
+    try { res.json(link.changeCandidate(action, req.body)); }
+    catch (error) { res.status(error.status || 500).json({ error: error.status ? error.message : 'Could not save handover devices.' }); }
+  });
+}
 function guardHandoverPreference(id) {
   if (id === HANDOVER_PLUGIN && (dedicatedHub || !link.handoverPolicy().canTurnOff))
     throw Object.assign(new Error('Take the inbox back to the controller before changing Device handover.'), { status: 409 });
@@ -337,19 +351,17 @@ if (dedicatedHub) {
 }
 app.get('/api/link', (req, res) => res.json(link.status()));
 app.post('/api/link', express.json(), async (req, res) => {
-  try { res.json(await link.choose(req.body?.choice)); }
+  try { res.json(await link.choose(req.body?.choice, req.body?.peer)); }
   catch (error) { res.status(error.status || 500).json({ error: error.message }); }
 });
-if (config.hubHandover && config.remote) {
-  app.use('/api', (req, res, next) => {
-    if (link.handoverInProgress() && !['GET', 'HEAD'].includes(req.method))
-      return res.status(503).json({ error: 'Handover in progress. Try again once it finishes.' });
-    next();
-  });
-}
+app.use('/api', (req, res, next) => {
+  if (link.handoverInProgress() && !['GET', 'HEAD'].includes(req.method))
+    return res.status(503).json({ error: 'Handover in progress. Try again once it finishes.' });
+  next();
+});
 // The other computer hands over: take in what it saved, or save what is here.
 app.post('/api/sync/pull', async (req, res) => {
-  if (hubController && !link.maySyncPeriodically()) return res.status(409).json({ error: 'This device is waiting for the inbox.' });
+  if (hubController() && !link.maySyncPeriodically()) return res.status(409).json({ error: 'This device is waiting for the inbox.' });
   try { res.json({ ok: true, changed: await datasync.pullNow() }); } catch (err) { res.status(502).json({ error: err.message }); }
 });
 // The laptop says every few seconds that it is doing the work, so the Pi leaves the
@@ -361,7 +373,7 @@ app.post('/api/sync/lease', (req, res) => {
 // The status line on the laptop: which side does the work, what is still running or
 // not saved, and whether the laptop can sleep.
 let lastStatusSave = 0;
-const laptopHere = Boolean(config.remote) || ['win32', 'darwin'].includes(process.platform) || process.env.APP_AI_STATUS_BAR === '1';
+const showLocalStatus = ['win32', 'darwin'].includes(process.platform) || process.env.APP_AI_STATUS_BAR === '1';
 app.get('/api/status', async (req, res) => {
   const l = link.status();
   if (config.hubHandover && l.active === 'remote') {
@@ -395,7 +407,7 @@ app.get('/api/status', async (req, res) => {
   // they are the ordinary state between two saves.
   const doing = busy || l.switching || (locked && !savedAll);
   res.json({
-    show: laptopHere,
+    show: l.enabled || showLocalStatus,
     link: l,
     busy: { threads, extracting, cards: carding },
     saved,
@@ -405,27 +417,26 @@ app.get('/api/status', async (req, res) => {
     safe: locked && !doing,
   });
 });
-if (hubController) {
-  let fetchingRepos;
-  app.post('/api/link/fetch-repos', async (req, res) => {
-    if (!isLocal(req)) return res.status(403).json({ error: 'Open app-ai on the controller to fetch the receiver’s repos.' });
-    if (!link.isRemote()) return res.status(409).json({ error: 'The hub needs to own the inbox to fetch its repos.' });
-    fetchingRepos ??= (async () => {
-      const names = await link.remoteRepos();
-      const result = { cloned: [], fetched: [], failed: [] };
-      for (const full of new Set(names)) {
-        if (typeof full !== 'string' || !full.includes('/') || repos.repoName(full) !== full) continue;
-        try {
-          result[await repos.fetchForReview(full)].push(full);
-        } catch {
-          result.failed.push(full);
-        }
+let fetchingRepos;
+app.post('/api/link/fetch-repos', async (req, res, next) => {
+  if (!hubController()) return next();
+  if (!isLocal(req)) return res.status(403).json({ error: 'Open app-ai on the controller to fetch the receiver’s repos.' });
+  if (!link.isRemote()) return res.status(409).json({ error: 'The receiver needs to own the inbox to fetch its repos.' });
+  fetchingRepos ??= (async () => {
+    const names = await link.remoteRepos();
+    const result = { cloned: [], fetched: [], failed: [] };
+    for (const full of new Set(names)) {
+      if (typeof full !== 'string' || !full.includes('/') || repos.repoName(full) !== full) continue;
+      try {
+        result[await repos.fetchForReview(full)].push(full);
+      } catch {
+        result.failed.push(full);
       }
-      return result;
-    })().finally(() => { fetchingRepos = null; });
-    try { res.json(await fetchingRepos); } catch (err) { res.status(502).json({ error: err.message }); }
-  });
-}
+    }
+    return result;
+  })().finally(() => { fetchingRepos = null; });
+  try { res.json(await fetchingRepos); } catch (err) { res.status(502).json({ error: err.message }); }
+});
 
 // Keep the app processes and Video Kit's repo operations on the desktop, even
 // when the inbox and the shared plugin settings are served by the hub.
@@ -492,14 +503,14 @@ app.post('/api/videokit/save', localVideo, express.json({ limit: '5mb' }), async
   try { res.json(await videokit.save(repos.repoName(req.body?.repo), req.body?.files, String(req.body?.message || '').slice(0, 200), { from: req.body?.from ?? null, handover: req.body?.handover === true })); } catch (err) { res.status(err.stale ? 409 : 400).json({ error: err.message, ...(err.stale ? { stale: true, paths: err.paths } : {}) }); }
 });
 // The hub serves the rest of the app, including its interface, sign-ins and settings.
-if (hubController) app.post('/api/update/check', (req, res, next) => {
-  if (isLocal(req)) {
+app.post('/api/update/check', (req, res, next) => {
+  if (hubController() && isLocal(req)) {
     if (link.isRemote()) void checkNow();
     else void link.refreshRemoteUpdate();
   }
   next();
 });
-if (config.hubHandover) app.use((req, res, next) => link.isRemote() ? link.passOn(req, res) : next());
+app.use((req, res, next) => hubController() && link.isRemote() ? link.passOn(req, res) : next());
 app.post('/api/status/save', async (req, res) => res.json(await datasync.saveNow('state')));
 // Getting ready to suspend: nothing new starts and everything is saved; the status line
 // says when it is safe. Works whether or not the Pi is there.
