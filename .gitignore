@@ -1,5 +1,7 @@
 node_modules/
 /.app-ai-instance.json
+/.app-data/
+/.app-data.migrate-*/
 /plugins/
 *.log
 .DS_Store

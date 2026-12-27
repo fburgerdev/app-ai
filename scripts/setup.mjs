@@ -4,12 +4,14 @@ import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { checkoutDataDir, installedRemote, INSTANCE_FILE, platformDataDir } from '../server/config.js';
+import { CHECKOUT_DATA_DIR, checkoutDataDir, installedRemote } from '../server/config.js';
 import { githubRepoFromRemote } from '../server/git.js';
 import { libraryName } from '../server/plugin-libraries.js';
 import { replaceFile } from '../server/util.js';
+import { migrateData } from './migrate-data.mjs';
 
-const usage = 'Usage: npm run setup -- [owner/repo] [--port 4318] [--provider claude|chatgpt]';
+const usage = 'Usage: npm run setup -- [owner/repo] [--port 4318] [--provider claude|chatgpt]\n' +
+  '       npm run setup -- --migrate-data   (stop the instance first)';
 const interactive = Boolean(process.stdin.isTTY);
 
 function providerFrom(input) {
@@ -54,9 +56,14 @@ function writeConfig(file, value) {
 async function setup() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { help: { type: 'boolean', short: 'h' }, port: { type: 'string' }, provider: { type: 'string' } },
+    options: { help: { type: 'boolean', short: 'h' }, port: { type: 'string' }, provider: { type: 'string' },
+      'migrate-data': { type: 'boolean' } },
   });
   if (values.help) return console.log(usage);
+  if (values['migrate-data']) {
+    if (positionals.length || values.port !== undefined || values.provider !== undefined) throw new Error(usage);
+    return migrateData();
+  }
   if (positionals.length > 1) throw new Error(usage);
   let provider = values.provider === undefined ? '' : providerFrom(values.provider);
   const port = values.port === undefined ? undefined : Number(values.port);
@@ -66,11 +73,11 @@ async function setup() {
 
   const binding = checkoutDataDir();
   const override = process.env.APP_AI_DATA;
-  let dir = override ? path.resolve(override) : binding;
-  const file = dir ? path.join(dir, 'config.json') : '';
-  const config = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+  const dir = override ? path.resolve(override) : binding || CHECKOUT_DATA_DIR;
+  const file = path.join(dir, 'config.json');
+  const config = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('The instance config must be a JSON object.');
-  const origin = dir ? installedRemote(dir) : '';
+  const origin = installedRemote(dir);
   let input = positionals[0] || githubRepoFromRemote(config.dataRepo || origin);
   if (!input && interactive) input = await ask('Private GitHub data repository (owner/repo): ');
   if (!input) throw new Error(usage);
@@ -78,12 +85,6 @@ async function setup() {
   if (process.env.APP_AI_DATA_REPO !== undefined && githubRepoFromRemote(process.env.APP_AI_DATA_REPO).toLowerCase() !== repo) {
     throw new Error('APP_AI_DATA_REPO overrides the selected repository. Clear it before running setup.');
   }
-  if (!dir) {
-    const profiles = path.join(path.dirname(platformDataDir()), 'app-ai-instances');
-    fs.mkdirSync(profiles, { recursive: true });
-    dir = fs.mkdtempSync(path.join(profiles, 'instance-'));
-  }
-  fs.mkdirSync(dir, { recursive: true });
   const remotes = [config.dataRepo, origin].filter(Boolean);
   const hasData = fs.existsSync(path.join(dir, '.git')) || fs.existsSync(path.join(dir, 'state.json')) ||
     (fs.existsSync(path.join(dir, 'threads')) && fs.readdirSync(path.join(dir, 'threads')).length > 0);
@@ -98,18 +99,15 @@ async function setup() {
   }
   config.dataRepo ||= origin || 'https://github.com/' + repo + '.git';
   if (port !== undefined) config.port = port;
-  const configFile = path.join(dir, 'config.json');
-  writeConfig(configFile, config);
-  if (!override && !binding) {
-    fs.writeFileSync(INSTANCE_FILE, JSON.stringify({ dataDir: dir }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-  }
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeConfig(file, config);
   console.log('Data repository: ' + repo);
   console.log('Data directory: ' + dir);
   console.log('App address: http://localhost:' + (process.env.APP_AI_PORT || config.port || 4317));
   if (provider) {
     if (interactive) signIn(provider);
     config.defaultChatProvider = provider;
-    writeConfig(configFile, config);
+    writeConfig(file, config);
     console.log('Default for new chats: ' + providerName(provider));
   }
   console.log(interactive ? 'Run npm start.' : 'Run npm ci if needed, then npm start.');
