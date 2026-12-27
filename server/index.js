@@ -48,7 +48,7 @@ import { dateDMY, dateTimeDMY, readPrompt, todayLine } from './util.js';
 import { ROOT } from './util.js';
 import { MAX_OWN_PINS, isOwnPin } from './pings.js';
 import { mountPlugins } from './plugins.js';
-import { createHandoff, HANDOFF_PLUGIN, PEER_ROUTE, WIRE_LIMIT } from './handoff.js';
+import { createHandoff, HANDOFF_PLUGIN, PEER_ROUTE, peerAuthorization, WIRE_LIMIT } from './handoff.js';
 import { libraryCheckouts } from './plugin-libraries.js';
 import { VAULT_PLUGIN, legacyVault, vaultProfile } from './vault-context.js';
 import { OUTLINE_PLUGIN, initOutline, outline, selectOutline } from './brain-outline.js';
@@ -59,6 +59,7 @@ import { DAILY_REPORT_PLUGIN, initReportPolicy, legacyReport } from './report-po
 import { SUPERVISOR_PLUGIN, initSupervisor, legacySupervisor } from './supervisor-policy.js';
 import { HANDOVER_PLUGIN, handoverProtocolConfig } from './handover-policy.js';
 import { deviceRoutes } from './device-membership.js';
+import { createTailscaleSetup } from './tailscale-setup.js';
 
 const config = loadConfig();
 const linkBoot = link.readBootState(config.handoverTopology, config);
@@ -197,8 +198,12 @@ const isLoopbackHost = (req) => localHosts.has(String(req.headers.host || '').to
 const isLocal = (req) => isLoopbackHost(req) && !arrivesThroughBridge(req);
 let deviceRequests = 0;
 
+const tailscaleSetup = createTailscaleSetup({ port: config.port, dataDir: DATA_DIR });
+app.use(tailscaleSetup.middleware);
+
 app.use((req, res, next) => {
-  if (!allowedHost(String(req.headers.host || '').toLowerCase())) return res.status(403).send('Forbidden');
+  const host = String(req.headers.host || '').toLowerCase();
+  if (!allowedHost(host) && !tailscaleSetup.permitsHost(host)) return res.status(403).send('Forbidden');
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     const origin = req.headers.origin;
     if (origin && !allowedHost(origin.replace(/^https?:\/\//, '').toLowerCase())) return res.status(403).send('Forbidden');
@@ -212,7 +217,7 @@ if (linkBoot.membership) {
   // Keep the peer request's authentication and body intact across a standby.
   app.post(PEER_ROUTE, (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
-    if (req.headers.origin || !/^Bearer [a-f0-9]{64}$/.test(req.headers.authorization || '')) return res.sendStatus(403);
+    if (req.headers.origin || !peerAuthorization(req.headers.authorization)) return res.sendStatus(403);
     next();
   });
   const devices = () => link.equalDevices();
@@ -320,9 +325,10 @@ await link.initLink(config, {
   busy: () => Boolean(isBusy() || deviceRequests || gate.reason() === 'update'),
   beforeDeviceSave: async ({ capabilities }) => {
     if (capabilities.shareGoogle) await google.shareExistingConnection();
+    handoff.prepareTransfer();
   },
-  afterDeviceReceive: async () => {
-    // Local encrypted workflow state can be restored here, before activation.
+  afterDeviceReceive: async (transfer) => {
+    handoff.verifyTransfer(transfer);
   },
   authorize: () => {
     const data = datasync.dataSyncStatus();
@@ -590,8 +596,13 @@ app.post('/api/sync/push', async (req, res) => {
   res.json({ ok: true });
 });
 const handoff = createHandoff({
+  verifiedEndpoint: tailscaleSetup.verifiedEndpoint,
   port: config.port,
   name: os.hostname() + ' · ' + config.port,
+  membership: config.deviceMembership,
+  devices: link.advertisedDeviceEndpoints,
+  owns: link.ownsInbox,
+  mayRefresh: () => handoffEnabled() && link.ownsInbox() && link.mayRunBackground(),
   knownProject: projects.isKnownProject,
   checkThread: async (thread) => {
     if (isShipping(thread.id) || (thread.repoBranch && (await repos.unpushed()).some(item => item.id === thread.id))) {
@@ -615,7 +626,7 @@ const handoffError = (res, error) => {
 app.post(PEER_ROUTE, (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   if (!handoffEnabled() || !link.ownsInbox()) return res.sendStatus(503);
-  if (req.headers.origin || !/^Bearer [a-f0-9]{64}$/.test(req.headers.authorization || '')) return res.sendStatus(403);
+  if (req.headers.origin || !peerAuthorization(req.headers.authorization)) return res.sendStatus(403);
   try {
     if (!handoff.permits(req.headers.authorization)) return res.sendStatus(403);
     next();
@@ -634,9 +645,17 @@ app.use((req, res, next) => (req.path === '/api/uploads' ? uploadJson : smallJso
 app.post('/api/handoff', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (!handoffEnabled()) return res.status(404).json({ error: 'Enable Handoff in Settings → Plugins.' });
-  try { res.json(await handoff.control(req.body)); }
+  try {
+    res.json(await handoff.control(req.body));
+    if (req.body?.action === 'configure') refreshHandoff();
+  }
   catch (error) { handoffError(res, error); }
 });
+function refreshHandoff() {
+  handoff.refresh()?.catch(error => log('Handoff address refresh: ' + (error.code || error.name)));
+}
+store.events.on('link-switched', refreshHandoff);
+setInterval(refreshHandoff, 15_000).unref();
 let vaultRetry;
 async function syncVault({ warm = true } = {}) {
   clearTimeout(vaultRetry);
@@ -1819,6 +1838,7 @@ function openBrowser() {
 const server = app.listen(config.port, '127.0.0.1', () => {
   log(`app-ai is running at ${url}  (data: ${DATA_DIR}${config.fake ? ', stand-in assistant' : ''})`);
   link.equalDevices()?.start();
+  refreshHandoff();
   if (wantsOpen) openBrowser();
   if (!link.equalDevices() || link.ownsInbox()) void refreshVault();
 });
