@@ -59,6 +59,7 @@ import { DAILY_REPORT_PLUGIN, initReportPolicy, legacyReport } from './report-po
 import { SUPERVISOR_PLUGIN, initSupervisor, legacySupervisor } from './supervisor-policy.js';
 import { HANDOVER_PLUGIN, handoverProtocolConfig } from './handover-policy.js';
 import { deviceRoutes } from './device-membership.js';
+import { createTailscaleSetup } from './tailscale-setup.js';
 
 const config = loadConfig();
 const linkBoot = link.readBootState(config.handoverTopology, config);
@@ -197,8 +198,12 @@ const isLoopbackHost = (req) => localHosts.has(String(req.headers.host || '').to
 const isLocal = (req) => isLoopbackHost(req) && !arrivesThroughBridge(req);
 let deviceRequests = 0;
 
+const tailscaleSetup = createTailscaleSetup({ port: config.port, dataDir: DATA_DIR });
+app.use(tailscaleSetup.middleware);
+
 app.use((req, res, next) => {
-  if (!allowedHost(String(req.headers.host || '').toLowerCase())) return res.status(403).send('Forbidden');
+  const host = String(req.headers.host || '').toLowerCase();
+  if (!allowedHost(host) && !tailscaleSetup.permitsHost(host)) return res.status(403).send('Forbidden');
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     const origin = req.headers.origin;
     if (origin && !allowedHost(origin.replace(/^https?:\/\//, '').toLowerCase())) return res.status(403).send('Forbidden');
@@ -591,6 +596,7 @@ app.post('/api/sync/push', async (req, res) => {
   res.json({ ok: true });
 });
 const handoff = createHandoff({
+  verifiedEndpoint: tailscaleSetup.verifiedEndpoint,
   port: config.port,
   name: os.hostname() + ' · ' + config.port,
   membership: config.deviceMembership,

@@ -2,15 +2,16 @@ import { advertisedEndpoint, standaloneHandoffEndpoint } from './handoff-wire.js
 
 const isRemote = address => address.startsWith('https:');
 
-export function localEndpoints(local, loopback, devices, standalone) {
+export function localEndpoints(local, loopback, devices, verifiedEndpoint) {
+  const here = standaloneHandoffEndpoint(verifiedEndpoint());
   if (!devices) {
-    const address = standaloneHandoffEndpoint(standalone()) || advertisedEndpoint(local.address) || loopback;
-    return [{ name: local.name, address, owner: true }];
+    return [{ name: local.name, address: here || loopback, owner: true }];
   }
   const { activeHere, local: deviceHere, owner, members } = devices;
   if (!activeHere || !deviceHere || deviceHere.id !== owner?.id) return [];
   return members.flatMap(device => {
-    const address = advertisedEndpoint(device.url);
+    const address = (device.id === deviceHere.id && here) ||
+      standaloneHandoffEndpoint(device.handoffUrl) || advertisedEndpoint(device.url);
     return address ? [{ name: device.name, address, owner: device.id === owner?.id }] : [];
   }).sort((a, b) => Number(b.owner) - Number(a.owner));
 }
