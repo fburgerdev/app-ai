@@ -2094,7 +2094,10 @@ function renderHead() {
       onclick: async (event) => {
         const button = event.currentTarget;
         button.disabled = true;
-        try { await api('POST', `/api/threads/${t.id}/odysseus`, {}); }
+        try {
+          const result = await api('POST', `/api/threads/${t.id}/odysseus`, {});
+          if (result.paused) toast('The tab is open. Choose Resume agent in Odysseus to share control.');
+        }
         catch (error) { toast(error.message); }
         finally { button.disabled = false; }
       },
