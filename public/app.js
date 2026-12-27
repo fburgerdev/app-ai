@@ -141,7 +141,7 @@ const ROWS = {
     ['spin', 'Spin-off', '#spin'], ['defer', 'Defer', '#defer'], ['agree', 'Agree', '#agree'], ['done-btn', 'Done', '#send-done'], ['send', 'Send', '#send']] },
   // Built anew with every thread (renderHead), which sorts by this.
   head: { label: 'Thread header', items: [
-    ['repo', 'Repo'], ['files', 'Files'], ['notes', 'Notes'], ['stop', 'Stop'], ['retry', 'Try again'], ['tier-again', 'Tier'], ['requeue', 'Requeue'],
+    ['repo', 'Repo'], ['files', 'Files'], ['odysseus', 'Open browser'], ['notes', 'Notes'], ['stop', 'Stop'], ['retry', 'Try again'], ['tier-again', 'Tier'], ['requeue', 'Requeue'],
     ['reopen', 'Reopen'], ['pin', 'Pin'], ['later', 'Later'], ['delete', 'Delete']] },
 };
 // His order for a row: what he saved, with any button he has not placed (a new one) put
@@ -2088,6 +2088,18 @@ function renderHead() {
   // Each button under its key (ROWS.head); his order sorts them at the end.
   const keyed = [];
   const actions = { push: (key, el) => keyed.push([key, el]) };
+  if (S.odysseus && t.kind !== 'card' && !t.filesItself) {
+    actions.push('odysseus', h('button', {
+      class: 'btn btn-quiet', type: 'button',
+      onclick: async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try { await api('POST', `/api/threads/${t.id}/odysseus`, {}); }
+        catch (error) { toast(error.message); }
+        finally { button.disabled = false; }
+      },
+    }, 'Open browser'));
+  }
   if (t.kind === 'card') {
     status = h('span', { class: `status status-${t.state === 'ready' ? 'ready' : 'done'}` }, t.state === 'ready' ? kindLabel(t) : `${kindLabel(t)}, ${t.card?.outcome || 'decided'}`);
     if (t.state === 'ready') actions.push('requeue', h('button', { class: 'btn btn-quiet', type: 'button', onclick: requeue }, 'Requeue ', kbdFor('requeue')));
@@ -5914,6 +5926,15 @@ const pluginHost = createPluginHost({
 });
 
 function refreshPlugins() {
+  const companion = savedPlugin('companion-apps');
+  const odysseus = Boolean(S.config.odysseusDesktop && companion?.enabled &&
+    pluginCatalog.entries.some(entry => entry.id === 'companion-apps') &&
+    Array.isArray(companion.data?.apps) && companion.data.apps.some(entry =>
+      entry?.enabled !== false && String(entry?.repo).toLowerCase() === 'fburgerdev/app-browser'));
+  if (Boolean(S.odysseus) !== odysseus) {
+    S.odysseus = odysseus;
+    if (!document.activeElement?.classList.contains('thread-title')) renderHead();
+  }
   const wellbeing = wellbeingInfo();
   const useLegacySleep = wellbeing && !wellbeing.sleepSchedule;
   if (!useLegacySleep && legacySleep) {

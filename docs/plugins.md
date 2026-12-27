@@ -32,6 +32,8 @@ The repo, port, icon and switches follow app-ai-data. The actual apps run on the
 
 The controls in **Settings → Plugins** take over from the old Kit switches in `config.json`. If you used a custom port, use the app form with the same repository and port. Existing `codeKit.dir` and `videoKit.dir` checkout locations are still used by their respective Kit entries.
 
+To use **Odysseus**, add `fburgerdev/app-browser` with the name **Odysseus** and a free port, such as **4323**. Install Chrome or Edge on the laptop, then choose **Open browser** in a thread. The agent can open pages, read visible text and save screenshots from that tab. The window and its profile stay on the laptop during handover. Browser controls are available again when you take back the inbox and the linked tab is still open.
+
 ## Vault context
 
 Update the shared library and turn on **Vault context**. Enter a GitHub repository, its branch and the Markdown paths to include in each thread. The settings and switch follow handover. Private vaults need Git access on each device. A vault connected this way supplies context and note links.

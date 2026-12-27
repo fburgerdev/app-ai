@@ -21,6 +21,7 @@ import * as checkins from './checkins.js';
 import * as repos from './repos.js';
 import * as videokit from './videokit.js';
 import { COMPANION_PLUGIN, companionEntries, createCompanionRuntime } from './companion-apps.js';
+import { createOdysseus, isOdysseus } from './odysseus.js';
 import * as datasync from './datasync.js';
 import * as link from './link.js';
 import * as events from './events.js';
@@ -534,6 +535,13 @@ app.post('/api/link/fetch-repos', async (req, res, next) => {
 // when the inbox and the shared plugin settings are served by the hub.
 const videoApp = (entry) => entry.id === 'video-kit' && entry.repo.endsWith('/app-ytvideo-kit');
 const codeApp = (entry) => entry.id === 'code-kit' && entry.repo.endsWith('/app-code-kit');
+const canRunOdysseus = !config.fake && !dedicatedHub &&
+  (process.platform !== 'linux' || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY));
+const odysseus = createOdysseus({
+  directory: DATA_DIR,
+  entry: () => canRunOdysseus && link.ownsInbox() && configuredCompanions().find(entry => entry.enabled && isOdysseus(entry)),
+});
+runner.setBrowserCompanion(odysseus);
 const runtime = createCompanionRuntime({
   fake: config.fake, log,
   resolve(entry) {
@@ -546,6 +554,7 @@ const runtime = createCompanionRuntime({
       env: { YTKIT_ROOTS: repoRoot, YTKIT_ONLY: 'ytvideo-', YTKIT_APPAI: `http://127.0.0.1:${config.port}` } };
     if (codeApp(entry)) return { ...entry, url, dir: config.codeKit?.dir || path.join(DATA_DIR, 'codekit'),
       healthPath: '/api/repos', env: { CODEKIT_ROOTS: repoRoot, CODEKIT_DATA: path.join(DATA_DIR, 'codekit-data') } };
+    if (isOdysseus(entry)) return { ...entry, url, dir, healthPath: '/health', env: odysseus.environment };
     return { ...entry, url, dir };
   },
 });
@@ -561,6 +570,7 @@ function refreshCompanions() {
         entries = companionEntries({ enabled: true, data: { apps: await link.remoteCompanionApps() } }, true, config.port);
       } catch { return runtime.list(); }
     } else entries = configuredCompanions();
+    if (!canRunOdysseus) entries = entries.filter(entry => !isOdysseus(entry));
     const video = entries.find(entry => entry.enabled && videoApp(entry));
     const wasVideo = runtime.list().find(videoApp);
     videokit.setVideoKitPort(video?.port);
@@ -842,7 +852,7 @@ app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'], setHea
 // in another program only makes sense there.
 function publicConfig(req) {
   const vault = brain.brainStatus();
-  return { threadShell: config.threadShell, fake: config.fake, dataDir: DATA_DIR, defaultChatProvider: config.defaultChatProvider, brainRepo: vault.repo, vaultEnabled: vault.enabled, vaultWritable: vault.writable, local: isLocal(req) };
+  return { threadShell: config.threadShell, fake: config.fake, dataDir: DATA_DIR, defaultChatProvider: config.defaultChatProvider, brainRepo: vault.repo, vaultEnabled: vault.enabled, vaultWritable: vault.writable, local: isLocal(req), odysseusDesktop: isLocal(req) && canRunOdysseus && link.ownsInbox() };
 }
 
 function connections(req) {
@@ -1065,6 +1075,21 @@ const need = (req, res) => {
   if (!thread) res.status(404).json({ error: 'No such thread' });
   return thread;
 };
+
+app.post('/api/threads/:id/odysseus', async (req, res) => {
+  if (!isLocal(req) || req.get('Sec-Fetch-Site') !== 'same-origin')
+    return res.status(403).json({ error: 'Open Odysseus from the laptop’s inbox.' });
+  const thread = need(req, res);
+  if (!thread) return;
+  if (thread.stackOf || thread.filesItself || thread.kind === 'card')
+    return res.status(400).json({ error: 'Open Odysseus from a conversation thread.' });
+  try {
+    await refreshCompanions();
+    res.json(await odysseus.run(thread.id, 'activate'));
+  } catch (error) {
+    res.status(503).json({ error: error.message });
+  }
+});
 
 const cleanText = (value) => String(value ?? '').replace(/\r\n/g, '\n').trim();
 

@@ -365,7 +365,7 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
     } else {
       const started = await conn.request('thread/start', { ...threadSettings, dynamicTools: specs });
       sessionId = started?.thread?.id || null;
-      if (sessionId) onEvent?.({ type: 'session', sessionId, codexWorkbenchTool: handlers.has('app/run_workbench_script') });
+      if (sessionId) onEvent?.({ type: 'session', sessionId, codexWorkbenchTool: handlers.has('app/run_workbench_script'), codexOdysseusTools: handlers.has('odysseus/read') });
     }
     const t = await conn.request('turn/start', { threadId: sessionId, input: [{ type: 'text', text: String(prompt || ''), text_elements: [] }], ...(reasoning ? { effort: reasoning } : {}) });
     turnId = t?.turn?.id || turnId;
