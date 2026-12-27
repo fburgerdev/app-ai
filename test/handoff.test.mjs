@@ -45,16 +45,22 @@ test('paired instances copy, acknowledge and return a thread with automatic addr
     const threads = async () => (await (await get('/api/state')).json()).threads;
     await until(async () => (await get('/api/health')).ok, 'app start');
     assert.equal((await post('/api/plugins/handoff', { enabled: true }, {}, 'PUT')).status, 200);
-    const { local } = await handoff('configure', { name, address: 'https://ignored.example.ts.net' });
+    const { automaticAddress, local } = await handoff('configure', { name });
+    assert.equal(automaticAddress, true);
     assert.equal(local.address, base + '/api/handoff/peer');
+    assert.deepEqual(local.endpoints, [{ name, address: local.address, owner: true }]);
     assert.equal(local.name, name);
     return { base, data, post, handoff, thread, threads, get };
   }
   const sender = await instance('Personal');
   const recipient = await instance('Oater');
   const { code } = await recipient.handoff('invite');
-  const { peers: [peer] } = await sender.handoff('pair', { code });
-  const { peers: [back] } = await recipient.handoff('profile');
+  const paired = await sender.handoff('pair', { code });
+  assert.equal(paired.automaticAddress, true);
+  const [peer] = paired.peers;
+  const profile = await recipient.handoff('profile');
+  assert.equal(profile.automaticAddress, true);
+  const [back] = profile.peers;
   assert.equal(back.name, 'Personal');
   assert.equal((await sender.handoff('peers')).peers[0].online, true);
   assert.equal((await recipient.post('/api/handoff/peer', { action: 'ping' })).status, 403);
@@ -90,4 +96,7 @@ test('paired instances copy, acknowledge and return a thread with automatic addr
   assert.notEqual(returned.id, id);
   assert.equal((await sender.thread(id)).thread.state, 'done');
   assert.equal((await sender.get('/api/threads/' + returned.id + '/upload?name=Data.txt')).status, 404);
+  const removed = await sender.handoff('remove', { peer: peer.id });
+  assert.equal(removed.automaticAddress, true);
+  assert.deepEqual(removed.peers, []);
 });
