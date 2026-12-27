@@ -450,6 +450,20 @@ app.post('/api/sync/lease', (req, res) => {
 // The status line on the laptop: which side does the work, what is still running or
 // not saved, and whether the laptop can sleep.
 let lastStatusSave = 0;
+let statusBranches = [];
+let statusBranchScan = null;
+let nextStatusBranchScan = 0;
+function refreshStatusBranches() {
+  if (statusBranchScan || Date.now() < nextStatusBranchScan) return;
+  // A checkout scan can take longer than the browser's status request timeout.
+  statusBranchScan = repos.unpushed({ busy: isShipping })
+    .then(branches => { statusBranches = branches; })
+    .catch(() => {})
+    .finally(() => {
+      statusBranchScan = null;
+      nextStatusBranchScan = Date.now() + 4000;
+    });
+}
 const showLocalStatus = ['win32', 'darwin'].includes(process.platform) || process.env.APP_AI_STATUS_BAR === '1';
 app.get('/api/status', async (req, res) => {
   const l = link.status();
@@ -466,7 +480,8 @@ app.get('/api/status', async (req, res) => {
   const threads = store.listThreads().filter((t) => t.state === 'working' && !t.held).map((t) => ({ id: t.id, title: t.title }));
   const extracting = extraction.extractionStatus().running;
   const carding = cards.cardsStatus().running;
-  const [saved, unpushed] = await Promise.all([datasync.unsaved(), repos.unpushed({ busy: isShipping }).catch(() => [])]);
+  const saved = await datasync.unsaved();
+  refreshStatusBranches();
   const busy = threads.length > 0 || extracting || carding;
   // While getting ready: save as soon as the last turn ends, so "safe" is true when it is.
   if (link.maySyncPeriodically() && l.finalizing && !busy && saved.enabled && (saved.files || saved.ahead) && !saved.error) datasync.saveNow('getting ready to suspend').catch(() => {});
@@ -488,7 +503,7 @@ app.get('/api/status', async (req, res) => {
     link: l,
     busy: { threads, extracting, cards: carding },
     saved,
-    unpushed,
+    unpushed: statusBranches,
     locked,
     stage: locked ? (doing ? 'getting-ready' : 'safe') : (doing ? 'busy' : 'idle'),
     safe: locked && !doing,
