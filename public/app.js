@@ -4535,49 +4535,45 @@ $('open-search').addEventListener('click', () => togglePalette());
 const coveringScreen = () => document.querySelector('.sleep[aria-modal="true"]:not([hidden])');
 
 
-// ---------- the status line: which computer, and whether the laptop can sleep ----------
-//
-// On the laptop the page always comes from the laptop, and the laptop does the work. The
-// status line under the top bar says what is still running or not saved yet, when it is
-// safe to suspend the laptop, and offers to hand everything over to the Pi (and back).
+// ---------- device status ----------
+// Show which device owns the inbox, whether this device can suspend, and handover controls.
 
 let statusNow = null;
-let fetchingHubRepos = false;
-let fetchHubReposNote = '';
+let fetchingPeerRepos = false;
+let fetchPeerReposNote = '';
 
-async function fetchHubRepos() {
-  if (fetchingHubRepos) return;
-  fetchingHubRepos = true;
-  fetchHubReposNote = '';
+async function fetchPeerRepos() {
+  if (fetchingPeerRepos) return;
+  fetchingPeerRepos = true;
+  fetchPeerReposNote = '';
   renderStatus();
   try {
     const { cloned, fetched, failed } = await api('POST', '/api/link/fetch-repos', {});
     const counts = [cloned.length ? `${cloned.length} cloned` : '', fetched.length ? `${fetched.length} fetched` : ''].filter(Boolean);
     if (failed.length) counts.push(`Could not fetch ${failed.join(', ')}. Check this device’s GitHub access and try again.`);
-    fetchHubReposNote = counts.join(' · ') || 'The receiver has no repos to fetch yet.';
+    fetchPeerReposNote = counts.join(' · ') || 'The other device has no repos to fetch yet.';
   } catch (err) {
-    fetchHubReposNote = err.message;
+    fetchPeerReposNote = err.message;
   } finally {
-    fetchingHubRepos = false;
+    fetchingPeerRepos = false;
     renderStatus();
   }
 }
 
-// The server, for the Pi. (Not the Raspberry Pi logo: that mark is the Foundation's.)
-const BOARD = '<svg class="board" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="6" rx="1.5"/><rect x="3.5" y="14" width="17" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01M10 7h4M10 17h4"/></svg>';
+const PEER_DEVICE_ICON = '<svg class="peer-device-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="6" rx="1.5"/><rect x="3.5" y="14" width="17" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01M10 7h4M10 17h4"/></svg>';
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const quoted = (list, n = 2) => list.slice(0, n).map((t) => `“${clip(t.title, 30)}”`).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '');
 
 function renderStatus() {
   const bar = document.getElementById('statusbar');
   const st = statusNow;
-  if (!st?.show) { bar.hidden = true; document.getElementById('laptop-status').hidden = true; document.getElementById('status-pop').hidden = true; return; }
+  if (!st?.show) { bar.hidden = true; document.getElementById('device-status').hidden = true; document.getElementById('status-pop').hidden = true; return; }
   const l = st.link;
-  const pi = l.remoteName || 'Other device';
-  const lap = l.localName || 'This device';
-  const onPi = l.enabled && l.active === 'remote';
+  const peerName = l.remoteName || 'Other device';
+  const localName = l.localName || 'This device';
+  const ownerIsRemote = l.enabled && l.active === 'remote';
   const moving = l.enabled && (l.switching || l.choice !== l.active);
-  // What still keeps the laptop from sleeping, or from handing over.
+  // Work that must finish before this device can suspend or hand over.
   const running = [];
   if (st.busy.threads.length) running.push(`The assistant is working on ${quoted(st.busy.threads)}`);
   if (st.busy.extracting) running.push('the brain update is running');
@@ -4585,7 +4581,6 @@ function renderStatus() {
   const unsaved = st.saved.enabled && (st.saved.files || st.saved.ahead);
   // Four stages. Locked means the app starts nothing by itself; anything sent unlocks it.
   const stage = st.stage || 'busy';
-  let tone = { safe: 'safe', 'getting-ready': 'ready', busy: 'busy', idle: 'idle' }[stage] || 'busy';
   let text;
   const buttons = [];
   const act = (label, choice, opts = {}) => h('button', { class: `btn ${opts.quiet ? 'btn-quiet' : ''} status-btn`, type: 'button', disabled: Boolean(opts.off), title: opts.title || '', onclick: async () => {
@@ -4602,39 +4597,34 @@ function renderStatus() {
     if (l.note) text = l.note;
     else if (moving) text = 'The inbox is moving. Keep this device awake.';
     else if (!l.owner) text = 'Waiting for the inbox owner.';
-    else if (onPi) text = l.online === false ? `${pi} is unreachable. The inbox stays there.` : `The inbox is on ${pi}.`;
+    else if (ownerIsRemote) text = l.online === false ? `${peerName} is unreachable. The inbox stays there.` : `The inbox is on ${peerName}. You’re connected via ${localName}.`;
     else if (st.saved.error) text = `Not saved to GitHub: ${st.saved.error}`;
     else if (stage === 'safe') text = 'Safe to suspend.';
     else text = running.length ? `${running.join(', ')}.` : 'This device owns the inbox.';
     buttons.push(h('button', { class: 'btn btn-quiet status-btn', type: 'button', onclick: () => openSettings('connections') }, 'Manage devices'));
-    if (!moving && !onPi) buttons.push(lockButton(Boolean(l.finalizing)));
-  } else if (moving && l.choice === 'remote' && !onPi) {
-    tone = 'ready';
+    if (!moving && !ownerIsRemote) buttons.push(lockButton(Boolean(l.finalizing)));
+  } else if (moving && l.choice === 'remote' && !ownerIsRemote) {
     const finished = [
       ...(st.busy.threads.length ? [`The assistant has finished ${quoted(st.busy.threads)}`] : []),
       ...(st.busy.extracting ? ['the brain update is through'] : []),
       ...(st.busy.cards ? ['the card run is through'] : []),
     ];
     text = l.step === 'Waiting for the assistant to finish here'
-      ? `Handover as soon as ${finished.join(' and ') || 'the assistant has finished here'}. Queued work starts on ${pi}. Keep this device awake.`
-      : l.step ? `Handover · ${l.step}. Keep this device awake.` : l.note || `Waiting for ${pi} to take over.`;
+      ? `Handover as soon as ${finished.join(' and ') || 'the assistant has finished here'}. Queued work starts on ${peerName}. Keep this device awake.`
+      : l.step ? `Handover · ${l.step}. Keep this device awake.` : l.note || `Waiting for ${peerName} to take over.`;
     buttons.push(act('Cancel', 'local', { quiet: true, off: l.switching }));
-  } else if (moving && onPi) {
-    tone = 'ready';
-    text = l.step ? `Taking everything back · ${l.step}…` : l.note || `Waiting to take the inbox back from ${pi}.`;
-  } else if (onPi && !l.checkedAt && !l.online) {
-    tone = 'ready';
-    text = `Checking the connection to ${pi}…`;
-  } else if (onPi && !l.online) {
+  } else if (moving && ownerIsRemote) {
+    text = l.step ? `Taking everything back · ${l.step}…` : l.note || `Waiting to take the inbox back from ${peerName}.`;
+  } else if (ownerIsRemote && !l.checkedAt && !l.online) {
+    text = `Checking the connection to ${peerName}…`;
+  } else if (ownerIsRemote && !l.online) {
     // Handed over, and the server does not answer: it stays handed over until he takes
     // it back, so the row says so and offers it.
-    tone = 'ready';
-    text = `${pi} is unreachable. The inbox stays there while the connection recovers.`;
-    buttons.push(act(`Take back to ${lap}`, 'local'));
-  } else if (onPi) {
-    tone = 'safe';
-    text = `Handed over to ${pi}. Safe to suspend this device.`;
-    buttons.push(act(`Take back to ${lap}`, 'local', { quiet: true }));
+    text = `${peerName} is unreachable. The inbox stays there while the connection recovers.`;
+    buttons.push(act(`Take back to ${localName}`, 'local'));
+  } else if (ownerIsRemote) {
+    text = `Handed over to ${peerName}. Safe to suspend this device.`;
+    buttons.push(act(`Take back to ${localName}`, 'local', { quiet: true }));
   } else {
     if (stage === 'safe') text = 'Safe to suspend.';
     else if (stage === 'getting-ready') text = running.length ? `Getting ready: ${running.join(', ')}.` : 'Getting ready: saving…';
@@ -4645,16 +4635,16 @@ function renderStatus() {
     buttons.push(lockButton(Boolean(l.finalizing)));
     if (l.canStart) {
       const missing = [...running, ...(unsaved ? [plural(st.saved.files + st.saved.ahead, 'change', 'changes') + ' not on GitHub yet'] : [])];
-      const title = !l.online ? `${pi} is unreachable.`
-        : missing.length ? `Still to transfer: ${missing.join(', ')}. The handover waits for that.` : `Ready for ${pi} to take over.`;
+      const title = !l.online ? `${peerName} is unreachable.`
+        : missing.length ? `Still to transfer: ${missing.join(', ')}. The handover waits for that.` : `Ready for ${peerName} to take over.`;
       buttons.push(h('span', { class: `status-ready ${l.online ? (missing.length ? 'is-wait' : 'is-go') : 'is-off'}`, title },
-        !l.online ? `${pi} off` : missing.length ? `waits for ${missing.length === 1 ? 'one thing' : `${missing.length} things`}` : 'ready'));
-      buttons.push(act(h('span', { class: 'pi-name' }, svg(BOARD), `Handover to ${pi}`), 'remote', { off: !l.online, title: l.online ? `Move the inbox from ${lap} to ${pi}.` : `${pi} is unreachable.` }));
+        !l.online ? `${peerName} off` : missing.length ? `waits for ${missing.length === 1 ? 'one thing' : `${missing.length} things`}` : 'ready'));
+      buttons.push(act(h('span', { class: 'peer-device-name' }, svg(PEER_DEVICE_ICON), `Handover to ${peerName}`), 'remote', { off: !l.online, title: l.online ? `Move the inbox from ${localName} to ${peerName}.` : `${peerName} is unreachable.` }));
     }
   }
   const warn = st.unpushed.length
-    ? h('span', { class: 'status-warn', title: `${st.unpushed.map((u) => `“${u.title}”: ${plural(u.commits, 'commit', 'commits')} in ${u.repo}`).join('\n')}\n\nThis repo work is only on the ${lap}. Push it in the thread's repo panel to have it on the ${pi}.` },
-      `${plural(st.unpushed.length, 'repo branch', 'repo branches')} only on the ${lap}`)
+    ? h('span', { class: 'status-warn', title: `${st.unpushed.map((u) => `“${u.title}”: ${plural(u.commits, 'commit', 'commits')} in ${u.repo}`).join('\n')}\n\nThis repo work is only on the ${localName}. Push it in the thread's repo panel to have it on the ${peerName}.` },
+      `${plural(st.unpushed.length, 'repo branch', 'repo branches')} only on the ${localName}`)
     : null;
   // Quiet by default: a small item in the top bar, with this in a panel when clicked.
   // The full row under the top bar only when something bigger is going on: while getting
@@ -4662,53 +4652,50 @@ function renderStatus() {
   // when the server stops answering. Colour only then, and nothing moves.
   // Repo work only on this computer is not one of those by itself: an unmerged or unpushed
   // branch is the usual state of a thread that works in a repo, so it is in the panel and
-  // nothing else. It only comes out when he is leaving this computer, because that is
-  // when it would be left behind (Florian, 18-11-2026: the row was interrupting, the
-  // laptop item had been made quiet on purpose).
+  // nothing else. The warning becomes prominent when work could be left behind.
   const failing = Boolean(st.saved.error);
   const steps = moving;
-  const piGone = onPi && (l.mode === 'equal' ? l.online === false : !l.online);
-  const leaving = Boolean(l.finalizing) || steps || onPi;
+  const ownerUnreachable = ownerIsRemote && (l.mode === 'equal' ? l.online === false : !l.online);
+  const leaving = Boolean(l.finalizing) || steps || ownerIsRemote;
   const leftBehind = Boolean(warn) && leaving;
-  const loud = Boolean(l.finalizing) || steps || failing || piGone || leftBehind;
-  const mark = failing || leftBehind || piGone ? 'warn' : (stage === 'safe' && l.finalizing) || onPi ? 'safe' : steps || (l.finalizing && stage !== 'safe') ? 'ready' : 'calm';
-  const side = () => h('span', { class: 'status-side' }, h('span', { class: `status-dot is-${mark}`, 'aria-hidden': 'true' }), onPi ? h('span', { class: 'pi-name' }, svg(BOARD), pi) : lap);
+  const loud = Boolean(l.finalizing) || steps || failing || ownerUnreachable || leftBehind;
+  const mark = failing || leftBehind || ownerUnreachable ? 'warn' : (stage === 'safe' && l.finalizing) || ownerIsRemote ? 'safe' : steps || (l.finalizing && stage !== 'safe') ? 'ready' : 'calm';
+  const side = () => h('span', { class: 'status-side' }, h('span', { class: `status-dot is-${mark}`, 'aria-hidden': 'true' }), ownerIsRemote ? h('span', { class: 'peer-device-name' }, svg(PEER_DEVICE_ICON), peerName) : localName);
   const parts = () => [h('span', { class: 'status-text', role: 'status' }, text), warn, h('span', { class: 'status-actions' }, buttons)].filter(Boolean);
   // The buttons are one set of elements: in the panel while it is open, else in the row.
   const pop = document.getElementById('status-pop');
   bar.hidden = !loud;
   bar.className = `statusbar is-${mark}`;
   if (loud) bar.replaceChildren(side(), ...(pop.hidden ? parts() : [h('span', { class: 'status-text', role: 'status' }, text)]));
-  const item = document.getElementById('laptop-status');
+  const item = document.getElementById('device-status');
   item.hidden = false;
-  item.className = `top-btn top-laptop is-${mark}`;
-  item.title = `${onPi ? pi : lap}: ${text}`;
-  const short = onPi ? 'handed over' : mark === 'safe' ? 'safe to suspend' : mark === 'ready' ? 'getting ready' : '';
-  item.replaceChildren(h('span', { class: `status-dot is-${mark}`, 'aria-hidden': 'true' }), h('span', { class: 'top-label' }, onPi ? pi : lap), ...(short ? [h('span', { class: 'top-sub' }, short)] : []));
+  item.className = `top-btn top-device is-${mark}`;
+  item.title = `${ownerIsRemote ? peerName : localName}: ${text}`;
+  const short = ownerIsRemote ? 'handed over' : mark === 'safe' ? 'safe to suspend' : mark === 'ready' ? 'getting ready' : '';
+  item.replaceChildren(h('span', { class: `status-dot is-${mark}`, 'aria-hidden': 'true' }), h('span', { class: 'top-label' }, ownerIsRemote ? peerName : localName), ...(short ? [h('span', { class: 'top-sub' }, short)] : []));
   if (!pop.hidden) {
     const fetchButton = st.canFetchHubRepos && h('button', {
       class: 'btn btn-quiet status-btn', type: 'button',
-      disabled: fetchingHubRepos || l.switching || !l.online,
-      title: `Fetch published branches from ${pi} onto this device.`,
-      onclick: fetchHubRepos,
-    }, fetchingHubRepos ? 'Fetching repos…' : `Fetch repos from ${pi}`);
+      disabled: fetchingPeerRepos || l.switching || !l.online,
+      title: `Fetch published branches from ${peerName} onto this device.`,
+      onclick: fetchPeerRepos,
+    }, fetchingPeerRepos ? 'Fetching repos…' : `Fetch repos from ${peerName}`);
     pop.replaceChildren(h('div', { class: 'pop-head' }, side()), ...parts(),
-      ...[fetchButton, st.canFetchHubRepos && fetchHubReposNote &&
-        h('span', { class: 'status-text', role: 'status' }, fetchHubReposNote)].filter(Boolean));
+      ...[fetchButton, st.canFetchHubRepos && fetchPeerReposNote &&
+        h('span', { class: 'status-text', role: 'status' }, fetchPeerReposNote)].filter(Boolean));
   }
 }
 
-// The panel under the laptop item: opened and closed by clicking it, closed by a click
-// elsewhere or Escape.
+// Toggle the device panel with the badge. A click outside or Escape closes it.
 function toggleStatusPop(open) {
   const pop = document.getElementById('status-pop');
-  const item = document.getElementById('laptop-status');
+  const item = document.getElementById('device-status');
   pop.hidden = !(open ?? pop.hidden);
   item.classList.toggle('is-on', !pop.hidden);
   item.setAttribute('aria-expanded', String(!pop.hidden));
   renderStatus(); // the buttons move between the panel and the row
 }
-document.getElementById('laptop-status').addEventListener('click', (e) => { e.stopPropagation(); toggleStatusPop(); });
+document.getElementById('device-status').addEventListener('click', (e) => { e.stopPropagation(); toggleStatusPop(); });
 document.getElementById('status-pop').addEventListener('click', (e) => e.stopPropagation());
 document.addEventListener('click', () => { if (!document.getElementById('status-pop').hidden) toggleStatusPop(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.getElementById('status-pop').hidden) toggleStatusPop(false); });

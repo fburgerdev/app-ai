@@ -1473,8 +1473,8 @@ a.chip:hover { border-color: var(--muted); }
   .topbar { gap: 6px; padding-left: 10px; padding-right: 10px; }
   .top-btn { height: 40px; padding: 0 10px; }
   .top-btn .top-label { display: none; }
-  .top-laptop .top-label { display: inline-block; max-width: 20vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .top-laptop .top-sub { display: none; }
+  .top-device .top-label { display: inline-block; max-width: 20vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .top-device .top-sub { display: none; }
   /* The two percentages are what the button says. */
   .usage-btn .plan-part .events-when { display: inline; }
   .spin-long { display: none; }
@@ -1683,11 +1683,11 @@ a.chip:hover { border-color: var(--muted); }
 .later { margin: 0 0 4px; }
 
 /* The quiet item in the top bar, and its panel. */
-.laptop-wrap { position: relative; flex: none; }
-.top-laptop { gap: 7px; }
-.top-laptop .top-sub { color: var(--faint); font-weight: 450; font-size: 12.5px; }
-.top-laptop.is-safe .top-sub { color: var(--done); }
-.top-laptop.is-warn .top-sub { color: var(--you); }
+.device-status-wrap { position: relative; flex: none; }
+.top-device { gap: 7px; }
+.top-device .top-sub { color: var(--faint); font-weight: 450; font-size: 12.5px; }
+.top-device.is-safe .top-sub { color: var(--done); }
+.top-device.is-warn .top-sub { color: var(--you); }
 .status-pop {
   position: absolute; right: 0; top: calc(100% + 6px); z-index: 40;
   width: min(440px, 92vw); padding: 12px 14px;
@@ -1781,8 +1781,8 @@ a.chip:hover { border-color: var(--muted); }
 .status-dot.is-ready { background: var(--you); }
 .status-dot.is-busy { background: var(--work); }
 .status-dot.is-idle { background: var(--faint); }
-.pi-name { display: inline-flex; align-items: center; gap: 5px; }
-.board { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.peer-device-name { display: inline-flex; align-items: center; gap: 5px; }
+.peer-device-icon { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 
 /* ---------- events in the inbox drawer ---------- */
 .event-item { align-items: center; gap: 10px; }
