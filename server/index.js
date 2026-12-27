@@ -1352,7 +1352,9 @@ const lockWaitsFor = () => [
 ];
 const queuedForLock = () => store.listThreads().filter((t) => t.state === 'working' && t.held?.kind === 'gate').length + (getState().brainHeld?.gate ? 1 : 0);
 const updateView = () => ({ ...updateStatus(), lock: gate.status(), waitsFor: lockWaitsFor(), queued: queuedForLock() });
-app.get('/api/update', (req, res) => res.json(updateView()));
+app.get('/api/update', (req, res) => res.set('Cache-Control', 'no-store').json({
+  ...updateView(), runningVersion: { revision: version.revision, subject: version.subject },
+}));
 // "Lock for update" (on), and undoing it (off).
 app.post('/api/update/lock', (req, res) => {
   const out = req.body?.on === false ? unlockUpdate() : lockForUpdate();

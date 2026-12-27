@@ -4769,6 +4769,22 @@ setInterval(() => { if (!document.hidden) checkStatus(); }, 4000);
 
 let updateNow = null;
 let updateNoteSeen = null;
+let pageRevision = '';
+let reloadingForUpdate = false;
+
+function checkRunningVersion(version) {
+  if (reloadingForUpdate) return true;
+  const revision = version?.revision || version?.commit;
+  if (!revision) return false;
+  pageRevision ||= revision;
+  if (pageRevision === revision) return false;
+  // Keep the version the page first connected to, even when Settings has read newer data.
+  reloadingForUpdate = true;
+  try { sessionStorage.setItem('app-updated', version.subject || ''); } catch { /* no toast then */ }
+  location.reload();
+  return true;
+}
+
 function renderUpdate() {
   const bar = document.getElementById('updatebar');
   const u = updateNow;
@@ -4800,7 +4816,8 @@ function renderUpdate() {
 
 async function checkUpdate() {
   try {
-    const next = await (await fetch('/api/update')).json();
+    const next = await (await fetch('/api/update', { cache: 'no-store' })).json();
+    if (checkRunningVersion(next.runningVersion)) return;
     // Why a lock ended without an update, once.
     if (updateNoteSeen !== null && next.note && next.note !== updateNoteSeen) toast(next.note);
     updateNoteSeen = next.note || '';
@@ -5676,18 +5693,11 @@ function connect(started = false) {
   };
   source.onopen = async () => {
     connBack();
-    const before = S.connections?.app?.commit;
     try {
       await load();
       void loadReports();
     } catch { return; }
-    // The app updated itself and restarted: take the new version of the page too, and say
-    // so once it is loaded.
-    if (before && S.connections?.app?.commit && S.connections.app.commit !== before) {
-      try { sessionStorage.setItem('app-updated', S.connections.app.subject || ''); } catch { /* no toast then */ }
-      location.reload();
-      return;
-    }
+    if (checkRunningVersion(S.connections?.app)) return;
     if (!started) {
       started = true;
       let updated = null;
