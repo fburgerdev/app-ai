@@ -296,7 +296,8 @@ app.use(candidatesRoute, (req, res, next) => {
   next();
 });
 app.get(candidatesRoute, (req, res) => res.json(link.candidateStatus()));
-for (const [method, action] of [['post', 'add'], ['put', 'select'], ['delete', 'remove']]) {
+app.get(candidatesRoute + '/connections', async (req, res) => res.json(await link.checkCandidateConnections()));
+for (const [method, action] of [['post', 'add'], ['put', 'select'], ['patch', 'edit'], ['delete', 'remove']]) {
   app[method](candidatesRoute, express.json({ limit: '4kb' }), (req, res) => {
     try { res.json(link.changeCandidate(action, req.body)); }
     catch (error) { res.status(error.status || 500).json({ error: error.status ? error.message : 'Could not save handover devices.' }); }

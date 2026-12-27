@@ -295,6 +295,8 @@ test('Connections selects a local candidate without changing ownership or syncin
   const route = '/api/device-handover/candidates';
   const list = async () => (await controller.call('GET', route)).data;
   const select = url => controller.call('PUT', route, { url });
+  const edit = (previousUrl, name, url) => controller.call('PATCH', route, { previousUrl, name, url });
+  const checks = async () => (await controller.call('GET', route + '/connections')).data;
   const choose = (choice, peer) => controller.call('POST', '/api/link', { choice, peer });
   const owner = async app => (await app.call('GET', '/api/device-handover')).data;
 
@@ -305,17 +307,22 @@ test('Connections selects a local candidate without changing ownership or syncin
   assert.equal((await controller.call('POST', route, { name: 'Self', url: controller.origin })).status, 400);
   assert.equal((await controller.call('POST', route, { name: 'Bad', url: second.origin + '/path' })).status, 400);
   assert.equal((await controller.call('POST', route, { name: 'Already there', url: first.origin + '/' })).status, 409);
-  const added = await controller.call('POST', route, { name: 'Second hub', url: second.origin });
+  const oldAddress = 'http://127.0.0.1:9';
+  const added = await controller.call('POST', route, { name: 'Second hub', url: oldAddress });
   assert.equal(added.status, 200);
   assert.equal(added.data.selected, first.origin);
-  assert.equal((await select(second.origin)).data.selected, second.origin);
+  assert.equal((await select(oldAddress)).data.selected, oldAddress);
+  assert.equal((await edit(oldAddress, 'Duplicate', first.origin)).status, 409);
+  assert.equal((await edit(oldAddress, 'Second hub', second.origin)).data.selected, second.origin);
   assert.equal((await choose('remote', first.origin)).status, 409, 'an earlier status menu cannot send to the new device');
   assert.equal((await setPlugin(controller, 'device-handover', { enabled: true })).status, 200);
   assert.equal((await choose('remote', second.origin)).status, 200);
   assert.equal((await select(first.origin)).status, 409, 'cannot switch during a pending transfer');
+  assert.equal((await edit(second.origin, 'Third hub', oldAddress)).status, 409, 'cannot edit during a pending transfer');
   await second.start({ dataRepo, deviceHandover: { role: 'receiver', localName: 'Second hub', peerName: 'Desk' } }, emptyLibraries);
   await until(async () => (await owner(controller)).active === 'remote', 'second candidate takes ownership');
   assert.equal((await owner(second)).active, 'local');
+  assert.deepEqual(await checks(), [{ url: first.origin, reachable: false }, { url: second.origin, reachable: true }]);
   assert.equal((await controller.call('DELETE', route, { url: second.origin })).status, 409, 'cannot remove the inbox owner');
   assert.equal((await controller.call('GET', '/api/state')).status, 200, 'the selected receiver serves the inbox');
   assert.equal((await controller.call('POST', '/api/link/fetch-repos', {})).status, 200);
@@ -336,6 +343,12 @@ test('Connections selects a local candidate without changing ownership or syncin
   assert.equal((await owner(second)).active, 'remote');
   assert.equal((await controller.call('DELETE', route, { url: second.origin })).data.selected, first.origin);
   assert.deepEqual((await list()).candidates, [{ name: 'Existing hub', url: first.origin, configured: true }]);
+  assert.equal((await edit(first.origin, 'Existing hub via new address', second.origin)).data.selected, second.origin);
+  await controller.stop();
+  await controller.start(config);
+  assert.deepEqual((await list()).candidates, [{ name: 'Existing hub via new address', url: second.origin, configured: true }]);
+  assert.equal((await list()).selected, second.origin);
+  assert.deepEqual(await checks(), [{ url: second.origin, reachable: true }]);
 });
 
 test('a controller can register its first candidate in Connections without editing config.json', async () => {
