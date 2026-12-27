@@ -1473,6 +1473,8 @@ a.chip:hover { border-color: var(--muted); }
   .topbar { gap: 6px; padding-left: 10px; padding-right: 10px; }
   .top-btn { height: 40px; padding: 0 10px; }
   .top-btn .top-label { display: none; }
+  .top-laptop .top-label { display: inline-block; max-width: 20vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .top-laptop .top-sub { display: none; }
   /* The two percentages are what the button says. */
   .usage-btn .plan-part .events-when { display: inline; }
   .spin-long { display: none; }

@@ -4603,6 +4603,7 @@ function renderStatus() {
     else if (moving) text = 'The inbox is moving. Keep this device awake.';
     else if (!l.owner) text = 'Waiting for the inbox owner.';
     else if (onPi) text = l.online === false ? `${pi} is unreachable. The inbox stays there.` : `The inbox is on ${pi}.`;
+    else if (st.saved.error) text = `Not saved to GitHub: ${st.saved.error}`;
     else if (stage === 'safe') text = 'Safe to suspend.';
     else text = running.length ? `${running.join(', ')}.` : 'This device owns the inbox.';
     buttons.push(h('button', { class: 'btn btn-quiet status-btn', type: 'button', onclick: () => openSettings('connections') }, 'Manage devices'));
