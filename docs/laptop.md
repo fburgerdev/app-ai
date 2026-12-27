@@ -12,7 +12,7 @@ On an always-on hub, enable the user manager at boot as described in [the Pi set
 
 ## Shared inbox with equal devices
 
-Open **Settings → Connections → Device handover** on any enrolled device. The device list shows who owns the inbox. Choose **Move inbox here** or select another device. The active device finishes its turns, saves to the shared data repository, and gives up ownership. The destination opens the saved revision before accepting work. Any online standby forwards the browser and incoming peer Handoff requests to the owner. The owner's own address works directly.
+Click the device badge at the top of the inbox and choose **Handover to** the device you want. If there are several destinations, choose one in the menu first. The active device finishes its turns, saves to the shared data repository, and gives up ownership. The destination opens the saved revision before accepting work. Any online standby forwards the browser and incoming peer Handoff requests to the owner. The owner's own address works directly. You can see the full device list under **Settings → Connections → Device handover**.
 
 The private data repository coordinates ownership. Each enrolled device needs access to the same `dataRepo` and `dataBranch` and can use its own Git URL. The app keeps a separate branch named `app-ai-devices-<group>` with the authenticated device list and ownership record. Leave that branch and each device's local `device-ownership.json` in place. The owner can work through a network outage. Transfers wait for the data repository and destination, and a standby never takes over because it cannot reach the owner. If publication is interrupted after the old owner has stepped down, the app retries when it reconnects.
 

@@ -1707,6 +1707,7 @@ a.chip:hover { border-color: var(--muted); }
 .status-ready.is-wait { color: var(--work); }
 .status-ready.is-off { color: var(--faint); }
 .status-btn { height: 26px; padding: 0 11px; font-size: 12.5px; }
+.status-destination { max-width: 100%; }
 @media (max-width: 760px) { .status-ready, .status-warn { display: none; } .status-text { white-space: normal; } }
 
 /* ---------- events ---------- */

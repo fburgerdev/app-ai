@@ -96,6 +96,12 @@ test('a settled legacy receiver keeps ownership, moves in both directions and se
     return result.payload;
   };
   const handoff = (app, action, fields) => call(app, '/api/handoff', { action, ...fields });
+  const badge = async app => (await call(app, '/api/status')).link;
+  const transferFromBadge = async (app, device) => {
+    const { owner, epoch, destinations } = await badge(app);
+    assert.ok(destinations.some(({ id, name }) => id === device.id && name === device.name));
+    return call(app, routes.transfer, { to: device.id, owner, epoch });
+  };
   const answer = (app, id) => until(async () => {
     const reply = (await app.request('/api/threads/' + id)).payload;
     return reply.thread?.state === 'ready' && reply;
@@ -108,6 +114,8 @@ test('a settled legacy receiver keeps ownership, moves in both directions and se
     localId: desk.id, local: null, owner: endpoint(hub), members: [endpoint(hub)], epoch: 1, activeHere: false,
   });
   assert.equal((await desk.request('/', undefined, { Accept: 'text/html' })).status, 200);
+  assert.deepEqual((await badge(hub)).destinations, [{ id: desk.id, name: desk.name }]);
+  assert.equal((await badge(desk)).localId, desk.id);
   await handoff(sender, 'configure', { name: sender.name, address: sender.url });
   await handoff(hub, 'configure', { name: hub.name, address: desk.url });
   const { code } = await handoff(hub, 'invite');
@@ -123,7 +131,7 @@ test('a settled legacy receiver keeps ownership, moves in both directions and se
   assert.equal((await third.request('/api/devices/probe?challenge=' + '0'.repeat(64))).status, 403);
   await call(desk, routes.register, { ...endpoint(third), url: sender.url, owner: hub.id, epoch: 1 }, 409);
   await call(desk, routes.register, { ...endpoint(third), owner: hub.id, epoch: 1 });
-  await call(desk, routes.transfer, { to: desk.id, owner: hub.id, epoch: 1 });
+  await transferFromBadge(desk, desk);
   await owning(desk, desk.id, 2);
   await owning(hub, desk.id, 2);
   const standbyEndpoints = await call(hub, routes.endpoints);
@@ -146,11 +154,11 @@ test('a settled legacy receiver keeps ownership, moves in both directions and se
   assert.equal((await hub.request(routes.peer, { action: 'ping' }, { Authorization: 'Bearer ' + '0'.repeat(64), Origin: hub.url })).status, 403);
   await call(hub, routes.transfer, { to: hub.id, owner: hub.id, epoch: 1 }, 409);
 
-  await call(hub, routes.transfer, { to: hub.id, owner: desk.id, epoch: 2 });
+  await transferFromBadge(hub, hub);
   await owning(hub, hub.id, 3);
   await owning(desk, hub.id, 3);
   assert.equal((await call(desk, '/api/threads/' + onlyDesk.id)).thread.id, onlyDesk.id);
-  await call(hub, routes.transfer, { to: third.id, owner: hub.id, epoch: 3 });
+  await transferFromBadge(hub, third);
   await owning(third, third.id, 4);
   await owning(hub, third.id, 4);
   await third.stop();

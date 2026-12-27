@@ -175,9 +175,12 @@ export function status() {
     const active = view.activeHere ? 'local' : 'remote';
     const owner = devices.owner();
     const localName = view.devices.find(device => device.id === view.localId)?.name ?? config.localName;
+    const destinations = view.owner ? view.devices
+      .filter(device => device.id !== view.owner)
+      .map(({ id, name }) => ({ id, name })) : [];
     return { enabled: true, mode: 'equal', active, choice: active, switching: view.transferring,
       note: view.note, finalizing, localName, remoteName: owner?.name ?? 'Inbox owner', online: view.activeHere || bridgeOnline,
-      owner: view.owner, epoch: view.epoch };
+      owner: view.owner, epoch: view.epoch, localId: view.localId, destinations };
   }
   return {
     enabled: enabled(), choice, active, online, switching, note, step, handedOverAt, checkedAt, finalizing,
