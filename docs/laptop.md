@@ -1,4 +1,4 @@
-# Running app-ai on two devices
+# Running app-ai on multiple devices
 
 ## Autostart
 
@@ -10,9 +10,58 @@
 Both uninstallers leave the app checkout, configuration and data in place.
 On an always-on hub, enable the user manager at boot as described in [the Pi setup](pi.md#5-keep-it-running).
 
+## Shared inbox with equal devices
+
+Open **Settings → Connections → Device handover** on any enrolled device. The device list shows who owns the inbox. Choose **Move inbox here** or select another device. The active device finishes its turns, saves to the shared data repository, and gives up ownership. The destination opens the saved revision before accepting work. Any online standby forwards the browser and incoming peer Handoff requests to the owner. The owner's own address works directly.
+
+The private data repository coordinates ownership. Each enrolled device needs access to the same `dataRepo` and `dataBranch` and can use its own Git URL. The app keeps a separate branch named `app-ai-devices-<group>` with the authenticated device list and ownership record. Leave that branch and each device's local `device-ownership.json` in place. The owner can work through a network outage. Transfers wait for the data repository and destination, and a standby never takes over because it cannot reach the owner. If publication is interrupted after the old owner has stepped down, the app retries when it reconnects.
+
+### Set up or upgrade an inbox
+
+1. Update app-ai on every device. For a controller/receiver pair, check that the handover is settled and save on the device that owns the inbox. Keep the existing data folders and `link.json` files. For an older heartbeat pair, use durable handover first.
+2. Stop all app-ai processes that use this inbox. Retire any profiles you will leave out. Choose a group and a unique ID for each device using lowercase letters, digits and hyphens. Generate one random 32-byte key, for example with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`, and copy it privately into the local `config.json` on each device.
+3. Add `deviceMembership` to each device. Set `initialize` on the device that currently owns the inbox. List that device and the existing candidate addresses you want to carry over. Keep the old role fields in `config.json` for the migration check. Here is an example of the new section on the owner. Replace the example key and addresses with yours.
+
+   ```json
+   {
+     "deviceMembership": {
+       "group": "home-inbox",
+       "id": "desk",
+       "key": "<64 lowercase hexadecimal characters>",
+       "initialize": [
+         { "id": "desk", "name": "Desk", "url": "https://desk.example.ts.net" },
+         { "id": "hub", "name": "Hub", "url": "https://hub.example.ts.net" }
+       ]
+     }
+   }
+   ```
+
+4. On the other devices, set the same group and key, set each device's own `id`, and omit `initialize`. Each saved address must lead to the same device from all members. Use private HTTPS origins or loopback tunnels with consistent port mappings. Put the device's own endpoint host in its local `allowedHosts` when needed. Start the owner and then the other devices. Settings will show the current owner. Initial candidate addresses are verified before the first transfer to each.
+5. To add another device later, configure it with its own ID, the shared group and key, shared Git data, and an allowed private address. Start it, then use **Register or update a device** in Connections on any member. The owner verifies the endpoint before saving it. To change the current owner's address, first transfer to another device. If a local ownership record is lost, keep that installation out of service while its identity is recovered. Each device needs its own data folder and local ownership record.
+
+The shared key stays in local configuration. Use private transport between members and keep write access to the data repository within the trusted group. The saved role fields and `link.json` remain useful during migration. After enrollment, keep every profile in membership mode, including while its device is offline.
+
+Provider sign-ins, vault permissions, and work in local repo checkouts still belong to each installation. Push repo work before continuing it on another device. With the same OAuth client and age key on both devices, [Google sign-in](google.md#one-sign-in-across-the-laptop-and-hub) can follow the inbox. Use the owner's address for a new sign-in, or set the owner's `google.bridgeOrigin` to the browser's bridge address. The shared inbox carries its Handoff identity and pairing credentials across ownership changes in its encrypted Handoff state.
+
+Workflows can read the verified advertised origins through `link.advertisedDeviceEndpoints()` or `GET /api/devices/endpoints`. A device's own `local` endpoint becomes available after registration is verified. The shared `owner` endpoint follows the ownership record, and `activeHere` tells whether this host has finished taking ownership. Device onboarding supplies these addresses.
+
+### Tailscale for Handoff
+
+Follow these steps on each Windows or Linux device that should receive cross-device Handoff traffic, including any registered standby.
+
+1. Install Tailscale, connect the device to the tailnet, and enable HTTPS certificates for the tailnet if prompted. Allow the paired devices to reach each other's Serve ports through your tailnet policy.
+2. On that device, open its app-ai at `http://localhost:4317` (use that installation's port) and go to **Settings → Connections → Tailscale for Handoff**. The local browser address selects the device even while it forwards inbox work to the owner. For a headless device, open its loopback app through an SSH tunnel that keeps the same port.
+3. If the panel proposes a new route, choose **Enable private route**. app-ai calls the local Tailscale CLI as its own account to add a dedicated HTTPS mount for `/api/handoff/peer`, then verifies that it reaches this app-ai listener. If the route is already configured, choose **Verify**.
+4. If the panel shows **permission needed**, run its displayed command on that device, using a Linux terminal with `sudo` or Administrator PowerShell on Windows as shown. app-ai does not elevate its privileges. Return to the same Connections panel and choose **Verify**. Wait for the **verified** status.
+5. In **Settings → Plugins**, use **Update** on the shared library if it is already installed. An installed library stays pinned until updated. Enable **Handoff**, enter the inbox name, and [pair the two inboxes once](plugins.md#handoff).
+
+The verified HTTPS host and port are admitted locally for authenticated Handoff traffic at `/api/handoff/peer`. Leave this dedicated route out of **Allowed hosts**. Use **Allowed hosts** for full app access through a proxy or a full app Serve origin, including its nonstandard port when applicable. Settings entries for Allowed hosts sync with the inbox, while the verified Handoff route is saved on the device that serves it.
+
+Keep the full app origins registered under **Device handover** for ownership checks, transfers, browser access and forwarding between members. The shared inbox advertises member Handoff routes with the current owner's route first. A member can also receive Handoff at the peer path on its registered full app origin when that origin is usable for Handoff. If the direct route fails, a reachable standby can forward to the current owner. This requires the owner to be reachable from the standby. Changing owners keeps the pairing.
+
 ## Device handover
 
-Choose one device as the controller and prepare one or more receivers. Open the inbox at the controller's usual address. The controller starts with the inbox and each receiver waits in standby. Sleep, restart and disconnection preserve the selected owner.
+For a legacy pair, choose one device as the controller and prepare one or more receivers. Open the inbox at the controller's usual address. The controller starts with the inbox and each receiver waits in standby. Sleep, restart and disconnection preserve the selected owner.
 
 On both installations, set `dataRepo` and `dataBranch` to the same private repository and branch. Each installation can use its own Git URL for the repository. This is the same configuration used for ordinary backup and restore on one device.
 

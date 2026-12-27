@@ -48,7 +48,7 @@ import { dateDMY, dateTimeDMY, readPrompt, todayLine } from './util.js';
 import { ROOT } from './util.js';
 import { MAX_OWN_PINS, isOwnPin } from './pings.js';
 import { mountPlugins } from './plugins.js';
-import { createHandoff, HANDOFF_PLUGIN, PEER_ROUTE, WIRE_LIMIT } from './handoff.js';
+import { createHandoff, HANDOFF_PLUGIN, PEER_ROUTE, peerAuthorization, WIRE_LIMIT } from './handoff.js';
 import { libraryCheckouts } from './plugin-libraries.js';
 import { VAULT_PLUGIN, legacyVault, vaultProfile } from './vault-context.js';
 import { OUTLINE_PLUGIN, initOutline, outline, selectOutline } from './brain-outline.js';
@@ -58,9 +58,11 @@ import { OPPORTUNITIES_PLUGIN, OPPORTUNITY_RULES_PLUGIN, initOpportunities, lega
 import { DAILY_REPORT_PLUGIN, initReportPolicy, legacyReport } from './report-policy.js';
 import { SUPERVISOR_PLUGIN, initSupervisor, legacySupervisor } from './supervisor-policy.js';
 import { HANDOVER_PLUGIN, handoverProtocolConfig } from './handover-policy.js';
+import { deviceRoutes } from './device-membership.js';
+import { createTailscaleSetup } from './tailscale-setup.js';
 
 const config = loadConfig();
-const linkBoot = link.readBootState(config.handoverTopology);
+const linkBoot = link.readBootState(config.handoverTopology, config);
 const topology = linkBoot.topology;
 Object.assign(config, handoverProtocolConfig(topology), { handoverTopology: topology });
 const dedicatedHub = topology.role === 'receiver';
@@ -194,9 +196,18 @@ const allowedHost = (host) => localHosts.has(host) || configuredHosts.has(host) 
 const arrivesThroughBridge = (req) => req.headers['x-app-ai-bridge'] === '1';
 const isLoopbackHost = (req) => localHosts.has(String(req.headers.host || '').toLowerCase());
 const isLocal = (req) => isLoopbackHost(req) && !arrivesThroughBridge(req);
+let deviceRequests = 0;
+
+const tailscaleSetup = createTailscaleSetup({
+  port: config.port,
+  dataDir: DATA_DIR,
+  onVerifiedEndpointChange: link.publishDeviceHandoffEndpoint,
+});
+app.use(tailscaleSetup.middleware);
 
 app.use((req, res, next) => {
-  if (!allowedHost(String(req.headers.host || '').toLowerCase())) return res.status(403).send('Forbidden');
+  const host = String(req.headers.host || '').toLowerCase();
+  if (!allowedHost(host) && !tailscaleSetup.permitsHost(host)) return res.status(403).send('Forbidden');
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     const origin = req.headers.origin;
     if (origin && !allowedHost(origin.replace(/^https?:\/\//, '').toLowerCase())) return res.status(403).send('Forbidden');
@@ -206,6 +217,56 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'no-referrer');
   next();
 });
+if (linkBoot.membership) {
+  // Keep the peer request's authentication and body intact across a standby.
+  app.post(PEER_ROUTE, (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.headers.origin || !peerAuthorization(req.headers.authorization)) return res.sendStatus(403);
+    next();
+  });
+  const devices = () => link.equalDevices();
+  const handleDevice = fn => async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try { res.json(await fn(req)); }
+    catch (error) { res.status(error.status || 503).json({ error: error.status ? error.message : 'Device handover is temporarily unavailable.' }); }
+  };
+  app.get(deviceRoutes.directory, handleDevice(() => devices().status()));
+  app.get(deviceRoutes.endpoints, handleDevice(link.advertisedDeviceEndpoints));
+  app.get('/api/device-handover/candidates', handleDevice(() => link.candidateStatus()));
+  app.get(deviceRoutes.probe, handleDevice(req => devices().proof(req.query.challenge, req.query.expected, req.headers['x-app-ai-device-proof'])));
+  app.use((req, res, next) => {
+    const epoch = req.headers['x-app-ai-device-epoch'];
+    const view = devices().status();
+    if (epoch && (!view.activeHere || epoch !== `${view.group}:${view.localId}:${view.epoch}`))
+      return res.set('X-App-Ai-Device-Stale', '1').sendStatus(503);
+    if (req.method === 'GET' && ['/api/status', '/api/link', '/api/device-handover', '/api/health'].includes(req.path)) return next();
+    if (!view.activeHere) return link.passOn(req, res);
+    // Let reads and live status continue while an idle boundary is reached.
+    // Google callbacks are GETs that can write a token, so count them as writes.
+    const writes = !['GET', 'HEAD'].includes(req.method) || req.path === '/auth/google/callback';
+    if (!writes) return next();
+    if (view.transferring) return res.status(503).json({ error: 'Handover in progress. Try again once it finishes.' });
+    ++deviceRequests;
+    const end = res.end;
+    let ended = false;
+    res.end = function (...args) {
+      if (!ended) {
+        ended = true;
+        // A disconnected client can still have an async handler writing data.
+        // Wait until the handler ends its response, including after a disconnect.
+        setImmediate(() => {
+          --deviceRequests;
+          if (devices().moving()) void devices().refresh();
+        });
+      }
+      return end.apply(this, args);
+    };
+    next();
+  });
+  app.get(deviceRoutes.reachable, handleDevice(() => ({ ok: true })));
+  app.post(deviceRoutes.transfer, express.json({ limit: '4kb' }), handleDevice(req => devices().transfer(req.body)));
+  app.post(deviceRoutes.register, express.json({ limit: '4kb' }), handleDevice(req => devices().register(req.body)));
+}
 app.use('/auth/google', (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   if (link.hubStandby() || link.handoverInProgress()) {
@@ -265,7 +326,15 @@ const pruner = createPruner({
 const isBusy = () => store.listThreads().some((t) => t.state === 'working' && !t.held && store.mine(t)) || extraction.extractionStatus().running || cards.cardsStatus().running || Boolean(days.reportsRunning()) || pruner.status().partRunning || anyShipping() || google.changingGoogleConnection();
 await link.initLink(config, {
   boot: linkBoot,
-  busy: () => Boolean(isBusy()),
+  verifiedHandoffEndpoint: tailscaleSetup.verifiedEndpoint,
+  busy: () => Boolean(isBusy() || deviceRequests || gate.reason() === 'update'),
+  beforeDeviceSave: async ({ capabilities }) => {
+    if (capabilities.shareGoogle) await google.shareExistingConnection();
+    handoff.prepareTransfer();
+  },
+  afterDeviceReceive: async (transfer) => {
+    handoff.verifyTransfer(transfer);
+  },
   authorize: () => {
     const data = datasync.dataSyncStatus();
     return { preference: handoverPreference(), installed: installed(HANDOVER_PLUGIN), dataSyncEnabled: data.enabled && !data.error };
@@ -305,8 +374,11 @@ for (const [method, action] of [['post', 'add'], ['put', 'select'], ['patch', 'e
   });
 }
 function guardHandoverPreference(id) {
-  if (id === HANDOVER_PLUGIN && (dedicatedHub || !link.handoverPolicy().canTurnOff))
-    throw Object.assign(new Error('Take the inbox back to the controller before changing Device handover.'), { status: 409 });
+  if (id === HANDOVER_PLUGIN && (dedicatedHub || !link.handoverPolicy().canTurnOff)) {
+    const message = link.equalDevices() ? 'Wait for the inbox to finish moving before changing Device handover.'
+      : 'Take the inbox back to the controller before changing Device handover.';
+    throw Object.assign(new Error(message), { status: 409 });
+  }
 }
 app.put('/api/plugins/:id', (req, res, next) => {
   try { guardHandoverPreference(req.params.id); next(); }
@@ -355,6 +427,7 @@ if (dedicatedHub) {
 }
 app.get('/api/link', (req, res) => res.json(link.status()));
 app.post('/api/link', express.json(), async (req, res) => {
+  if (link.equalDevices()) return res.status(409).json({ error: 'Choose a destination in the shared device list.' });
   try { res.json(await link.choose(req.body?.choice, req.body?.peer)); }
   catch (error) { res.status(error.status || 500).json({ error: error.message }); }
 });
@@ -386,7 +459,7 @@ app.get('/api/status', async (req, res) => {
       show: true, link: l, busy: { threads: [], extracting: false, cards: false },
       saved: { enabled: false }, unpushed: [], locked: true,
       stage: link.handoverInProgress() ? 'getting-ready' : 'safe', safe: !link.handoverInProgress(),
-      canFetchHubRepos: isLocal(req),
+      canFetchHubRepos: hubController() && isLocal(req),
       bridgeVersion: version.commit,
     });
   }
@@ -396,7 +469,7 @@ app.get('/api/status', async (req, res) => {
   const [saved, unpushed] = await Promise.all([datasync.unsaved(), repos.unpushed({ busy: isShipping }).catch(() => [])]);
   const busy = threads.length > 0 || extracting || carding;
   // While getting ready: save as soon as the last turn ends, so "safe" is true when it is.
-  if (l.finalizing && !busy && saved.enabled && (saved.files || saved.ahead) && !saved.error) datasync.saveNow('getting ready to suspend').catch(() => {});
+  if (link.maySyncPeriodically() && l.finalizing && !busy && saved.enabled && (saved.files || saved.ahead) && !saved.error) datasync.saveNow('getting ready to suspend').catch(() => {});
   const savedAll = !saved.enabled || (saved.files === 0 && saved.ahead === 0);
   // Four stages, Florian's words (13-11-2026): locked means the app starts nothing by
   // itself, and anything he sends unlocks it again.
@@ -528,8 +601,13 @@ app.post('/api/sync/push', async (req, res) => {
   res.json({ ok: true });
 });
 const handoff = createHandoff({
+  verifiedEndpoint: tailscaleSetup.verifiedEndpoint,
   port: config.port,
   name: os.hostname() + ' · ' + config.port,
+  membership: config.deviceMembership,
+  devices: link.advertisedDeviceEndpoints,
+  owns: link.ownsInbox,
+  mayRefresh: () => handoffEnabled() && link.ownsInbox() && link.mayRunBackground(),
   knownProject: projects.isKnownProject,
   checkThread: async (thread) => {
     if (isShipping(thread.id) || (thread.repoBranch && (await repos.unpushed()).some(item => item.id === thread.id))) {
@@ -552,8 +630,8 @@ const handoffError = (res, error) => {
 };
 app.post(PEER_ROUTE, (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
-  if (!handoffEnabled() || link.isRemote()) return res.sendStatus(503);
-  if (req.headers.origin || !/^Bearer [a-f0-9]{64}$/.test(req.headers.authorization || '')) return res.sendStatus(403);
+  if (!handoffEnabled() || !link.ownsInbox()) return res.sendStatus(503);
+  if (req.headers.origin || !peerAuthorization(req.headers.authorization)) return res.sendStatus(403);
   try {
     if (!handoff.permits(req.headers.authorization)) return res.sendStatus(403);
     next();
@@ -562,7 +640,7 @@ app.post(PEER_ROUTE, (req, res, next) => {
   try { res.json(handoff.receive(req.body, req.headers.authorization)); }
   catch (error) { handoffError(res, error); }
 });
-app.use((req, res, next) => link.isRemote() ? link.passOn(req, res) : next());
+app.use((req, res, next) => !link.equalDevices() && link.isRemote() ? link.passOn(req, res) : next());
 app.get('/api/companion-apps/configuration', (req, res) => res.json({ entries: configuredCompanions() }));
 
 // Uploads carry a whole file and get a larger limit; everything else stays small.
@@ -572,9 +650,17 @@ app.use((req, res, next) => (req.path === '/api/uploads' ? uploadJson : smallJso
 app.post('/api/handoff', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (!handoffEnabled()) return res.status(404).json({ error: 'Enable Handoff in Settings → Plugins.' });
-  try { res.json(await handoff.control(req.body)); }
+  try {
+    res.json(await handoff.control(req.body));
+    if (req.body?.action === 'configure') refreshHandoff();
+  }
   catch (error) { handoffError(res, error); }
 });
+function refreshHandoff() {
+  handoff.refresh()?.catch(error => log('Handoff address refresh: ' + (error.code || error.name)));
+}
+store.events.on('link-switched', refreshHandoff);
+setInterval(refreshHandoff, 15_000).unref();
 let vaultRetry;
 async function syncVault({ warm = true } = {}) {
   clearTimeout(vaultRetry);
@@ -1756,8 +1842,10 @@ function openBrowser() {
 
 const server = app.listen(config.port, '127.0.0.1', () => {
   log(`app-ai is running at ${url}  (data: ${DATA_DIR}${config.fake ? ', stand-in assistant' : ''})`);
+  link.equalDevices()?.start();
+  refreshHandoff();
   if (wantsOpen) openBrowser();
-  void refreshVault();
+  if (!link.equalDevices() || link.ownsInbox()) void refreshVault();
 });
 
 datasync.startDataSync(link.maySyncPeriodically);
@@ -1803,7 +1891,7 @@ setTimeout(() => { if (link.mayRunBackground() && brain.brainStatus().ready) run
 const settle = () => {
   if (config.hubHandover && !link.maySyncPeriodically()) return;
   const l = link.status();
-  const otherGone = link.mayRunBackground() && (!l.enabled || !l.online);
+  const otherGone = link.mayRunBackground() && (Boolean(link.equalDevices()) || !l.enabled || !l.online);
   // A brain update works in its thread without a turn of the runner's: it is running too.
   // (Until 24-11-2026 it was not asked, so within a minute of every brain update its thread
   // came back as "The app was closed while Claude was working on this".)

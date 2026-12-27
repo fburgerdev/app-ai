@@ -32,8 +32,11 @@ import * as gate from './gate.js';
 import { bridgePage } from './bridge-page.js';
 import { canShareConnection, shareExistingConnection } from './google.js';
 import { handoverBootState, handoverCandidate, handoverProtocolConfig, selectHandoverPolicy } from './handover-policy.js';
+import { createDeviceMembership, deviceRoutes, readDeviceBoot } from './device-membership.js';
 
 let config;
+let devices;
+let bridgeOnline = null;
 let isBusy = () => false;
 let authorization = () => ({});
 let choice = 'local'; // local: the laptop does the work | remote: handed over to the Pi
@@ -63,10 +66,11 @@ let removedConfiguredUrl;
 let candidates = [];
 let selectedPeer = '';
 const durable = () => config?.hubHandover === true;
-export const hubStandby = () => durable() && !enabled() && !hubActive;
+export const hubStandby = () => !devices && durable() && !enabled() && !hubActive;
 export const receiverEpoch = () => hubEpoch;
-export const handoverInProgress = () => durable() && enabled() && (switching || choice !== active);
-export const maySyncPeriodically = () => !durable() || (enabled() ? choice === 'local' && active === 'local' : hubActive);
+export const handoverInProgress = () => devices ? devices.moving() : durable() && enabled() && (switching || choice !== active);
+export const maySyncPeriodically = () => devices ? devices.owns() && !devices.moving()
+  : !durable() || (enabled() ? choice === 'local' && active === 'local' : hubActive);
 export function assignHub(active) {
   if (!durable() || enabled()) throw Error('This device is not configured as the handover receiver.');
   if (!active && isBusy()) throw Error('Waiting for active work on the receiver to finish.');
@@ -80,8 +84,12 @@ export function assignHub(active) {
 }
 const streams = new Set(); // passed-on requests still open (the live updates)
 
-export const enabled = () => Boolean(config?.remote);
-export const isRemote = () => active === 'remote';
+export const enabled = () => Boolean(devices || config?.remote);
+export const isRemote = () => devices ? !devices.owns() : active === 'remote';
+export const ownsInbox = () => devices ? devices.owns() : !hubStandby() && !isRemote() && !handoverInProgress();
+export const equalDevices = () => devices;
+export const advertisedDeviceEndpoints = () => devices?.advertisedEndpoints() ?? null;
+export const publishDeviceHandoffEndpoint = async () => devices?.publishHandoffEndpoint();
 
 // Where the choice is kept on this computer.
 const CHOICE_FILE = () => path.join(DATA_DIR, 'link.json');
@@ -104,7 +112,7 @@ function candidateTopology(base, devices, selected) {
     throw Error('The saved Device handover candidate conflicts with this installation. Restore the controller configuration to recover ownership.');
   return { ...base, role: 'controller', source: 'configured', durable: true, peerUrl: peer.url, peerName: peer.name };
 }
-export function readBootState(topology) {
+export function readBootState(topology, config = {}) {
   let record = {};
   try { record = JSON.parse(fs.readFileSync(CHOICE_FILE(), 'utf8')); }
   catch (err) {
@@ -130,6 +138,9 @@ export function readBootState(topology) {
   const { hubEpoch = 0 } = record;
   if (!Number.isSafeInteger(hubEpoch) || hubEpoch < 0 || hubEpoch && topology.role !== 'receiver')
     throw Error('Invalid link.json receiver transfer sequence.');
+  const membership = readDeviceBoot(config, DATA_DIR, { ...state, topology: effective });
+  if (membership) return { membership, restoreOnBoot: false,
+    topology: { ...effective, role: 'member', source: 'membership', peerUrl: '', durable: true } };
   return { ...state, hubEpoch, topology: effective, configuredTopology: base, address: removed ? undefined : address, removed, devices, selected };
 }
 function setChoice(next) {
@@ -144,7 +155,7 @@ function setChoice(next) {
 // not said for a few minutes that it does.
 // Nothing starts by itself either while locked for an update or a handover (gate.js).
 export const mayRunBackground = () => !finalizing && !gate.isLocked() && !hubStandby() &&
-  (enabled() ? choice === 'local' && !isRemote() : durable() || Date.now() - leaseAt > LEASE_MS);
+  (devices ? devices.owns() : enabled() ? choice === 'local' && !isRemote() : durable() || Date.now() - leaseAt > LEASE_MS);
 
 // Getting ready to suspend: no new background work starts, and what is here is saved, so
 // the status line can say when the computer can sleep. Any message from Florian ends it.
@@ -159,6 +170,15 @@ export const leaseHeld = () => !enabled() && Date.now() - leaseAt <= LEASE_MS;
 export function takeLease(on) { leaseAt = on ? Date.now() : 0; }
 
 export function status() {
+  if (devices) {
+    const view = devices.status();
+    const active = view.activeHere ? 'local' : 'remote';
+    const owner = devices.owner();
+    const localName = view.devices.find(device => device.id === view.localId)?.name ?? config.localName;
+    return { enabled: true, mode: 'equal', active, choice: active, switching: view.transferring,
+      note: view.note, finalizing, localName, remoteName: owner?.name ?? 'Inbox owner', online: view.activeHere || bridgeOnline,
+      owner: view.owner, epoch: view.epoch };
+  }
   return {
     enabled: enabled(), choice, active, online, switching, note, step, handedOverAt, checkedAt, finalizing,
     canStart: handoverPolicy().canStart,
@@ -167,12 +187,14 @@ export function status() {
 }
 
 export function handoverPolicy() {
+  if (devices) return { canStart: false, canTurnOff: devices.owns() && !devices.moving() };
   const owner = hubStandby() ? 'remote' : active;
   return selectHandoverPolicy(config.handoverTopology, { ...authorization(), active: owner,
     choice: enabled() ? choice : owner, switching });
 }
 
 export function deviceStatus() {
+  if (devices) return { ...devices.status(), role: 'member', active: isRemote() ? 'remote' : 'local', sharedDataConfigured: true };
   const { role, localName, peerName } = config.handoverTopology;
   return {
     role, localName, peerName, active: hubStandby() ? 'remote' : active,
@@ -183,6 +205,7 @@ export function deviceStatus() {
 
 export function candidateStatus() {
   const status = deviceStatus();
+  if (devices) return { ...status, mode: 'equal', available: true, candidates: status.devices, removable: [] };
   const { role, peerUrl, peerName } = configuredTopology;
   const { installed, preference } = authorization();
   const legacyEnabled = preference === undefined && config.handoverTopology.source === 'legacy' && status.role === 'controller';
@@ -206,6 +229,7 @@ export function candidateStatus() {
 
 export function changeCandidate(action, input) {
   const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+  if (equalDevices()) fail(409, 'Use the shared device list to register a device.');
   const view = candidateStatus();
   if (!view.available) fail(409, 'Install Device handover to register devices.');
   if (action === 'add' || action === 'remove') {
@@ -316,7 +340,9 @@ export async function refreshRemoteUpdate() {
 }
 
 export async function remoteCompanionApps() {
-  const { entries } = await remoteCall('GET', '/api/companion-apps/configuration');
+  const peer = devices ? devices.owner() : null;
+  const { entries } = await remoteCall('GET', '/api/companion-apps/configuration',
+    peer ? { peer: { peerUrl: peer.url, peerName: peer.name }, timeout: 4000 } : {});
   if (!Array.isArray(entries)) throw new Error('The active app did not return its companion apps.');
   return entries;
 }
@@ -469,7 +495,7 @@ async function tick() {
 // Returns at once; the status says how the change goes.
 // Asks the other computer to save what it has to GitHub now. False when it is not there.
 export async function remoteSave() {
-  if (!enabled() || !online) return false;
+  if (devices || !enabled() || !online) return false;
   try { await remoteCall('POST', '/api/sync/push', { timeout: 120_000 }); return true; } catch { return false; }
 }
 
@@ -505,8 +531,29 @@ export async function choose(next, expectedPeer) {
   return status();
 }
 
-export async function initLink(cfg, { busy, boot, authorize }) {
+export async function initLink(cfg, { busy, boot, authorize, beforeDeviceSave, afterDeviceReceive, verifiedHandoffEndpoint }) {
   config = cfg;
+  if (boot.membership) {
+    let activeHere = false;
+    let previousOwner;
+    devices = createDeviceMembership({ config, dataDir: DATA_DIR, boot: boot.membership, data: datasync, busy,
+      canShareGoogle: canShareConnection, beforeSave: beforeDeviceSave, afterReceive: afterDeviceReceive, verifiedHandoffEndpoint,
+      changed() {
+        const owns = devices.owns();
+        if (owns && !activeHere) finalizing = false;
+        activeHere = owns;
+        const owner = devices.owner()?.id;
+        if (owner !== previousOwner) bridgeOnline = null;
+        previousOwner = owner;
+        for (const stream of streams) stream.destroy();
+        streams.clear();
+        events.emit('link-switched', {});
+      },
+    });
+    activeHere = devices.owns();
+    gate.alsoWhen(() => devices.owns() && !devices.moving() ? '' : 'handover');
+    return;
+  }
   configuredTopology = boot.configuredTopology;
   configuredAddress = boot.address;
   removedConfiguredUrl = boot.removed;
@@ -554,10 +601,14 @@ function watchPeer() {
   setInterval(() => { if (choice === 'remote' && active === 'local' && !switching) settle(); }, 2000).unref?.();
 }
 
-function upstream(req) {
-  const target = new URL(config.remote + (req.originalUrl || req.url));
+function upstream(req, address) {
+  const target = new URL(address + (req.originalUrl || req.url));
   const headers = { ...req.headers, host: target.host };
   headers['x-app-ai-bridge'] = '1';
+  if (devices) {
+    const { group, owner, epoch } = devices.status();
+    headers['x-app-ai-device-epoch'] = `${group}:${owner}:${epoch}`;
+  }
   delete headers.origin; // the Pi knows this page only as itself
   delete headers.referer;
   const lib = target.protocol === 'https:' ? https : http;
@@ -566,12 +617,33 @@ function upstream(req) {
 
 // Passes a request of the page on, body and answer streamed as they are.
 export function passOn(req, res) {
-  const { target, headers, lib } = upstream(req);
+  const owner = devices?.owner();
+  const address = devices ? owner?.id !== devices.status().localId && owner?.url : config.remote;
+  const peerName = devices ? owner?.name || 'the inbox owner' : config.remoteName;
+  const page = durable() && req.method === 'GET' && /(?:^|,|\s)text\/html\b/.test(req.headers.accept || '');
+  const unavailable = () => {
+    if (devices) bridgeOnline = false;
+    if (page) res.status(502).set('Cache-Control', 'no-store').type('html').send(bridgePage(peerName, devices ? deviceRoutes.reachable : undefined));
+    else res.status(502).json({ error: `${peerName} is unavailable. Checking the connection…` });
+  };
+  if (devices && (!address || req.headers['x-app-ai-device-epoch'])) {
+    if (!req.headers['x-app-ai-device-epoch']) void devices.refresh();
+    unavailable();
+    return;
+  }
+  const { target, headers, lib } = upstream(req, address);
   delete headers.connection;
-  const page = durable() && req.method === 'GET' && /(?:^|,|\s)text\/html\b/.test(headers.accept || '');
   const liveFeed = target.pathname.endsWith('/api/events');
   const out = lib.request(target, { method: req.method, headers }, (back) => {
     clearTimeout(deadline);
+    if (devices && back.headers['x-app-ai-device-stale'] === '1') {
+      streams.delete(out);
+      back.resume();
+      void devices.refresh();
+      unavailable();
+      return;
+    }
+    if (devices) bridgeOnline = true;
     if (liveFeed) back.setTimeout(45_000, () => back.destroy());
     res.writeHead(back.statusCode || 502, back.headers);
     back.pipe(res);
@@ -588,9 +660,12 @@ export function passOn(req, res) {
   out.on('error', (err) => {
     streams.delete(out);
     if (res.headersSent) { res.destroy(); return; }
-    if (page) res.status(502).set('Cache-Control', 'no-store').type('html').send(bridgePage(config.remoteName));
-    else res.status(502).json({ error: `${config.remoteName} did not answer (${err.code || err.message}). Checking whether it is still there…` });
-    tick();
+    if (devices) { unavailable(); void devices.refresh(); }
+    else {
+      if (page) unavailable();
+      else res.status(502).json({ error: `${config.remoteName} did not answer (${err.code || err.message}). Checking whether it is still there…` });
+      void tick();
+    }
   });
   res.on('close', () => { if (!res.writableEnded) out.destroy(); streams.delete(out); });
   req.pipe(out);

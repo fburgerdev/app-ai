@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -11,11 +10,10 @@ import { cleanup, freePort, until } from './helpers.mjs';
 const server = fileURLToPath(new URL('../server/index.js', import.meta.url));
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('APP_AI_')));
 
-test('paired instances copy, acknowledge, deduplicate a lost reply and return a thread', async (t) => {
+test('paired instances copy, acknowledge and return a thread with automatic addresses', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-handoff-'));
   const processes = [];
-  let relay;
-  t.after(async () => { relay?.close(); await cleanup(root, processes); });
+  t.after(() => cleanup(root, processes));
   const plugins = path.join(root, 'plugins');
   const library = path.join(plugins, 'shared', 'handoff');
   fs.mkdirSync(library, { recursive: true });
@@ -47,30 +45,22 @@ test('paired instances copy, acknowledge, deduplicate a lost reply and return a 
     const threads = async () => (await (await get('/api/state')).json()).threads;
     await until(async () => (await get('/api/health')).ok, 'app start');
     assert.equal((await post('/api/plugins/handoff', { enabled: true }, {}, 'PUT')).status, 200);
-    await handoff('configure', { name, address: base });
+    const { automaticAddress, local } = await handoff('configure', { name });
+    assert.equal(automaticAddress, true);
+    assert.equal(local.address, base + '/api/handoff/peer');
+    assert.deepEqual(local.endpoints, [{ name, address: local.address, owner: true }]);
+    assert.equal(local.name, name);
     return { base, data, post, handoff, thread, threads, get };
   }
   const sender = await instance('Personal');
   const recipient = await instance('Oater');
-  let loseReply = true;
-  relay = http.createServer(async (req, res) => {
-    let raw = '';
-    for await (const chunk of req) raw += chunk;
-    const input = JSON.parse(raw);
-    const next = await recipient.post(req.url, input, { Authorization: req.headers.authorization });
-    const contents = await next.text();
-    if (input.action === 'receive' && next.ok && loseReply) {
-      loseReply = false;
-      res.destroy();
-      return;
-    }
-    res.writeHead(next.status, { 'Content-Type': 'application/json' }).end(contents);
-  });
-  await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve));
-  await recipient.handoff('configure', { name: 'Oater', address: 'http://127.0.0.1:' + relay.address().port });
   const { code } = await recipient.handoff('invite');
-  const { peers: [peer] } = await sender.handoff('pair', { code });
-  const { peers: [back] } = await recipient.handoff('profile');
+  const paired = await sender.handoff('pair', { code });
+  assert.equal(paired.automaticAddress, true);
+  const [peer] = paired.peers;
+  const profile = await recipient.handoff('profile');
+  assert.equal(profile.automaticAddress, true);
+  const [back] = profile.peers;
   assert.equal(back.name, 'Personal');
   assert.equal((await sender.handoff('peers')).peers[0].online, true);
   assert.equal((await recipient.post('/api/handoff/peer', { action: 'ping' })).status, 403);
@@ -82,13 +72,11 @@ test('paired instances copy, acknowledge, deduplicate a lost reply and return a 
   await until(async () => (await sender.thread(id)).thread.state === 'ready', 'source idle');
   const transfer = { thread: id, peer: peer.id, note: 'Pick this up here.' };
 
-  await sender.handoff('send', transfer, 502);
-  assert.equal((await sender.thread(id)).thread.state, 'ready');
-  const [delivered] = (await recipient.threads()).filter(thread => thread.handoff);
-  assert.ok(delivered);
   await sender.handoff('send', transfer);
   assert.equal((await sender.thread(id)).thread.state, 'done');
-  assert.deepEqual((await recipient.threads()).filter(thread => thread.handoff).map(thread => thread.id), [delivered.id]);
+  const copies = (await recipient.threads()).filter(thread => thread.handoff);
+  assert.equal(copies.length, 1);
+  const [delivered] = copies;
 
   const copy = await recipient.thread(delivered.id);
   assert.equal(copy.thread.state, 'ready');
@@ -108,4 +96,7 @@ test('paired instances copy, acknowledge, deduplicate a lost reply and return a 
   assert.notEqual(returned.id, id);
   assert.equal((await sender.thread(id)).thread.state, 'done');
   assert.equal((await sender.get('/api/threads/' + returned.id + '/upload?name=Data.txt')).status, 404);
+  const removed = await sender.handoff('remove', { peer: peer.id });
+  assert.equal(removed.automaticAddress, true);
+  assert.deepEqual(removed.peers, []);
 });

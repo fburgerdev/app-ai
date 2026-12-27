@@ -6,6 +6,7 @@ import { renderDiff } from '/diff.js';
 import { parseMail, serializeMail } from '/mail.js';
 import { createPluginHost } from '/plugins.js';
 import { mountLegacySleep } from '/sleep-legacy.js';
+import { tailscaleSetupBlock } from '/tailscale-setup.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -2047,11 +2048,7 @@ function handoffLabel(t) {
   if (S.threads.has(t.handoff.sourceThread)) {
     return h('button', { type: 'button', class: 'handoff-badge', onclick: () => openThread(t.handoff.sourceThread) }, label);
   }
-  let address;
-  try { address = new URL(t.handoff.sourceAddress); } catch { return h('span', { class: 'handoff-badge' }, label); }
-  if (!['https:', 'http:'].includes(address.protocol)) return h('span', { class: 'handoff-badge' }, label);
-  address.searchParams.set('thread', t.handoff.sourceThread);
-  return h('a', { class: 'handoff-badge', href: address.href, target: '_blank', rel: 'noopener noreferrer', title: 'Open the sending thread' }, label);
+  return h('span', { class: 'handoff-badge' }, label);
 }
 
 function renderHead() {
@@ -3681,9 +3678,12 @@ const connNote = (text) => h('p', { class: 'panel-note' }, text);
 // Connections managed from this installation.
 async function fillConnections(body, token) {
   const connections = loadConnections(body, token, 'Connections');
+  // This device can manage Tailscale while Connections waits on the inbox owner.
+  body.append(tailscaleSetupBlock({ api }));
   const devices = await api('GET', '/api/device-handover/candidates').catch(error => ({ error: error.message }));
   if (token !== settingsToken) return;
-  if (devices.available) body.append(handoverConnections(devices));
+  if (devices.mode === 'equal') body.append(sharedDeviceConnections(devices, token));
+  else if (devices.available) body.append(handoverConnections(devices));
   else body.append(connBlock('Device handover', { text: devices.error ? 'unavailable' : 'off' },
     connNote(devices.error || 'Install the Device handover plugin to add devices.'),
     !devices.error && h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => openSettings('plugins') }, 'Open Plugins')));
@@ -3780,6 +3780,73 @@ function allowedHostsBlock(initial) {
   draw();
   return connBlock('Allowed hosts', { text: '' },
     connNote('Add the address you use to reach this inbox through a proxy or Tailscale Serve.'), list, form, status);
+}
+
+function sharedDeviceConnections(initial, token) {
+  const route = '/api/devices';
+  const state = h('span', { class: 'conn-state' });
+  const message = h('p', { class: 'panel-note', role: 'status' });
+  const list = h('div', { class: 'allowed-host-list' });
+  const id = h('input', { required: true, maxlength: 40, pattern: '[a-z0-9][a-z0-9\\-]{0,39}', autocomplete: 'off' });
+  const name = h('input', { required: true, maxlength: 80, autocomplete: 'off' });
+  const address = h('input', { type: 'url', required: true, spellcheck: false, autocomplete: 'off' });
+  const save = h('button', { type: 'submit', class: 'btn' }, 'Verify and save');
+  const form = h('form', { class: 'handover-fields', onsubmit: async event => {
+    event.preventDefault();
+    await change('/register', { id: id.value, name: name.value, url: address.value }, () => form.reset());
+  } }, h('label', {}, 'Device ID', id), h('label', {}, 'Name', name), h('label', {}, 'Private address', address), save);
+  const setup = h('details', {}, h('summary', {}, 'Register or update a device'), form);
+  let view = initial;
+  let working = false;
+  let error = '';
+
+  function draw() {
+    state.textContent = view.transferring ? 'Moving inbox' : view.devices.find(device => device.id === view.owner)?.name || 'Waiting for owner';
+    const disabled = working || view.transferring || !view.owner;
+    save.disabled = disabled;
+    message.textContent = error || view.note || '';
+    message.hidden = !message.textContent;
+    list.replaceChildren(...view.devices.map(device => {
+      const owner = device.id === view.owner;
+      const local = device.id === view.localId;
+      return h('div', { class: 'handover-fields' },
+        h('span', {}, h('strong', {}, device.name),
+          ` · ${[owner && 'Owner', local && 'This device', !device.verified && 'Awaiting verification'].filter(Boolean).join(' · ') || device.id}`),
+        h('span', {}, device.url),
+        !owner && h('button', { type: 'button', class: 'btn btn-quiet', disabled,
+          onclick: () => change('/transfer', { to: device.id }) }, local ? 'Move inbox here' : `Move inbox to ${device.name}`));
+    }));
+  }
+
+  async function change(path, body, success = () => {}) {
+    working = true;
+    error = '';
+    draw();
+    try {
+      await api('POST', route + path, { ...body, owner: view.owner, epoch: view.epoch });
+      success();
+    } catch (failure) { error = failure.message; }
+    finally { working = false; await refresh(); draw(); }
+  }
+
+  async function refresh() {
+    try {
+      const next = await api('GET', route);
+      if (JSON.stringify(next) === JSON.stringify(view)) return;
+      view = next;
+      draw();
+    } catch { /* keep the last known owner visible */ }
+  }
+
+  async function watch() {
+    if (token !== settingsToken) return;
+    if (!working) await refresh();
+    setTimeout(watch, 2000);
+  }
+  draw();
+  setTimeout(watch, 2000);
+  return h('section', { class: 'conn-block' },
+    h('h3', { class: 'conn-title' }, 'Device handover', state), message, list, setup);
 }
 
 function handoverConnections(initial) {
@@ -4531,7 +4598,16 @@ function renderStatus() {
     try { await api('POST', '/api/status/finalize', { on: !on }); checkStatus(); } catch (err) { toast(err.message); }
   } }, on ? 'Unlock' : 'Get ready to suspend');
 
-  if (moving && l.choice === 'remote' && !onPi) {
+  if (l.mode === 'equal') {
+    if (l.note) text = l.note;
+    else if (moving) text = 'The inbox is moving. Keep this device awake.';
+    else if (!l.owner) text = 'Waiting for the inbox owner.';
+    else if (onPi) text = l.online === false ? `${pi} is unreachable. The inbox stays there.` : `The inbox is on ${pi}.`;
+    else if (stage === 'safe') text = 'Safe to suspend.';
+    else text = running.length ? `${running.join(', ')}.` : 'This device owns the inbox.';
+    buttons.push(h('button', { class: 'btn btn-quiet status-btn', type: 'button', onclick: () => openSettings('connections') }, 'Manage devices'));
+    if (!moving && !onPi) buttons.push(lockButton(Boolean(l.finalizing)));
+  } else if (moving && l.choice === 'remote' && !onPi) {
     tone = 'ready';
     const finished = [
       ...(st.busy.threads.length ? [`The assistant has finished ${quoted(st.busy.threads)}`] : []),
@@ -4590,7 +4666,7 @@ function renderStatus() {
   // laptop item had been made quiet on purpose).
   const failing = Boolean(st.saved.error);
   const steps = moving;
-  const piGone = onPi && !l.online;
+  const piGone = onPi && (l.mode === 'equal' ? l.online === false : !l.online);
   const leaving = Boolean(l.finalizing) || steps || onPi;
   const leftBehind = Boolean(warn) && leaving;
   const loud = Boolean(l.finalizing) || steps || failing || piGone || leftBehind;
@@ -4639,11 +4715,15 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !documen
 async function checkStatus() {
   try {
     const next = await (await fetch('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(2500) })).json();
-    const moved = statusNow?.link && statusNow.link.active !== next.link.active;
+    const previous = statusNow?.link;
+    const equal = next.link.mode === 'equal';
+    const moved = previous && (equal ? previous.owner && next.link.owner && previous.owner !== next.link.owner
+      : previous.active !== next.link.active);
     statusNow = next;
     renderStatus();
     renderConn();
-    if (moved) toast(next.link.active === 'remote' ? `Handed over to ${next.link.remoteName}. Safe to suspend.` : `Back on ${next.link.localName}.`);
+    if (moved && equal) toast(`Inbox owner · ${next.link.active === 'local' ? next.link.localName : next.link.remoteName}`);
+    if (moved && !equal) toast(next.link.active === 'remote' ? `Handed over to ${next.link.remoteName}. Safe to suspend.` : `Back on ${next.link.localName}.`);
   } catch {
     statusNow = null;
     renderConn();
@@ -5489,9 +5569,9 @@ function renderConn() {
   if (!state) { el.hidden = true; return; }
   const [title, sub] = {
     updating: ['Updating the app', 'Back in a few seconds. This page reloads by itself.'],
-    hub: [`Reconnecting to ${statusNow?.link?.remoteName || 'the receiver'}…`, 'The controller will retry until the inbox is reachable.'],
+    hub: [`Reconnecting to ${statusNow?.link?.remoteName || 'the owner'}…`, 'This device will retry until the inbox is reachable.'],
     reconnecting: ['Reconnecting to the app…', 'This page keeps trying to reach the app.'],
-    'hub-stuck': [`${statusNow?.link?.remoteName || 'The receiver'} is unreachable`, 'Check the receiver and its private connection. The controller will keep retrying.'],
+    'hub-stuck': [`${statusNow?.link?.remoteName || 'The inbox owner'} is unreachable`, 'Check the device and its private connection. This device will keep retrying.'],
     stuck: ['The app isn’t answering', 'If it does not come back, start it again with “npm start”. This page keeps trying.'],
   }[state];
   const stuck = state.endsWith('stuck');

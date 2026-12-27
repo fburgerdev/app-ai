@@ -16,6 +16,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { handoverProtocolConfig, normalizeHandoverConfig } from './handover-policy.js';
+import { normalizeDeviceMembership } from './device-membership.js';
 
 export function platformDataDir() {
   if (process.platform === 'win32') {
@@ -254,6 +255,7 @@ export function loadConfig() {
   }
   const topology = normalizeHandoverConfig(stored);
   const config = { ...DEFAULTS, ...stored, ...handoverProtocolConfig(topology), handoverTopology: topology };
+  config.deviceMembership = normalizeDeviceMembership(stored.deviceMembership);
   if (!['claude', 'codex'].includes(config.defaultChatProvider)) config.defaultChatProvider = '';
   for (const key of ['google', 'queue', 'cards', 'report', 'github', 'repair', 'limits', 'leftOver', 'autoRetry', 'ci']) config[key] = { ...DEFAULTS[key], ...(stored[key] || {}) };
   if (process.env.APP_AI_PORT) config.port = Number(process.env.APP_AI_PORT);

@@ -1,5 +1,4 @@
-// Pairing and transport for the shared Handoff plugin. The receiving route only
-// accepts handoff protocol requests, and pairing credentials stay local.
+// Pairing and transport for the shared Handoff plugin.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,16 +7,17 @@ import { DATA_DIR } from './config.js';
 import { parseMail } from './mail.js';
 import { containsSecret, hasPlaceholder, redact } from './secrets.js';
 import * as store from './store.js';
-import { replaceFile } from './util.js';
+import { handoffState } from './handoff-state.js';
+import { localEndpoints, peerEndpoints, peerProfile, receivedRoutes } from './handoff-routes.js';
+import { endpoint, fail, permitsToken, PROTOCOL, sameToken, signedAuthorization,
+  signRequest, signResponse, TOKEN, verifiedNonce, verifiedResponse } from './handoff-wire.js';
+export { PEER_ROUTE, peerAuthorization } from './handoff-wire.js';
 
 export const HANDOFF_PLUGIN = 'handoff';
-export const PEER_ROUTE = '/api/handoff/peer';
 export const WIRE_LIMIT = 36 * 1024 * 1024;
 const FILE_LIMIT = 24 * 1024 * 1024;
-const PROTOCOL = 1;
 const INVITE_LIFE = 15 * 60_000;
 const INSTANCE_ID = /^[a-f0-9]{32}$/;
-const TOKEN = /^[a-f0-9]{64}$/;
 const THREAD_ID = /^[a-z0-9]{6,40}$/;
 const REPO = /^[\w.-]+\/[\w.-]+$/;
 const BRANCH = /^\w[\w-]*(?:\/[\w-]+)*$/;
@@ -27,23 +27,6 @@ const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const text = (value) => typeof value === 'string'
   ? redact(value).replace(/\{\{\s*secret:[A-Za-z0-9_]+\s*\}\}/g, '[secret omitted]') : '';
 const line = (value, max = 120) => text(value).replace(/\s+/g, ' ').trim().slice(0, max);
-const sameToken = (a, b) => TOKEN.test(a || '') && TOKEN.test(b || '') &&
-  crypto.timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
-
-function fail(message, status = 400) {
-  throw Object.assign(new Error(message), { status });
-}
-
-function endpoint(value) {
-  let url;
-  try { url = new URL(value); } catch { fail('Enter a loopback or Tailscale HTTPS address.'); }
-  const loopback = url.hostname === '127.0.0.1' && url.protocol === 'http:' && Boolean(url.port);
-  const tailnet = url.protocol === 'https:' && url.hostname.endsWith('.ts.net');
-  if ((!loopback && !tailnet) || url.username || url.password || url.search || url.hash ||
-    (url.pathname !== '/' && url.pathname !== PEER_ROUTE)) fail('Enter a loopback or Tailscale HTTPS address.');
-  return url.origin + PEER_ROUTE;
-}
-
 function identity(value) {
   const name = line(value?.name, 60);
   if (!INSTANCE_ID.test(value?.id || '') || !name) fail('Invalid handoff instance.');
@@ -156,67 +139,180 @@ function validatedSnapshot(input) {
   };
 }
 
-export function createHandoff({ port, name, knownProject, closeThread, checkThread, file = path.join(DATA_DIR, 'handoff.json') }) {
-  let saved;
+export function createHandoff({ port, name, knownProject, closeThread, checkThread, file = path.join(DATA_DIR, 'handoff.json'),
+  membership, devices = () => null, owns = () => true, mayRefresh = owns, verifiedEndpoint = () => '',
+  transport = fetch }) {
+  const state = handoffState(file, membership);
   const pending = new Set();
-  const matches = (id) => saved.peers.find(peer => peer.id === id);
-  const localAddress = endpoint('http://127.0.0.1:' + port);
+  const loopback = endpoint('http://127.0.0.1:' + port);
+  const localAliases = [loopback, endpoint('http://localhost:' + port), endpoint('http://[::1]:' + port)];
+  const matches = (saved, id) => saved.peers.find(peer => peer.id === id);
+  const endpoints = (saved, view = devices()) => localEndpoints(saved.local, loopback, view, verifiedEndpoint);
   function write(next) {
-    const temp = file + '.tmp';
-    fs.writeFileSync(temp, JSON.stringify(next), { mode: 0o600 });
-    replaceFile(temp, file);
-    saved = next;
+    if (!owns()) fail('The inbox has moved. Try again on its owner.', 503);
+    state.save(next);
   }
   function load() {
-    if (saved) return;
-    try { saved = JSON.parse(fs.readFileSync(file, 'utf8')); }
-    catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-      write({ local: { id: random(16), name: line(name || os.hostname(), 60), address: localAddress }, peers: [] });
+    if (!owns()) fail('The inbox is waiting for its owner.', 503);
+    const view = devices();
+    const saved = state.load({ epoch: view?.epoch }) ?? {
+      local: { id: random(16), name: line(name || os.hostname(), 60) }, peers: [],
+    };
+    const current = {
+      name: saved.local.name, endpoints: endpoints(saved, view).map(entry => entry.address), epoch: view?.epoch ?? null,
+    };
+    const { version = 0, ...previous } = saved.advertisement ?? {};
+    if (JSON.stringify(previous) !== JSON.stringify(current)) {
+      saved.advertisement = { ...current, version: version + 1 };
+      write(saved);
     }
+    return saved;
   }
-  const profile = () => ({ local: saved.local, peers: saved.peers.map(({ id, name, address }) => ({ id, name, address })) });
+  const profile = saved => ({
+    automaticAddress: true,
+    local: { id: saved.local.id, name: saved.local.name, address: saved.advertisement.endpoints[0] || '',
+      endpoints: endpoints(saved) },
+    peers: saved.peers.map(peerProfile),
+  });
   function permits(authorization) {
-    load();
-    const token = authorization.replace(/^Bearer /, '');
-    return saved.peers.some(peer => sameToken(token, peer.token)) ||
-      (saved.invite?.expires > Date.now() && sameToken(token, saved.invite.token));
+    const saved = load();
+    return saved.peers.some(peer => permitsToken(peer.token, authorization)) ||
+      (saved.invite?.expires > Date.now() && permitsToken(saved.invite.token, authorization));
   }
-  function savePeer(peer, token) {
-    write({ ...saved, peers: [...saved.peers.filter(value => value.id !== peer.id), { ...peer, token }] });
+  function savePeer(saved, peer, invite = saved.invite) {
+    if (JSON.stringify(peer) === JSON.stringify(matches(saved, peer.id)) && invite === saved.invite) return;
+    write({ ...saved, invite, peers: matches(saved, peer.id) ?
+      saved.peers.map(value => value.id === peer.id ? peer : value) : [...saved.peers, peer] });
   }
-  function addressFor(peer, override) {
-    const address = override ? endpoint(override) : peer.address;
-    if (address === localAddress || address === saved.local.address) fail('Choose another app-ai instance.');
+  function ownAddresses(saved) {
+    return new Set([...localAliases, ...saved.advertisement.endpoints]);
+  }
+  function peerAddress(saved, address) {
+    if (ownAddresses(saved).has(address)) fail('Choose another app-ai instance.');
     return address;
   }
-  async function request(peer, action, fields = {}, timeout = 8000) {
-    const body = JSON.stringify({ ...fields, action, from: saved.local.id, to: peer.id });
+  function applyRoutes(saved, peer, advertisement) {
+    const routes = receivedRoutes(advertisement, {
+      allowLoopback: peer.address.startsWith('http:'), ownAddresses: ownAddresses(saved),
+    });
+    const next = { ...peer, signed: true };
+    if (routes && routes.version > (peer.routes?.version ?? 0)) {
+      next.routes = routes;
+      next.name = line(advertisement.name, 60) || peer.name;
+    }
+    return next;
+  }
+  async function request(saved, peer, address, action, fields = {}, { signed = true, timeout = 8000 } = {}) {
+    peerAddress(saved, address);
+    const input = { ...fields, action, from: saved.local.id, to: peer.id };
+    const body = JSON.stringify(input);
     if (Buffer.byteLength(body) > WIRE_LIMIT) fail('This handoff is too large to send at once.', 413);
-    let response;
+    const { nonce, authorization } = signed ? signRequest(peer.token, input) : { authorization: 'Bearer ' + peer.token };
+    let response, result;
     try {
-      response = await fetch(peer.address, {
+      response = await transport(address, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout),
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + peer.token }, body,
+        headers: { 'Content-Type': 'application/json', Authorization: authorization }, body,
       });
+      result = await response.json();
     } catch { fail('Could not reach ' + peer.name + '. Check its address and try again.', 502); }
-    const result = await response.json().catch(() => null);
-    if (!response.ok) fail(result?.error || 'Handoff is unavailable at ' + peer.name + '.', response.status);
-    if (result?.instance !== peer.id || result?.protocol !== PROTOCOL) fail('The address did not answer as ' + peer.name + '.', 502);
+    if (!response.ok || response.redirected || result?.instance !== peer.id || result?.protocol !== PROTOCOL ||
+        (signed && !verifiedResponse(peer.token, nonce, result))) fail('Could not verify Handoff at ' + peer.name + '.', 502);
     return result;
   }
 
+  function authenticatedPeer(peer, result, ack = 0) {
+    const saved = load();
+    const current = matches(saved, peer.id);
+    if (!sameToken(current?.token, peer.token)) fail('This pairing changed. Try again.', 409);
+    const next = applyRoutes(saved, current, result.routes);
+    if (ack > (next.advertisedVersion ?? 0) && Number.isSafeInteger(result.acceptedVersion) &&
+        result.acceptedVersion >= ack) next.advertisedVersion = ack;
+    savePeer(saved, next);
+    return next;
+  }
+
+  async function probe(saved, peer, address, action = 'ping') {
+    const routes = saved.advertisement;
+    let result;
+    try { result = await request(saved, peer, address, action, { routes }, { timeout: 2400 }); }
+    catch (error) {
+      // Old installations use the one URL from their pairing. A learned URL,
+      // or a pairing which has authenticated once, never receives the bearer.
+      if (peer.signed || address !== peer.address || action !== 'ping') throw error;
+      const current = load();
+      const paired = matches(current, peer.id);
+      if (paired?.signed || !sameToken(paired?.token, peer.token)) throw error;
+      await request(current, paired, address, 'ping', {}, { signed: false, timeout: 2400 });
+      return false;
+    }
+    if (action !== 'addresses' || mayRefresh()) authenticatedPeer(peer, result, routes.version);
+    return true;
+  }
+
+  async function viaPeer(id, deliver) {
+    const probed = new Map();
+    let failure;
+    for (let attempt = 0; attempt < 64; attempt++) {
+      const saved = load();
+      const peer = matches(saved, id);
+      if (!peer) fail('Pair this instance first.');
+      const address = peerEndpoints(peer).find(value => probed.get(value) !== 'failed' && !ownAddresses(saved).has(value));
+      if (!address) break;
+      try {
+        if (!probed.has(address)) {
+          probed.set(address, await probe(saved, peer, address) ? 'signed' : 'legacy');
+          // A standby can report a better, direct route in its signed reply.
+          continue;
+        }
+        const signed = probed.get(address) === 'signed';
+        if (!signed && peer.signed) fail('This pairing changed. Try again.', 409);
+        return deliver ? await deliver(saved, peer, address, signed) : address;
+      } catch (error) {
+        if (error.status !== 502) throw error;
+        probed.set(address, 'failed');
+        failure = error;
+      }
+    }
+    throw failure ?? Object.assign(new Error('No verified route to this inbox is available.'), { status: 502 });
+  }
+
+  let refreshing;
+  function refresh() {
+    if (refreshing || !mayRefresh()) return refreshing;
+    refreshing = (async () => {
+      const saved = load();
+      await Promise.all(saved.peers.filter(peer => peer.advertisedVersion !== saved.advertisement.version).map(async peer => {
+        for (const address of peerEndpoints(peer)) {
+          if (!mayRefresh()) return;
+          const current = load();
+          const paired = matches(current, peer.id);
+          if (!sameToken(paired?.token, peer.token) || paired.advertisedVersion === current.advertisement.version) return;
+          if (!peerEndpoints(paired).includes(address) || ownAddresses(current).has(address)) continue;
+          try { await probe(current, paired, address, 'addresses'); return; }
+          catch { /* Leave the version pending on disk for the next attempt. */ }
+        }
+      }));
+    })().finally(() => { refreshing = null; });
+    return refreshing;
+  }
+
   async function control(input = {}) {
-    load();
-    if (input.action === 'profile') return profile();
+    const saved = load();
+    if (input.action === 'profile') return profile(saved);
     if (input.action === 'configure') {
-      write({ ...saved, local: identity({ ...input, id: saved.local.id }), invite: null });
-      return profile();
+      const name = line(input.name, 60);
+      if (!name) fail('Enter an inbox name.');
+      write({ ...saved, local: { id: saved.local.id, name }, invite: null });
+      return profile(load());
     }
     if (input.action === 'invite') {
+      const address = saved.advertisement.endpoints[0];
+      if (!address) fail('This inbox has no verified Handoff address yet.', 409);
       const invite = { token: random(32), expires: Date.now() + INVITE_LIFE };
       write({ ...saved, invite });
-      return { code: Buffer.from(JSON.stringify({ protocol: PROTOCOL, ...saved.local, ...invite })).toString('base64url') };
+      return { code: Buffer.from(JSON.stringify({ protocol: PROTOCOL, authentication: 1,
+        ...saved.local, address, ...invite })).toString('base64url') };
     }
     if (input.action === 'pair') {
       let invitation;
@@ -225,26 +321,37 @@ export function createHandoff({ port, name, knownProject, closeThread, checkThre
       if (invitation?.protocol !== PROTOCOL || !TOKEN.test(invitation.token) || !(invitation.expires > Date.now())) {
         fail('Create a fresh pairing code on the other instance.');
       }
-      const peer = identity(invitation);
+      const peer = { ...identity(invitation), token: invitation.token };
       if (peer.id === saved.local.id) fail('Choose another app-ai instance.');
-      peer.address = addressFor(peer);
-      if (peer.address.startsWith('https:') && saved.local.address.startsWith('http:')) {
-        fail('Set this instance’s Tailscale HTTPS address before pairing across devices.');
+      peerAddress(saved, peer.address);
+      const address = saved.advertisement.endpoints.find(value => value.startsWith('https:') === peer.address.startsWith('https:'));
+      if (!address) {
+        fail('Verify this device’s private Tailscale route in Settings → Connections before pairing across devices.');
       }
-      await request({ ...peer, token: invitation.token }, 'pair', { peer: saved.local });
-      savePeer(peer, invitation.token);
-      return profile();
+      const signed = invitation.authentication === 1;
+      const existing = matches(saved, peer.id);
+      if (!signed && existing?.signed) fail('Create a fresh pairing code on the other instance.');
+      const routes = saved.advertisement;
+      const result = await request(saved, peer, peer.address, 'pair', {
+        peer: { ...saved.local, address }, ...(signed ? { routes } : {}),
+      }, { signed });
+      const current = load();
+      const next = signed ? applyRoutes(current, { ...matches(current, peer.id), ...peer }, result.routes) : peer;
+      if (signed && result.acceptedVersion === routes.version) next.advertisedVersion = routes.version;
+      savePeer(current, next);
+      return profile(load());
     }
     if (input.action === 'remove') {
       write({ ...saved, peers: saved.peers.filter(peer => peer.id !== input.peer) });
-      return profile();
+      return profile(load());
     }
     if (input.action === 'peers') return { peers: await Promise.all(saved.peers.map(async peer => {
-      const online = await request(peer, 'ping', {}, 2400).then(() => true, () => false);
-      return { id: peer.id, name: peer.name, address: peer.address, online };
-    })) };
+      const address = await viaPeer(peer.id).catch(() => '');
+      const current = matches(load(), peer.id);
+      return current && { ...peerProfile(current), online: Boolean(address), ...(address ? { address } : {}) };
+    })).then(peers => peers.filter(Boolean)) };
     if (input.action !== 'send') fail('Unknown handoff action.');
-    const peer = matches(input.peer);
+    const peer = matches(saved, input.peer);
     if (!peer) fail('Pair this instance first.');
     const thread = store.getThread(input.thread);
     if (!thread) fail('Thread not found.', 404);
@@ -261,10 +368,14 @@ export function createHandoff({ port, name, knownProject, closeThread, checkThre
       const copy = snapshot(thread, options);
       const content = JSON.stringify(copy);
       const delivery = hash(JSON.stringify([thread.id, content]));
-      const receipt = await request(peer, 'receive', { source: thread.id, delivery, copy }, 30_000);
-      if (!THREAD_ID.test(receipt.threadId || '')) fail('The recipient did not confirm the saved thread.', 502);
+      const receipt = await viaPeer(peer.id, async (current, recipient, address, signed) => {
+        if (!sameToken(peer.token, recipient.token)) fail('This pairing changed. Try again.', 409);
+        const result = await request(current, recipient, address, 'receive', { source: thread.id, delivery, copy }, { signed, timeout: 30_000 });
+        if (!THREAD_ID.test(result.threadId || '')) fail('The recipient did not confirm the saved thread.', 502);
+        return result;
+      });
       const current = store.getThread(thread.id);
-      if (!current || current.state !== 'ready' || current.changedAt !== revision ||
+      if (!owns() || !current || current.state !== 'ready' || current.changedAt !== revision ||
         JSON.stringify(snapshot(current, options)) !== content) {
         fail('The copy arrived, but this thread changed during delivery and is still open.', 409);
       }
@@ -273,36 +384,49 @@ export function createHandoff({ port, name, knownProject, closeThread, checkThre
   }
 
   function receive(input = {}, authorization = '') {
-    load();
+    const saved = load();
     const token = authorization.replace(/^Bearer /, '');
     if (input.to !== saved.local.id || !INSTANCE_ID.test(input.from || '') || input.from === input.to) fail('Handoff is not paired.', 403);
-    const peer = matches(input.from);
+    let peer = matches(saved, input.from);
+    const signed = signedAuthorization(authorization);
+    const verify = credential => signed ? verifiedNonce(credential, authorization, input) : sameToken(token, credential);
+    let credential = peer?.token;
+    let auth = verify(credential);
+    let invite = saved.invite;
     if (input.action === 'pair') {
       const next = identity(input.peer);
       if (next.id !== input.from) fail('Handoff is not paired.', 403);
-      next.address = addressFor(next);
+      peerAddress(saved, next.address);
       // The response to a pairing can also be lost. Retry with the accepted
-      // credential without letting it register another address or identity.
-      if (!sameToken(token, peer?.token) || next.address !== peer.address) {
-        if (!(saved.invite?.expires > Date.now()) || !sameToken(token, saved.invite.token)) fail('The pairing code is invalid or expired.', 403);
-        write({ ...saved, invite: null, peers: [...saved.peers.filter(entry => entry.id !== next.id), { ...next, token }] });
+      // credential. Signed retries update routes through their version number.
+      if (!auth || (!signed && next.address !== peer.address)) {
+        credential = invite?.token;
+        auth = invite?.expires > Date.now() && verify(credential);
+        if (!auth) fail('The pairing code is invalid or expired.', 403);
+        peer = { ...peer, ...next, token: credential };
+        invite = null;
       }
-    } else if (!sameToken(token, peer?.token)) {
-      fail('Handoff is not paired.', 403);
     }
+    if (!auth || (peer.signed && !signed)) fail('Handoff is not paired.', 403);
     const result = { instance: saved.local.id, protocol: PROTOCOL };
-    if (input.action === 'pair' || input.action === 'ping') return result;
+    const reply = (fields = {}) => signed ? signResponse(credential, auth, { ...result, ...fields }) : { ...result, ...fields };
+    if (['pair', 'ping', 'addresses'].includes(input.action)) {
+      if (input.action === 'addresses' && !signed) fail('Handoff is not paired.', 403);
+      if (signed) peer = applyRoutes(saved, peer, input.routes);
+      savePeer(saved, peer, invite);
+      return reply(signed ? { routes: saved.advertisement, acceptedVersion: peer.routes?.version ?? 0 } : {});
+    }
     if (input.action !== 'receive' || !THREAD_ID.test(input.source || '') || !TOKEN.test(input.delivery || '')) fail('Invalid handoff.');
     const previous = store.listThreads().find(thread => thread.handoff?.sourceInstance === input.from && thread.handoff.delivery === input.delivery);
-    if (previous) return { ...result, threadId: previous.id };
+    if (previous) return reply({ threadId: previous.id });
     const copy = validatedSnapshot(input.copy);
     const handoff = {
       sourceInstance: peer.id, sourceName: peer.name, sourceThread: input.source,
-      sourceAddress: new URL(peer.address).origin,
+      sourceAddress: new URL(peerEndpoints(peer)[0] || peer.address).origin,
       delivery: input.delivery, count: copy.messages.length, artifacts: copy.artifacts.map(item => item.name),
     };
     const imported = store.importHandoff({ ...copy, project: knownProject(copy.project) ? copy.project : '', handoff });
-    return { ...result, threadId: imported.id };
+    return reply({ threadId: imported.id });
   }
-  return { control, receive, permits };
+  return { control, receive, permits, refresh, prepareTransfer: load, verifyTransfer: state.verifyTransfer };
 }
