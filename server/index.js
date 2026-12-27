@@ -21,7 +21,7 @@ import * as checkins from './checkins.js';
 import * as repos from './repos.js';
 import * as videokit from './videokit.js';
 import { COMPANION_PLUGIN, companionEntries, createCompanionRuntime } from './companion-apps.js';
-import { createOdysseus, isOdysseus } from './odysseus.js';
+import { connectOdysseus, createOdysseus, isOdysseus } from './odysseus.js';
 import * as datasync from './datasync.js';
 import * as link from './link.js';
 import * as events from './events.js';
@@ -233,6 +233,33 @@ app.get('/api/companion-apps/local/:id/icon.svg', async (req, res) => {
   res.set('Content-Security-Policy', "sandbox; default-src 'none'");
   res.type('image/svg+xml').sendFile(icon.file, { dotfiles: 'allow', cacheControl: false });
 });
+app.get('/api/odysseus/local', (req, res) => {
+  res.set('Cache-Control', 'no-store').json({
+    available: isLocal(req) && canRunOdysseus && (link.ownsInbox() || Boolean(link.equalDevices())),
+  });
+});
+app.post('/api/threads/:id/odysseus', async (req, res) => {
+  if (!isLocal(req) || req.get('Sec-Fetch-Site') !== 'same-origin')
+    return res.status(403).json({ error: 'Open Odysseus from the laptop’s inbox.' });
+  if (!canRunOdysseus || (!link.ownsInbox() && !link.equalDevices()))
+    return res.status(503).json({ error: 'Odysseus needs a desktop that owns this inbox or is paired with its owner.' });
+  if (!/^[\w-]{1,100}$/.test(req.params.id))
+    return res.status(400).json({ error: 'Invalid conversation thread.' });
+  if (link.ownsInbox()) {
+    const thread = store.getThread(req.params.id);
+    if (!thread) return res.status(404).json({ error: 'No such thread.' });
+    if (thread.stackOf || thread.filesItself || thread.kind === 'card')
+      return res.status(400).json({ error: 'Open Odysseus from a conversation thread.' });
+  }
+  // The standby's thread list may lag the owner. Only the owner can run tools for
+  // a thread, and activation only opens a blank tab on the user's own desktop.
+  try {
+    await refreshCompanions();
+    res.json(await odysseus.run(req.params.id, 'activate'));
+  } catch (error) {
+    res.status(503).json({ error: error.message });
+  }
+});
 // A reload also checks the standby that served the address in the address bar.
 // Check on that device before forwarding the rest of the page to the owner.
 let lastReloadCheck = 0;
@@ -264,6 +291,13 @@ if (linkBoot.membership) {
   app.get(deviceRoutes.endpoints, handleDevice(link.advertisedDeviceEndpoints));
   app.get('/api/device-handover/candidates', handleDevice(() => link.candidateStatus()));
   app.get(deviceRoutes.probe, handleDevice(req => devices().proof(req.query.challenge, req.query.expected, req.headers['x-app-ai-device-proof'])));
+  app.post(deviceRoutes.browser, express.json({ limit: '32kb' }), handleDevice(req => {
+    if (req.headers.origin) throw Object.assign(new Error('Browser relay requires a paired device.'), { status: 403 });
+    return devices().acceptBrowserCommand(req.body, async (thread, action, params) => {
+      if (action === 'status' && !odysseus.available()) return { connected: false };
+      return odysseus.run(thread, action, params);
+    });
+  }));
   app.use((req, res, next) => {
     const epoch = req.headers['x-app-ai-device-epoch'];
     const view = devices().status();
@@ -559,9 +593,12 @@ const canRunOdysseus = !config.fake && !dedicatedHub &&
   (process.platform !== 'linux' || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY));
 const odysseus = createOdysseus({
   directory: DATA_DIR,
-  entry: () => canRunOdysseus && link.ownsInbox() && configuredCompanions().find(entry => entry.enabled && isOdysseus(entry)),
+  entry: () => canRunOdysseus && runtime.list().find(isOdysseus),
 });
-runner.setBrowserCompanion(odysseus);
+runner.setBrowserCompanion({
+  connect: thread => link.ownsInbox() && configuredCompanions().some(entry => entry.enabled && isOdysseus(entry))
+    ? connectOdysseus(thread, odysseus, link.equalDevices()) : null,
+});
 const runtime = createCompanionRuntime({
   fake: config.fake, log,
   resolve(entry) {
@@ -869,7 +906,7 @@ app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'], setHea
 // in another program only makes sense there.
 function publicConfig(req) {
   const vault = brain.brainStatus();
-  return { threadShell: config.threadShell, fake: config.fake, dataDir: DATA_DIR, defaultChatProvider: config.defaultChatProvider, brainRepo: vault.repo, vaultEnabled: vault.enabled, vaultWritable: vault.writable, local: isLocal(req), odysseusDesktop: isLocal(req) && canRunOdysseus && link.ownsInbox() };
+  return { threadShell: config.threadShell, fake: config.fake, dataDir: DATA_DIR, defaultChatProvider: config.defaultChatProvider, brainRepo: vault.repo, vaultEnabled: vault.enabled, vaultWritable: vault.writable, local: isLocal(req) };
 }
 
 function connections(req) {
@@ -1092,21 +1129,6 @@ const need = (req, res) => {
   if (!thread) res.status(404).json({ error: 'No such thread' });
   return thread;
 };
-
-app.post('/api/threads/:id/odysseus', async (req, res) => {
-  if (!isLocal(req) || req.get('Sec-Fetch-Site') !== 'same-origin')
-    return res.status(403).json({ error: 'Open Odysseus from the laptop’s inbox.' });
-  const thread = need(req, res);
-  if (!thread) return;
-  if (thread.stackOf || thread.filesItself || thread.kind === 'card')
-    return res.status(400).json({ error: 'Open Odysseus from a conversation thread.' });
-  try {
-    await refreshCompanions();
-    res.json(await odysseus.run(thread.id, 'activate'));
-  } catch (error) {
-    res.status(503).json({ error: error.message });
-  }
-});
 
 const cleanText = (value) => String(value ?? '').replace(/\r\n/g, '\n').trim();
 

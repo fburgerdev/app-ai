@@ -32,7 +32,9 @@ The repo, port, icon and switches follow app-ai-data. The actual apps run on the
 
 The controls in **Settings → Plugins** take over from the old Kit switches in `config.json`. If you used a custom port, use the app form with the same repository and port. Existing `codeKit.dir` and `videoKit.dir` checkout locations are still used by their respective Kit entries.
 
-To use **Odysseus**, add `fburgerdev/app-browser` with the name **Odysseus** and a free port, such as **4323**. Install Chrome or Edge on the laptop, then choose **Open browser** in a thread. The agent can open pages, read visible text and save screenshots from that tab. The window and its profile stay on the laptop during handover. Browser controls are available again when you take back the inbox and the linked tab is still open.
+To use **Odysseus**, add `fburgerdev/app-browser` with the name **Odysseus** and a free port, such as **4323**. Install Chrome or Edge on the laptop, then choose **Open browser** in a thread. The agent can open pages, inspect visible text and HTML, take screenshots, click, move the pointer, scroll, type and press keys in the linked tab.
+
+On paired devices, the inbox owner relays commands over the registered device connection. The visible tab and its profile stay on the laptop. Both devices need the relay update. You can hand over with a tab open, or open a tab from the laptop after the Hub takes over. The laptop must be awake and reachable for browser commands. Closing the linked tab ends its connection.
 
 ## Vault context
 

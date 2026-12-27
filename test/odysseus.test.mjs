@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { createOdysseus, odysseusTools } from '../server/odysseus.js';
+import { connectOdysseus, createOdysseus, odysseusTools } from '../server/odysseus.js';
 
-test('only the linked thread gets browser tools and commands stop when its desktop loses ownership', async () => {
+test('a linked tab gets browser tools on the desktop and through the owner’s relay', async () => {
   const requests = [];
   const auth = [];
   const service = http.createServer(async (req, res) => {
@@ -20,27 +20,36 @@ test('only the linked thread gets browser tools and commands stop when its deskt
   });
   service.listen(0, '127.0.0.1');
   await once(service, 'listening');
-  let ownsInbox = true;
-  const companion = createOdysseus({
+  const laptop = createOdysseus({
     directory: '/test',
-    entry: () => ownsInbox ? { port: service.address().port } : undefined,
+    entry: () => ({ port: service.address().port }),
   });
+  const desktop = { connect: thread => connectOdysseus(thread, laptop) };
+  let awake = true;
+  const hub = { connect: thread => connectOdysseus(thread, { available: () => false }, {
+    browserPeers: () => [{ id: 'laptop' }],
+    sendBrowserCommand: async (id, { thread, action, ...params }) => {
+      assert.equal(id, 'laptop');
+      if (!awake) throw new Error('Offline');
+      return laptop.run(thread, action, params);
+    },
+  }) };
   try {
-    assert.equal(await odysseusTools(companion, 'unlinked', {}), undefined);
-    const server = await odysseusTools(companion, 'linked', {});
+    assert.equal(await odysseusTools(desktop, 'unlinked', {}), undefined);
+    const server = await odysseusTools(desktop, 'linked', {});
     const read = server.tools.find(tool => tool.name === 'read');
     assert.equal(JSON.parse((await read.handler({})).content[0].text).text, 'Example page');
     assert.deepEqual(requests.map(({ thread, action }) => [thread, action]),
       [['unlinked', 'status'], ['linked', 'status'], ['linked', 'read']]);
-    assert.ok(auth.every(header => header === 'Bearer ' + companion.environment.ODYSSEUS_TOKEN));
+    assert.ok(auth.every(header => header === 'Bearer ' + laptop.environment.ODYSSEUS_TOKEN));
 
-    ownsInbox = false;
-    assert.equal((await read.handler({})).isError, true);
-    assert.equal(await odysseusTools(companion, 'linked', {}), undefined);
-    assert.equal(requests.length, 3);
-
-    ownsInbox = true;
-    assert.equal((await odysseusTools(companion, 'linked', {})).name, 'odysseus');
+    const hubTools = await odysseusTools(hub, 'linked', {});
+    const click = hubTools.tools.find(tool => tool.name === 'click');
+    await click.handler({ x: 25, y: 30 });
+    assert.deepEqual(requests.at(-1), { thread: 'linked', action: 'click', x: 25, y: 30 });
+    awake = false;
+    assert.equal((await click.handler({ x: 25, y: 30 })).isError, true);
+    assert.equal(await odysseusTools(hub, 'linked', {}), undefined);
   } finally {
     await new Promise(resolve => service.close(resolve));
   }

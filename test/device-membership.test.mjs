@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createDeviceMembership, normalizeDeviceMembership, readDeviceBoot } from '../server/device-membership.js';
+import { createDeviceMembership, deviceRoutes, normalizeDeviceMembership, readDeviceBoot } from '../server/device-membership.js';
 import { cleanup, freePort, until } from './helpers.mjs';
 
 const server = fileURLToPath(new URL('../server/index.js', import.meta.url));
@@ -214,8 +214,17 @@ test('a fenced source resumes after lost acknowledgement and the destination ret
     const dataDir = path.join(tmp, folder);
     fs.mkdirSync(dataDir);
     const listener = http.createServer(async (req, res) => {
-      const { searchParams } = new URL(req.url, 'http://localhost');
+      const { pathname, searchParams } = new URL(req.url, 'http://localhost');
       try {
+        if (pathname === deviceRoutes.browser) {
+          let body = '';
+          for await (const chunk of req) body += chunk;
+          device.lastBrowserPacket = JSON.parse(body);
+          const result = await node.acceptBrowserCommand(device.lastBrowserPacket, (thread, action, params) =>
+            ({ thread, action, params }));
+          res.setHeader('Content-Type', 'application/json');
+          return res.end(JSON.stringify(result));
+        }
         const proof = await node.proof(searchParams.get('challenge'), searchParams.get('expected') ?? '', req.headers['x-app-ai-device-proof']);
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify(Object.assign(proof, device.proofOverrides)));
@@ -320,6 +329,15 @@ test('a fenced source resumes after lost acknowledgement and the destination ret
     });
     assert.deepEqual(beforeRetry.advertisedEndpoints().local, { ...b.endpoint, handoffUrl: bRoute });
     assert.equal(beforeRetry.owns(), false);
+    const command = { thread: 'linked-thread', action: 'click', x: 30, y: 80 };
+    assert.deepEqual(await offlineOwner.sendBrowserCommand('b', command), {
+      thread: 'linked-thread', action: 'click', params: { x: 30, y: 80 },
+    });
+    const oldBrowserPacket = b.lastBrowserPacket;
+    await assert.rejects(beforeRetry.acceptBrowserCommand(oldBrowserPacket, assert.fail), { status: 409 });
+    await assert.rejects(beforeRetry.acceptBrowserCommand({
+      ...oldBrowserPacket, packet: { ...oldBrowserPacket.packet, command: { ...command, x: 31 } },
+    }, assert.fail), { status: 403 });
     const prior = head;
     for (const invalid of ['http://b.example.ts.net/api/handoff/peer', 'https://user@b.example.ts.net/api/handoff/peer',
       'https://b.example.ts.net', bRoute + '?q=1', bRoute + '#fragment']) {
@@ -351,6 +369,9 @@ test('a fenced source resumes after lost acknowledgement and the destination ret
     await restartedDestination.refresh();
     assert.equal(restartedDestination.owns(), true);
     assert.equal(restartedSource.owns(), false);
+    await assert.rejects(restartedDestination.acceptBrowserCommand(oldBrowserPacket, assert.fail), { status: 409 });
+    assert.deepEqual(await restartedDestination.sendBrowserCommand('a', { thread: 'linked-thread', action: 'status' }),
+      { thread: 'linked-thread', action: 'status', params: {} });
     assert.deepEqual(restartedSource.advertisedEndpoints().owner, { ...b.endpoint, handoffUrl: bNewRoute });
     b.handoffUrl = null;
     await restartedDestination.refresh();
