@@ -3681,9 +3681,12 @@ const connNote = (text) => h('p', { class: 'panel-note' }, text);
 // Connections managed from this installation.
 async function fillConnections(body, token) {
   const connections = loadConnections(body, token, 'Connections');
-  const devices = await api('GET', '/api/device-handover/candidates').catch(() => null);
+  const devices = await api('GET', '/api/device-handover/candidates').catch(error => ({ error: error.message }));
   if (token !== settingsToken) return;
-  if (devices?.available) body.append(handoverConnections(devices));
+  if (devices.available) body.append(handoverConnections(devices));
+  else body.append(connBlock('Device handover', { text: devices.error ? 'unavailable' : 'off' },
+    connNote(devices.error || 'Install the Device handover plugin to add devices.'),
+    !devices.error && h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => openSettings('plugins') }, 'Open Plugins')));
   const c = await connections;
   if (!c || token !== settingsToken) return;
   const block = connBlock;
@@ -3780,13 +3783,14 @@ function handoverConnections(initial) {
       return h('option', { value: device.url }, `${device.name} (${device.url})${status}`);
     }));
     selected.value = view.selected;
-    const locked = Boolean(view.reason) || saving;
-    selected.disabled = edit.disabled = remove.disabled = locked || Boolean(editing);
+    selected.disabled = edit.disabled = remove.disabled = Boolean(view.reason) || saving || Boolean(editing);
     remove.hidden = !view.candidates.some(device => device.url === view.selected && !device.configured);
     check.disabled = checking;
     check.textContent = checking ? 'Checking…' : 'Check connections';
-    form.hidden = Boolean(view.reason);
-    name.disabled = address.disabled = add.disabled = cancel.disabled = locked;
+    const canAdd = view.canAdd ?? !view.reason;
+    form.hidden = !canAdd;
+    name.disabled = address.disabled = add.disabled = saving || (editing ? Boolean(view.reason) : !canAdd);
+    cancel.disabled = saving;
     add.textContent = editing ? 'Save device' : 'Add device';
     cancel.hidden = !editing;
   }
@@ -3811,6 +3815,7 @@ function handoverConnections(initial) {
     bad.textContent = '';
     try {
       view = await api(method, route, body);
+      if (method === 'POST') toast('Device added.');
       if (method === 'POST' || method === 'PATCH') {
         clearForm();
         void checkConnections();

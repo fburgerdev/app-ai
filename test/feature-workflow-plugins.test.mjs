@@ -322,10 +322,19 @@ test('Connections selects a local candidate without changing ownership or syncin
   await second.start({ dataRepo, deviceHandover: { role: 'receiver', localName: 'Second hub', peerName: 'Desk' } }, emptyLibraries);
   await until(async () => (await owner(controller)).active === 'remote', 'second candidate takes ownership');
   assert.equal((await owner(second)).active, 'local');
-  assert.deepEqual(await checks(), [{ url: first.origin, reachable: false }, { url: second.origin, reachable: true }]);
+  assert.equal((await list()).canAdd, true, 'the controller keeps registration available while serving the receiver');
+  const addedWhileRemote = await controller.call('POST', route, { name: 'Third hub', url: oldAddress });
+  assert.equal(addedWhileRemote.status, 200);
+  assert.equal(addedWhileRemote.data.selected, second.origin);
+  assert.equal((await owner(controller)).active, 'remote');
+  assert.equal((await select(oldAddress)).status, 409);
+  assert.deepEqual(await checks(), [
+    { url: first.origin, reachable: false }, { url: second.origin, reachable: true }, { url: oldAddress, reachable: false },
+  ]);
   assert.equal((await controller.call('DELETE', route, { url: second.origin })).status, 409, 'cannot remove the inbox owner');
   assert.equal((await controller.call('GET', '/api/state')).status, 200, 'the selected receiver serves the inbox');
   assert.equal((await controller.call('POST', '/api/link/fetch-repos', {})).status, 200);
+  assert.equal((await second.call('GET', route)).data.canAdd, false);
   assert.equal((await second.call('POST', route, { name: 'Other', url: first.origin })).status, 409);
   const tracked = execFileSync('git', ['--git-dir', dataRepo, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' });
   assert.doesNotMatch(tracked, /^link\.json$/m);
@@ -337,10 +346,12 @@ test('Connections selects a local candidate without changing ownership or syncin
   await controller.start(config, emptyLibraries);
   assert.equal((await owner(controller)).active, 'remote');
   assert.equal((await list()).selected, second.origin);
+  assert.ok((await list()).candidates.some(candidate => candidate.url === oldAddress), 'registration survives a controller restart');
   assert.equal((await select(first.origin)).status, 409);
   assert.equal((await choose('local', second.origin)).status, 200);
   await until(async () => (await owner(controller)).active === 'local', 'controller takes ownership back');
   assert.equal((await owner(second)).active, 'remote');
+  assert.equal((await controller.call('DELETE', route, { url: oldAddress })).status, 200);
   assert.equal((await controller.call('DELETE', route, { url: second.origin })).data.selected, first.origin);
   assert.deepEqual((await list()).candidates, [{ name: 'Existing hub', url: first.origin, configured: true }]);
   assert.equal((await edit(first.origin, 'Existing hub via new address', second.origin)).data.selected, second.origin);

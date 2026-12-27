@@ -179,11 +179,14 @@ export function candidateStatus() {
   const { role, peerUrl, peerName } = configuredTopology;
   const { installed, preference } = authorization();
   const legacyEnabled = preference === undefined && config.handoverTopology.source === 'legacy' && status.role === 'controller';
-  const reason = role === 'receiver' ? 'Register and select devices from the controller.'
+  const setupReason = role === 'receiver' ? 'Open app-ai at the controller’s local address and go to Settings → Connections to add a device.'
     : role === 'controller' && !configuredTopology.durable ? 'Upgrade the existing pair to durable handover to add devices.'
-    : status.active === 'remote' || status.inProgress ? 'Take back the inbox before changing devices.' : '';
+    : '';
+  const available = installed || Boolean(status.role);
+  const reason = setupReason || (status.active === 'remote' || status.inProgress
+    ? 'You can add devices now. Take back the inbox before selecting, editing or removing one.' : '');
   return {
-    ...status, available: installed || Boolean(status.role), reason,
+    ...status, available, reason, canAdd: available && !setupReason,
     enabled: legacyEnabled || preference === true && installed,
     candidates: [...(peerUrl ? [{ name: peerName, url: peerUrl, configured: true }] : []),
       ...candidates.filter(device => device.url !== peerUrl)],
@@ -195,7 +198,7 @@ export function changeCandidate(action, input) {
   const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
   const view = candidateStatus();
   if (!view.available) fail(409, 'Install Device handover to register devices.');
-  if (view.reason) fail(409, view.reason);
+  if (action === 'add' ? !view.canAdd : view.reason) fail(409, view.reason);
   let devices = candidates;
   let selected = selectedPeer;
   let base = configuredTopology;
