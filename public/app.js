@@ -6,6 +6,7 @@ import { renderDiff } from '/diff.js';
 import { parseMail, serializeMail } from '/mail.js';
 import { createPluginHost } from '/plugins.js';
 import { mountLegacySleep } from '/sleep-legacy.js';
+import { tailscaleSetupBlock } from '/tailscale-setup.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -3681,6 +3682,8 @@ const connNote = (text) => h('p', { class: 'panel-note' }, text);
 // Connections managed from this installation.
 async function fillConnections(body, token) {
   const connections = loadConnections(body, token, 'Connections');
+  // This device can manage Tailscale while Connections waits on the inbox owner.
+  body.append(tailscaleSetupBlock({ api }));
   const devices = await api('GET', '/api/device-handover/candidates').catch(error => ({ error: error.message }));
   if (token !== settingsToken) return;
   if (devices.mode === 'equal') body.append(sharedDeviceConnections(devices, token));

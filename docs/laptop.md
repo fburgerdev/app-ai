@@ -41,9 +41,23 @@ The private data repository coordinates ownership. Each enrolled device needs ac
 
 The shared key stays in local configuration. Use private transport between members and keep write access to the data repository within the trusted group. The saved role fields and `link.json` remain useful during migration. After enrollment, keep every profile in membership mode, including while its device is offline.
 
-Provider sign-ins, vault permissions, and work in local repo checkouts still belong to each installation. Push repo work before continuing it on another device. With the same OAuth client and age key on both devices, [Google sign-in](google.md#one-sign-in-across-the-laptop-and-hub) can follow the inbox. Use the owner's address for a new sign-in, or set the owner's `google.bridgeOrigin` to the browser's bridge address. Peer Handoff requests reach the owner through any standby. Handoff identity and pairing credentials still use the host's local Handoff store.
+Provider sign-ins, vault permissions, and work in local repo checkouts still belong to each installation. Push repo work before continuing it on another device. With the same OAuth client and age key on both devices, [Google sign-in](google.md#one-sign-in-across-the-laptop-and-hub) can follow the inbox. Use the owner's address for a new sign-in, or set the owner's `google.bridgeOrigin` to the browser's bridge address. The shared inbox carries its Handoff identity and pairing credentials across ownership changes in its encrypted Handoff state.
 
 Workflows can read the verified advertised origins through `link.advertisedDeviceEndpoints()` or `GET /api/devices/endpoints`. A device's own `local` endpoint becomes available after registration is verified. The shared `owner` endpoint follows the ownership record, and `activeHere` tells whether this host has finished taking ownership. Device onboarding supplies these addresses.
+
+### Tailscale for Handoff
+
+Follow these steps on each Windows or Linux device that should receive cross-device Handoff traffic, including any registered standby.
+
+1. Install Tailscale, connect the device to the tailnet, and enable HTTPS certificates for the tailnet if prompted. Allow the paired devices to reach each other's Serve ports through your tailnet policy.
+2. On that device, open its app-ai at `http://localhost:4317` (use that installation's port) and go to **Settings → Connections → Tailscale for Handoff**. The local browser address selects the device even while it forwards inbox work to the owner. For a headless device, open its loopback app through an SSH tunnel that keeps the same port.
+3. If the panel proposes a new route, choose **Enable private route**. app-ai calls the local Tailscale CLI as its own account to add a dedicated HTTPS mount for `/api/handoff/peer`, then verifies that it reaches this app-ai listener. If the route is already configured, choose **Verify**.
+4. If the panel shows **permission needed**, run its displayed command on that device, using a Linux terminal with `sudo` or Administrator PowerShell on Windows as shown. app-ai does not elevate its privileges. Return to the same Connections panel and choose **Verify**. Wait for the **verified** status.
+5. In **Settings → Plugins**, use **Update** on the shared library if it is already installed. An installed library stays pinned until updated. Enable **Handoff**, enter the inbox name, and [pair the two inboxes once](plugins.md#handoff).
+
+The verified HTTPS host and port are admitted locally for authenticated Handoff traffic at `/api/handoff/peer`. Leave this dedicated route out of **Allowed hosts**. Use **Allowed hosts** for full app access through a proxy or a full app Serve origin, including its nonstandard port when applicable. Settings entries for Allowed hosts sync with the inbox, while the verified Handoff route is saved on the device that serves it.
+
+Keep the full app origins registered under **Device handover** for ownership checks, transfers, browser access and forwarding between members. The shared inbox advertises member Handoff routes with the current owner's route first. A member can also receive Handoff at the peer path on its registered full app origin when that origin is usable for Handoff. If the direct route fails, a reachable standby can forward to the current owner. This requires the owner to be reachable from the standby. Changing owners keeps the pairing.
 
 ## Device handover
 
