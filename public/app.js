@@ -5883,6 +5883,26 @@ const sleepSchedule = {
   },
 };
 
+async function sendHandoff(thread, peer) {
+  if (thread !== S.current || S.pad || sending) throw new Error('Open the conversation before handing it off.');
+  const files = filesToSend();
+  if (!files) throw new Error('Wait for the attachments to finish uploading, then select the recipient again.');
+  const text = els.input.value.trim();
+  const answers = answersToSend();
+  const reply = text || files.length || answers.length ? { text, files, answers } : undefined;
+  sending = true;
+  try {
+    const result = await api('POST', '/api/handoff', { action: 'send', thread, peer, reply });
+    if (reply) {
+      dropPicks(thread, answers);
+      if (S.current === thread) { els.input.value = ''; autosize(); }
+      forgetDraft(thread);
+      S.attach.delete(thread);
+    }
+    return result;
+  } finally { sending = false; }
+}
+
 els.settings.addEventListener('close', () => coveringScreen()?.querySelector('.sleep-settings')?.focus());
 
 async function changePlugin(id, patch) {
@@ -5908,6 +5928,7 @@ const pluginHost = createPluginHost({
     openSettings,
     handoff: {
       request: (data) => api('POST', '/api/handoff', data),
+      send: sendHandoff,
       current: () => !S.pad && S.threads.get(S.current),
       settings: () => openSettings('plugins'),
       delivered: (thread) => {

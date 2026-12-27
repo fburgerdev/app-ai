@@ -20,9 +20,9 @@ Across computers, open app-ai over localhost on each device and use **Settings â
 
 Pair two inboxes once by creating a pairing code on either inbox and pasting it into the other's Handoff settings within 15 minutes. Both sides save the pairing. In a shared inbox with equal devices, the inbox keeps its pairing across ownership changes. It advertises the owner's route first, and a reachable registered standby can forward to the owner if the direct route fails. The devices still use their registered full app origins for ownership and forwarding.
 
-Open an idle conversation and choose **Handoff** next to **Send**. Pick a reachable instance, optionally write a note, and send. The recipient gets a fresh inbox thread with a pink marker and a source badge beside its title. **Return to sender** uses the same transfer. The source becomes **Done** after receipt and goes through normal Brain filing. The copied history and original copied artifacts are context for filing on the receiving side.
+Open an idle conversation and choose **Handoff** next to **Send**, then click a reachable recipient. Any reply in the composer travels as the last message. Once the recipient confirms delivery, the reply is saved on the original without starting another assistant turn, and the original becomes **Done**. The copying and filing rules treat received history as context. **Return to [name]** sends the conversation back to its source.
 
-Files are included by default up to 24 MB total. Uploads and the latest version of each shown artifact travel with the thread. You can uncheck **Include attached files and artifacts** to send the conversation alone. Git work needs to be pushed separately. Each receiving installation uses its own provider session and connections.
+Composer attachments, previous uploads and the latest version of each shown artifact travel with the thread, up to 24 MB total. Git work needs to be pushed separately. Each receiving installation uses its own provider session and connections.
 
 ## Companion apps
 
