@@ -161,6 +161,12 @@ function promptFor(threadId, text, files) {
   return `${text || '(no text, only the files)'}\n\n[${author} attached ${files.length === 1 ? 'this file' : 'these files'}. Read the attachments before answering:\n${lines.join('\n')}\n]`;
 }
 
+function chatProvider(thread, settings) {
+  const setupProvider = thread?.kind === 'chat' ? config.defaultChatProvider : '';
+  const preferred = (settings.quickByProvider || setupProvider) && thread?.preferredProvider;
+  return preferred || thread?.sessionProvider || (thread?.sessionId ? 'claude' : '') || setupProvider;
+}
+
 // Florian sends a message. Returns the stored message.
 // `auto` marks a message the app wrote itself to start a thread (a mail to answer).
 // `files` are attachments already moved into the thread. `doneAfter` is "send and done":
@@ -176,7 +182,7 @@ export function sendMessage(threadId, text, { auto = false, files = [], doneAfte
   // Claude is on it right here: "Add" goes into the running turn, "Next" waits for its end.
   if (!auto && !doneAfter) {
     const choice = tier || thread.keepTier;
-    const provider = isTier(choice) ? threadProvider(allTiers()[choice]) : (getState().quickByProvider && thread.preferredProvider) || thread.sessionProvider || (thread.sessionId ? 'claude' : '');
+    const provider = isTier(choice) ? threadProvider(allTiers()[choice]) : chatProvider(thread, getState());
     if (provider && provider !== getState().lastChatProvider) setState({ lastChatProvider: provider });
   }
   const run = running.get(threadId);
@@ -1568,7 +1574,7 @@ export async function tierFor(threadId, prompt) {
   }
   if (isTier(thread?.keepTier)) return tierOf(thread.keepTier);
   const settings = getState();
-  const provider = (settings.quickByProvider && thread?.preferredProvider) || thread?.sessionProvider || (thread?.sessionId && 'claude') || thread?.brainProvider || (thread?.stackOf && store.getThread(thread.stackOf)?.sessionProvider) || settings.automaticProvider;
+  const provider = chatProvider(thread, settings) || thread?.brainProvider || (thread?.stackOf && store.getThread(thread.stackOf)?.sessionProvider) || settings.automaticProvider;
   const messages = store.readMessages(threadId);
   const earlier = messages.slice(-5, -1).map((m) => `${m.role === 'user' ? 'Florian' : 'The assistant'}: ${messageText(m).slice(0, 400)}`).join('\n');
   let answer = '';
@@ -1589,6 +1595,7 @@ export async function tierFor(threadId, prompt) {
         cwd: DATA_DIR,
         systemAppend: 'You answer with one word from the list and nothing else.',
         model: config.routeModel || 'haiku',
+        ...(config.defaultChatProvider && thread?.kind === 'chat' && { provider }),
         mode: 'plain',
         usageKind: 'plain',
         fake: false,

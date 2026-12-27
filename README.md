@@ -107,11 +107,12 @@ Clone the app-ai code repository you want to run and open that checkout. Choose 
 
 ```sh
 npm run setup -- fburgerdev/app-ai-data
-npm ci
 npm start
 ```
 
-`npm run setup` also prompts for the repo when run in a terminal. The selected repo holds the app's inbox and state. A fresh instance restores any state already on the data repository's `main` branch at startup.
+`npm run setup` prompts for the repo and asks whether to use Claude or ChatGPT for new chats. It checks the selected sign-in and opens the login flow if needed. Run it again from the same checkout to change the default. For scripted setup, pass `--provider claude` or `--provider chatgpt` and install dependencies and sign in separately.
+
+The selected repo holds the app's inbox and state. A fresh instance restores any state already on the data repository's `main` branch at startup.
 
 For a second independent inbox on the same device, use a separate code checkout, a separate data repository, and a different port, for example `npm run setup -- theoater/data --port 4318`. Setup creates a local data directory for each checkout and `npm start` remembers it. The two repository names appear in **Settings → System → Repositories**. Install and pair the [Handoff plugin](docs/plugins.md#handoff) to pass threads between the inboxes.
 
