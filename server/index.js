@@ -740,7 +740,7 @@ app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'], setHea
 // in another program only makes sense there.
 function publicConfig(req) {
   const vault = brain.brainStatus();
-  return { threadShell: config.threadShell, fake: config.fake, dataDir: DATA_DIR, brainRepo: vault.repo, vaultEnabled: vault.enabled, vaultWritable: vault.writable, local: isLocal(req) };
+  return { threadShell: config.threadShell, fake: config.fake, dataDir: DATA_DIR, defaultChatProvider: config.defaultChatProvider, brainRepo: vault.repo, vaultEnabled: vault.enabled, vaultWritable: vault.writable, local: isLocal(req) };
 }
 
 function connections(req) {
@@ -998,7 +998,7 @@ app.post('/api/threads', (req, res) => {
   const known = projects.isKnownProject(project) ? project : '';
   const thread = store.createThread({ title: runner.titleFrom(text || 'Attached files'), project: known });
   // The name is only the first line for now; a project he chose himself stands.
-  const preferredProvider = ['claude', 'codex'].includes(req.body.provider) ? req.body.provider : '';
+  const preferredProvider = ['claude', 'codex'].includes(req.body.provider) ? req.body.provider : config.defaultChatProvider;
   store.updateThread(thread.id, { titleAuto: true, preferredProvider, ...(known ? { projectSet: true } : {}) });
   const pick = req.body.repo !== undefined ? repos.repoName(req.body.repo) : repos.repoName(projects.repoOf(known));
   if (pick || req.body.repo !== undefined) store.updateThread(thread.id, { repo: pick || '', repoSet: true });
