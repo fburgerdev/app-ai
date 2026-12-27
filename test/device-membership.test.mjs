@@ -12,7 +12,8 @@ import { cleanup, freePort, until } from './helpers.mjs';
 
 const server = fileURLToPath(new URL('../server/index.js', import.meta.url));
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('APP_AI_')));
-const routes = { directory: '/api/devices', transfer: '/api/devices/transfer', register: '/api/devices/register', peer: '/api/handoff/peer' };
+const routes = { directory: '/api/devices', endpoints: '/api/devices/endpoints', transfer: '/api/devices/transfer',
+  register: '/api/devices/register', peer: '/api/handoff/peer' };
 const legacyOwner = { active: 'local', topology: { role: null } };
 
 test('a settled legacy receiver keeps ownership, moves in both directions and serves peer Handoff through standby', async t => {
@@ -103,6 +104,9 @@ test('a settled legacy receiver keeps ownership, moves in both directions and se
   const opening = await owning(desk, hub.id, 1);
   await owning(third, hub.id, 1);
   assert.deepEqual(opening.devices.map(device => device.url), [hub.url, desk.url]);
+  assert.deepEqual(await call(desk, routes.endpoints), {
+    localId: desk.id, local: null, owner: endpoint(hub), members: [endpoint(hub)], epoch: 1, activeHere: false,
+  });
   assert.equal((await desk.request('/', undefined, { Accept: 'text/html' })).status, 200);
   await handoff(sender, 'configure', { name: sender.name, address: sender.url });
   await handoff(hub, 'configure', { name: hub.name, address: desk.url });
@@ -122,6 +126,12 @@ test('a settled legacy receiver keeps ownership, moves in both directions and se
   await call(desk, routes.transfer, { to: desk.id, owner: hub.id, epoch: 1 });
   await owning(desk, desk.id, 2);
   await owning(hub, desk.id, 2);
+  const standbyEndpoints = await call(hub, routes.endpoints);
+  assert.equal(standbyEndpoints.activeHere, false);
+  assert.deepEqual(standbyEndpoints.local, endpoint(hub));
+  assert.deepEqual(standbyEndpoints.owner, endpoint(desk));
+  assert.deepEqual(standbyEndpoints.members, [hub, desk, third].map(endpoint));
+  assert.equal((await call(desk, routes.endpoints)).activeHere, true);
   assert.equal((await call(desk, '/api/threads/' + delivered.id)).thread.id, delivered.id);
   await hub.stop();
   const onlyDesk = (await call(desk, '/api/threads', { text: 'Desk works with original owner offline' })).thread;

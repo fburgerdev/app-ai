@@ -222,6 +222,7 @@ if (linkBoot.membership) {
     catch (error) { res.status(error.status || 503).json({ error: error.status ? error.message : 'Device handover is temporarily unavailable.' }); }
   };
   app.get(deviceRoutes.directory, handleDevice(() => devices().status()));
+  app.get(deviceRoutes.endpoints, handleDevice(link.advertisedDeviceEndpoints));
   app.get('/api/device-handover/candidates', handleDevice(() => link.candidateStatus()));
   app.get(deviceRoutes.probe, handleDevice(req => devices().proof(req.query.challenge, req.query.expected, req.headers['x-app-ai-device-proof'])));
   app.use((req, res, next) => {

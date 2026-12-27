@@ -43,6 +43,8 @@ The shared key stays in local configuration. Use private transport between membe
 
 Provider sign-ins, vault permissions, and work in local repo checkouts still belong to each installation. Push repo work before continuing it on another device. With the same OAuth client and age key on both devices, [Google sign-in](google.md#one-sign-in-across-the-laptop-and-hub) can follow the inbox. Use the owner's address for a new sign-in, or set the owner's `google.bridgeOrigin` to the browser's bridge address. Peer Handoff requests reach the owner through any standby. Handoff identity and pairing credentials still use the host's local Handoff store.
 
+Workflows can read the verified advertised origins through `link.advertisedDeviceEndpoints()` or `GET /api/devices/endpoints`. A device's own `local` endpoint becomes available after registration is verified. The shared `owner` endpoint follows the ownership record, and `activeHere` tells whether this host has finished taking ownership. Device onboarding supplies these addresses.
+
 ## Device handover
 
 For a legacy pair, choose one device as the controller and prepare one or more receivers. Open the inbox at the controller's usual address. The controller starts with the inbox and each receiver waits in standby. Sleep, restart and disconnection preserve the selected owner.

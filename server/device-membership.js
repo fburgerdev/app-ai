@@ -110,6 +110,7 @@ function writeState(file, state) {
 
 export const deviceRoutes = {
   directory: '/api/devices',
+  endpoints: '/api/devices/endpoints',
   probe: '/api/devices/probe',
   register: '/api/devices/register',
   transfer: '/api/devices/transfer',
@@ -148,6 +149,23 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
     return {
       group, localId: id, owner: current()?.owner ?? null, epoch: current()?.epoch ?? null,
       devices: current()?.devices ?? [], activeHere: owns(), transferring: moving(), note,
+    };
+  }
+
+  // Workflow consumers use advertised origins from verified membership records.
+  // An endpoint stays advertised while offline, including during an ownership change.
+  function advertisedEndpoints() {
+    const registered = current()?.devices ?? [];
+    const members = registered.filter(device => device.verified)
+      .map(({ id, name, url }) => ({ id, name, url }));
+    const localVerified = registered.some(device => device.id === id && device.instance === state.instance);
+    return {
+      localId: id,
+      local: localVerified ? members.find(device => device.id === id) ?? null : null,
+      owner: members.find(device => device.id === current()?.owner) ?? null,
+      members,
+      epoch: current()?.epoch ?? null,
+      activeHere: owns(),
     };
   }
 
@@ -317,7 +335,7 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
   }
 
   return {
-    status, owns, moving, owner, proof, transfer, register, refresh,
+    status, advertisedEndpoints, owns, moving, owner, proof, transfer, register, refresh,
     start() {
       persist(state);
       void refresh();

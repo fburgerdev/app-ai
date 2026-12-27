@@ -88,6 +88,7 @@ export const enabled = () => Boolean(devices || config?.remote);
 export const isRemote = () => devices ? !devices.owns() : active === 'remote';
 export const ownsInbox = () => devices ? devices.owns() : !hubStandby() && !isRemote() && !handoverInProgress();
 export const equalDevices = () => devices;
+export const advertisedDeviceEndpoints = () => devices?.advertisedEndpoints() ?? null;
 
 // Where the choice is kept on this computer.
 const CHOICE_FILE = () => path.join(DATA_DIR, 'link.json');
