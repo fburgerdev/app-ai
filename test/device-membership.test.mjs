@@ -183,6 +183,7 @@ test('a fenced source resumes after lost acknowledgement and the destination ret
   let failPublish = false;
   let losePublishReply = false;
   let failInstall = false;
+  let beforeSave = async () => {};
   const revision = 'a'.repeat(40);
   const data = {
     dataSyncStatus: () => ({ enabled: true }),
@@ -206,22 +207,28 @@ test('a fenced source resumes after lost acknowledgement and the destination ret
     fs.mkdirSync(dataDir);
     const listener = http.createServer(async (req, res) => {
       const { searchParams } = new URL(req.url, 'http://localhost');
-      const proof = await node.proof(searchParams.get('challenge'), searchParams.get('expected') ?? '', req.headers['x-app-ai-device-proof']);
-      res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify(proof));
+      try {
+        const proof = await node.proof(searchParams.get('challenge'), searchParams.get('expected') ?? '', req.headers['x-app-ai-device-proof']);
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify(Object.assign(proof, device.proofOverrides)));
+      } catch (error) {
+        res.writeHead(error.status || 500).end();
+      }
     });
     endpoints.push(listener);
     await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve));
-    return {
+    const device = {
       endpoint: { id, name: id, url: 'http://127.0.0.1:' + listener.address().port },
       boot(initialize) {
         const config = { dataRepo: 'private', dataBranch: 'main', deviceMembership: normalizeDeviceMembership({ group, key, id, initialize }) };
         node = createDeviceMembership({ config, dataDir, boot: readDeviceBoot(config, dataDir, legacyOwner),
-          data, busy: () => busy, canShareGoogle: () => false, beforeSave: async () => {}, afterReceive: async () => {}, changed: () => {},
+          data, busy: () => busy, canShareGoogle: () => false, beforeSave: context => beforeSave(context),
+          afterReceive: async () => {}, changed: () => {}, verifiedHandoffEndpoint: () => device.handoffUrl,
         });
         return node;
       },
     };
+    return device;
   }
   const a = await local('a');
   const b = await local('b');
@@ -279,4 +286,72 @@ test('a fenced source resumes after lost acknowledgement and the destination ret
   await copiedConfig.refresh();
   assert.equal(copiedConfig.owns(), false);
   assert.match(copiedConfig.status().note, /does not match the registered inbox owner/);
+
+  await t.test('verified routes update on either device and survive a concurrent transfer and restart', async () => {
+    const aRoute = 'https://a.example.ts.net/api/handoff/peer';
+    const bRoute = 'https://b.example.ts.net/api/handoff/peer';
+    const bNewRoute = 'https://b.example.ts.net:8443/api/handoff/peer';
+    const manual = { ...b.endpoint, owner: 'a', epoch: 3, handoffUrl: bRoute };
+    assert.deepEqual(offlineOwner.advertisedEndpoints().local, a.endpoint);
+    await offlineOwner.register(manual);
+    assert.deepEqual(offlineOwner.advertisedEndpoints().members, [a.endpoint, b.endpoint]);
+    b.proofOverrides = { handoffUrl: bRoute };
+    await assert.rejects(offlineOwner.register(manual), { status: 409 });
+    delete b.proofOverrides;
+    await assert.rejects(beforeRetry.proof('0'.repeat(64), '', '0'.repeat(64)), { status: 403 });
+
+    a.handoffUrl = aRoute;
+    await offlineOwner.publishHandoffEndpoint();
+    b.handoffUrl = bRoute;
+    await beforeRetry.publishHandoffEndpoint();
+    await offlineOwner.refresh();
+    const advertised = offlineOwner.advertisedEndpoints();
+    assert.deepEqual(advertised, {
+      localId: 'a', local: { ...a.endpoint, handoffUrl: aRoute }, owner: { ...a.endpoint, handoffUrl: aRoute },
+      members: [{ ...a.endpoint, handoffUrl: aRoute }, { ...b.endpoint, handoffUrl: bRoute }], epoch: 3, activeHere: true,
+    });
+    assert.deepEqual(beforeRetry.advertisedEndpoints().local, { ...b.endpoint, handoffUrl: bRoute });
+    assert.equal(beforeRetry.owns(), false);
+    const prior = head;
+    for (const invalid of ['http://b.example.ts.net/api/handoff/peer', 'https://user@b.example.ts.net/api/handoff/peer',
+      'https://b.example.ts.net', bRoute + '?q=1', bRoute + '#fragment']) {
+      b.handoffUrl = invalid;
+      await beforeRetry.refresh();
+      assert.match(beforeRetry.status().note, /Invalid verified Handoff endpoint/);
+      assert.equal(head, prior);
+    }
+
+    b.handoffUrl = bRoute;
+    beforeSave = async () => {
+      b.handoffUrl = bNewRoute;
+      await beforeRetry.publishHandoffEndpoint();
+    };
+    offlineOwner.transfer({ owner: 'a', epoch: 3, to: 'b' });
+    await offlineOwner.refresh();
+    assert.equal(head.entry.value.owner, 'a');
+    assert.equal(offlineOwner.owns(), false);
+    assert.equal(beforeRetry.advertisedEndpoints().local.handoffUrl, bNewRoute);
+    const restartedSource = a.boot(initial);
+    assert.equal(restartedSource.owns(), false);
+    await restartedSource.refresh();
+    assert.equal(head.entry.value.epoch, 4);
+    assert.equal(head.entry.value.revision, prior.entry.value.revision);
+    assert.deepEqual(head.entry.value.devices.map(({ handoffUrl, ...device }) => device),
+      prior.entry.value.devices.map(({ handoffUrl, ...device }) => device));
+    const restartedDestination = b.boot();
+    assert.deepEqual(restartedDestination.advertisedEndpoints().local, { ...b.endpoint, handoffUrl: bNewRoute });
+    await restartedDestination.refresh();
+    assert.equal(restartedDestination.owns(), true);
+    assert.equal(restartedSource.owns(), false);
+    assert.deepEqual(restartedSource.advertisedEndpoints().owner, { ...b.endpoint, handoffUrl: bNewRoute });
+    b.handoffUrl = null;
+    await restartedDestination.refresh();
+    await restartedSource.refresh();
+    assert.deepEqual(restartedSource.advertisedEndpoints().owner, b.endpoint);
+    assert.equal(restartedDestination.owns(), true);
+    a.handoffUrl = 'https://a.example.ts.net:8443/api/handoff/peer';
+    await restartedDestination.register({ ...a.endpoint, owner: 'b', epoch: 4, handoffUrl: bRoute });
+    assert.deepEqual(restartedDestination.advertisedEndpoints().members.find(member => member.id === 'a'),
+      { ...a.endpoint, handoffUrl: a.handoffUrl });
+  });
 });

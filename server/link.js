@@ -89,6 +89,7 @@ export const isRemote = () => devices ? !devices.owns() : active === 'remote';
 export const ownsInbox = () => devices ? devices.owns() : !hubStandby() && !isRemote() && !handoverInProgress();
 export const equalDevices = () => devices;
 export const advertisedDeviceEndpoints = () => devices?.advertisedEndpoints() ?? null;
+export const publishDeviceHandoffEndpoint = async () => devices?.publishHandoffEndpoint();
 
 // Where the choice is kept on this computer.
 const CHOICE_FILE = () => path.join(DATA_DIR, 'link.json');
@@ -530,13 +531,13 @@ export async function choose(next, expectedPeer) {
   return status();
 }
 
-export async function initLink(cfg, { busy, boot, authorize, beforeDeviceSave, afterDeviceReceive }) {
+export async function initLink(cfg, { busy, boot, authorize, beforeDeviceSave, afterDeviceReceive, verifiedHandoffEndpoint }) {
   config = cfg;
   if (boot.membership) {
     let activeHere = false;
     let previousOwner;
     devices = createDeviceMembership({ config, dataDir: DATA_DIR, boot: boot.membership, data: datasync, busy,
-      canShareGoogle: canShareConnection, beforeSave: beforeDeviceSave, afterReceive: afterDeviceReceive,
+      canShareGoogle: canShareConnection, beforeSave: beforeDeviceSave, afterReceive: afterDeviceReceive, verifiedHandoffEndpoint,
       changed() {
         const owns = devices.owns();
         if (owns && !activeHere) finalizing = false;

@@ -8,6 +8,18 @@ const HEX = /^[0-9a-f]{64}$/;
 const OID = /^[0-9a-f]{40}$/;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const record = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
+function verifiedHandoffUrl(value) {
+  if (typeof value !== 'string' || value.trim() !== value ||
+      !/^https:\/\/[^/\\?#@\s]+\/api\/handoff\/peer$/.test(value) || !URL.canParse(value))
+    throw fail(400, 'Invalid verified Handoff endpoint.');
+  return new URL(value).href;
+}
+
+function withHandoffUrl(device, handoffUrl) {
+  if (handoffUrl === undefined) return device;
+  const { handoffUrl: previous, ...endpoint } = device;
+  return handoffUrl === null ? endpoint : { ...endpoint, handoffUrl: verifiedHandoffUrl(handoffUrl) };
+}
 
 export function deviceEndpoint(input, verified = false) {
   if (!record(input) || !ID.test(input.id) || typeof input.id !== 'string')
@@ -63,7 +75,9 @@ function verify(config, branch, entry) {
       !Number.isSafeInteger(value.version) || !Number.isSafeInteger(value.epoch) ||
       value.version < value.epoch || value.epoch < 1 || typeof value.revision !== 'string' || !OID.test(value.revision) ||
       !Array.isArray(value.devices) || !directory(value.devices.map(device => deviceEndpoint(device, device.verified))) ||
-      !value.devices.every(device => device.verified === false || device.verified === true && HEX.test(device.instance)) ||
+      !value.devices.every(device => (device.verified === false && device.handoffUrl === undefined) ||
+        (device.verified === true && HEX.test(device.instance) &&
+          (device.handoffUrl === undefined || verifiedHandoffUrl(device.handoffUrl) === device.handoffUrl))) ||
       !(value.epoch === 1 ? value.from === null : value.from !== value.owner && value.devices.some(device => device.id === value.from)) ||
       !value.devices.some(device => device.id === value.owner && device.verified === true))
     throw Error('The shared device ownership record is invalid or belongs to another inbox.');
@@ -120,7 +134,8 @@ export const deviceRoutes = {
 // Only the settled owner may publish the next epoch. It fsyncs its own fence
 // first. Git's compare-and-swap is the publication point and a failed push can
 // never erase that fence. The next owner becomes active after receiving data.
-export function createDeviceMembership({ config, dataDir, boot, data, busy, canShareGoogle, beforeSave, afterReceive, changed }) {
+export function createDeviceMembership({ config, dataDir, boot, data, busy, canShareGoogle, beforeSave, afterReceive, changed,
+  verifiedHandoffEndpoint }) {
   const membership = config.deviceMembership;
   const { group, id } = membership;
   const file = statePath(dataDir);
@@ -134,6 +149,10 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
   const owns = () => !storageFailed && !state.fence && owner()?.id === id && owner().instance === state.instance &&
     state.installedEpoch === current().epoch;
   const moving = () => Boolean(state.request || state.fence || current()?.owner === id && !owns());
+  const localHandoffUrl = () => {
+    const url = verifiedHandoffEndpoint?.();
+    return url == null ? url : verifiedHandoffUrl(url);
+  };
 
   function persist(next) {
     try { writeState(file, next); }
@@ -157,7 +176,7 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
   function advertisedEndpoints() {
     const registered = current()?.devices ?? [];
     const members = registered.filter(device => device.verified)
-      .map(({ id, name, url }) => ({ id, name, url }));
+      .map(({ id, name, url, handoffUrl }) => ({ id, name, url, ...(handoffUrl ? { handoffUrl } : {}) }));
     const localVerified = registered.some(device => device.id === id && device.instance === state.instance);
     return {
       localId: id,
@@ -174,10 +193,11 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
       throw fail(400, 'Invalid device challenge.');
     if (!matches(mac(membership, 'probe-request', [config.dataBranch, challenge, expected]), authorization))
       throw fail(403, 'The device challenge could not be authenticated.');
-    if (expected && expected !== state.current?.oid && !owns() && !moving()) await refresh();
+    if (expected && expected !== state.current?.oid && !owns() && !moving()) await refresh({ publishHandoff: false });
+    const handoffUrl = localHandoffUrl();
     const reply = { id, instance: state.instance, head: state.current?.oid ?? null,
       ready: !storageFailed && !moving() && !owns() && data.dataSyncStatus().enabled,
-      shareGoogle: canShareGoogle() };
+      shareGoogle: canShareGoogle(), ...(handoffUrl !== undefined ? { handoffUrl } : {}) };
     return { ...reply, proof: mac(membership, 'probe', [config.dataBranch, challenge, reply]) };
   }
 
@@ -192,6 +212,7 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
     if (reply.id !== device.id || !HEX.test(reply.instance) || device.instance && reply.instance !== device.instance ||
         !matches(mac(membership, 'probe', [config.dataBranch, challenge, reply]), signature))
       throw fail(409, `Could not verify ${device.name} at its registered address.`);
+    if (reply.handoffUrl != null) reply.handoffUrl = verifiedHandoffUrl(reply.handoffUrl);
     return reply;
   }
 
@@ -222,9 +243,41 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
     await accept(snapshot);
   }
 
+  async function publishLocalHandoff() {
+    const local = current()?.devices.find(device => device.id === id && device.verified && device.instance === state.instance);
+    if (!local) return;
+    const url = localHandoffUrl();
+    if (url === undefined || url === (local.handoffUrl ?? null)) return;
+    const { version, devices } = current();
+    // The verified local instance signs its own update with the membership key.
+    await publish(state.current.oid, sign(membership, config.dataBranch, { ...current(), version: version + 1,
+      devices: devices.map(device => device === local ? withHandoffUrl(device, url) : device),
+    }));
+  }
+
+  function rebaseFence(remote) {
+    const next = verify(membership, config.dataBranch, remote.entry);
+    const previous = current();
+    const { fence } = state;
+    // A standby may publish a route while the source saves its transfer.
+    // Keep the fence and saved revision, and carry the newer routes forward.
+    const withoutRoutes = ({ version, devices, ...entry }) =>
+      JSON.stringify([entry, devices.map(({ handoffUrl, ...device }) => device)]);
+    if (next.version <= previous.version || withoutRoutes(next) !== withoutRoutes(previous))
+      throw Error('The pending ownership change conflicts with the shared device list.');
+    const transfer = fence.entry.value;
+    const devices = transfer.devices.map((device, index) => {
+      const { verified, handoffUrl } = next.devices[index];
+      return verified ? withHandoffUrl(device, handoffUrl ?? null) : device;
+    });
+    const entry = sign(membership, config.dataBranch, { ...transfer, version: next.version + 1, devices });
+    persist({ ...state, current: remote, fence: { base: remote.oid, entry } });
+  }
+
   async function advance() {
     const remote = await data.readDeviceLedger(ref);
-    if (state.fence && remote?.oid === state.fence.base) {
+    if (state.fence && remote && remote.entry.value?.epoch === current().epoch) {
+      if (remote.oid !== state.fence.base) rebaseFence(remote);
       await publish(state.fence.base, state.fence.entry);
       return;
     }
@@ -235,12 +288,12 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
     if (state.current) throw Error('The shared ownership record is missing.');
     if (!membership.initialize) return;
     const ownEndpoint = membership.initialize.find(device => device.id === id);
-    await probe({ ...ownEndpoint, instance: state.instance });
+    const ownProof = await probe({ ...ownEndpoint, instance: state.instance });
     const revision = await data.saveDeviceRevision();
     await publish('', sign(membership, config.dataBranch, {
       version: 1, epoch: 1, owner: id, from: null, revision,
       devices: membership.initialize.map(device => device.id === id
-        ? { ...device, verified: true, instance: state.instance } : device),
+        ? withHandoffUrl({ ...device, verified: true, instance: state.instance }, ownProof.handoffUrl) : device),
     }));
   }
 
@@ -261,7 +314,7 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
     const entry = sign(membership, config.dataBranch, {
       version: version + 1, epoch: context.epoch, owner: target.id, from, revision,
       devices: devices.map(device => device.id === target.id
-        ? { ...device, verified: true, instance: capabilities.instance } : device),
+        ? withHandoffUrl({ ...device, verified: true, instance: capabilities.instance }, capabilities.handoffUrl) : device),
     });
     const base = state.current.oid;
     persist({ ...state, request: null, fence: { base, entry } });
@@ -269,19 +322,13 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
     await publish(base, entry);
   }
 
-  function refresh() {
+  function refresh({ publishHandoff = true } = {}) {
     if (syncing || storageFailed) return syncing;
-    if (owns() && !state.request) return Promise.resolve();
     syncing = (async () => {
       try {
-        if (owns()) {
-          if (busy()) return;
-          // A registration whose response was lost may have updated the ref.
-          const remote = await data.readDeviceLedger(ref);
-          if (!remote) throw Error('The shared ownership record is missing.');
-          await accept(remote);
-          await move();
-        } else await advance();
+        await advance();
+        if (state.request && owns()) await move();
+        else if (publishHandoff && !moving()) await publishLocalHandoff();
         note = '';
       } catch (error) {
         // Full Git errors can include the private remote URL. Keep them out of the browser.
@@ -293,6 +340,11 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
       }
     })().finally(() => { syncing = null; });
     return syncing;
+  }
+
+  async function publishHandoffEndpoint() {
+    await syncing?.catch(() => {}); // Sample the verified route again after any in-flight membership operation.
+    await refresh();
   }
 
   function transfer(input) {
@@ -315,6 +367,7 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
       const remote = await data.readDeviceLedger(ref);
       if (!remote) throw Error('The shared ownership record is missing.');
       await accept(remote);
+      if (!owns()) throw fail(409, 'The inbox owner changed. Refresh the device list.');
       const { version, devices } = current();
       // The owner's address must remain reachable by standbys throughout an edit.
       if (endpoint.id === id) throw fail(409, 'Change this device’s address while another device owns the inbox.');
@@ -324,6 +377,7 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
       const reply = await probe({ ...endpoint, instance: previous?.instance }, remote.oid);
       if (reply.head !== remote.oid) throw fail(409, 'The device has yet to connect to the shared inbox repository.');
       endpoint.instance = reply.instance;
+      next[next.length - 1] = withHandoffUrl(endpoint, reply.handoffUrl === undefined ? previous?.handoffUrl : reply.handoffUrl);
       await publish(state.current.oid, sign(membership, config.dataBranch, { ...current(), version: version + 1, devices: next }));
     })().catch(error => {
       if (error.status) throw error;
@@ -335,7 +389,7 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
   }
 
   return {
-    status, advertisedEndpoints, owns, moving, owner, proof, transfer, register, refresh,
+    status, advertisedEndpoints, owns, moving, owner, proof, transfer, register, refresh, publishHandoffEndpoint,
     start() {
       persist(state);
       void refresh();
