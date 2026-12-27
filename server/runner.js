@@ -41,8 +41,11 @@ import * as stack from './stack.js';
 import { threadProvider } from './providers/index.js';
 import { planNow } from './plan.js';
 import { isOwnPin, pingLine } from './pings.js';
+import { odysseusTools } from './odysseus.js';
 
 let config;
+let browserCompanion;
+export const setBrowserCompanion = companion => { browserCompanion = companion; };
 const running = new Map(); // threadId -> { abort: AbortController, parts: [] }
 const waiting = []; // threadIds waiting for a free slot
 const heldPrompt = new Map(); // threadId -> the message a turn started again after a hold is really about
@@ -810,7 +813,7 @@ async function runTurn(threadId, prompt) {
   let sessionVault = '';
   const onEvent = (ev) => {
     if (ev.type === 'session') {
-      store.updateThread(threadId, { sessionId: ev.sessionId, sessionProvider: turnProvider, sessionWithVault: usingVault, sessionVault, codexWorkbenchTool: Boolean(ev.codexWorkbenchTool) });
+      store.updateThread(threadId, { sessionId: ev.sessionId, sessionProvider: turnProvider, sessionWithVault: usingVault, sessionVault, codexWorkbenchTool: Boolean(ev.codexWorkbenchTool), codexOdysseusTools: Boolean(ev.codexOdysseusTools) });
     } else if (ev.type === 'text-start') {
       run.parts.push({ type: 'text', text: '' });
       activity('Writing');
@@ -1036,6 +1039,8 @@ async function runTurn(threadId, prompt) {
     }
 
     const instructions = threadInstructions(store.getThread(threadId), usingVault);
+    const browser = !config.fake && !thread.filesItself && !stack.isPart(thread)
+      ? await odysseusTools(browserCompanion, threadId, { workDir, showFile }) : undefined;
     const base = {
       cwd: usingVault && brain.vaultWritable() ? brain.brainDir() : workDir,
       systemAppend: thread.filesItself ? `${instructions}\n\n${filingPolicy?.followUpSystem || FILING_SYSTEM}`
@@ -1096,6 +1101,7 @@ async function runTurn(threadId, prompt) {
         },
       }) } : undefined,
     };
+    if (browser) base.mcpServers = { ...base.mcpServers, odysseus: browser };
     // No session yet but a conversation already: start from its text.
     // So a thread can change between Claude and ChatGPT without losing what was said: a
     // session belongs to the AI that made it, and on the other one the turn starts from
@@ -1111,7 +1117,8 @@ async function runTurn(threadId, prompt) {
       // Codex fixes the tool list at thread/start. Replay the transcript once when
       // upgrading an existing session that now has access to the workbench tool.
       const needsWorkbench = p === 'codex' && base.secretsKey && base.artifactsShell && !thread.codexWorkbenchTool;
-      const resume = needsWorkbench ? undefined : sessionOf(p);
+      const browserChanged = p === 'codex' && Boolean(browser) !== Boolean(thread.codexOdysseusTools);
+      const resume = needsWorkbench || browserChanged ? undefined : sessionOf(p);
       const cold = !resume && store.readMessages(threadId).length > 1;
       let out = await runAgent({ ...base, provider: p, prompt: cold ? recap(threadId, ask) : ask, resume });
       if (resume && out.error && /no conversation found|session.*(not found|does not exist)/i.test(out.error)) {
