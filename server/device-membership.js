@@ -133,7 +133,7 @@ export const deviceRoutes = {
 };
 
 const browserActions = new Set(['status', 'open', 'read', 'observe', 'screenshot',
-  'move', 'click', 'scroll', 'type', 'press']);
+  'move', 'click', 'scroll', 'type', 'press', 'create_tab', 'list_tabs', 'close_tab']);
 const browserWindowMs = 60_000;
 
 // Only the settled owner may publish the next epoch. It fsyncs its own fence
@@ -211,7 +211,7 @@ export function createDeviceMembership({ config, dataDir, boot, data, busy, canS
       response = await fetch(peer.url + deviceRoutes.browser, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ packet, signature }), redirect: 'error',
-        signal: AbortSignal.timeout(command.action === 'status' ? 2000 : 35000),
+        signal: AbortSignal.timeout(command.action === 'status' ? 2000 : command.action === 'create_tab' ? 299_000 : 35000),
       });
     } catch {
       throw fail(503, `${peer.name} did not answer the browser command. Check the browser before retrying an input.`);
