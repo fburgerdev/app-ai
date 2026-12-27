@@ -28,7 +28,7 @@ import * as days from './days.js';
 import { initRepair, report } from './repair.js';
 import { createPruner } from './prune.js';
 import { buildPolicy, runAgent } from './agent.js';
-import { git as runGit, githubRepoFromRemote } from './git.js';
+import { git as runGit, displayRemote } from './git.js';
 import { initShip, isShipping, anyShipping, onMerged } from './ship.js';
 import { initPi } from './pi.js';
 import { initWorkFiles } from './workfiles.js';
@@ -83,7 +83,7 @@ const version = (() => {
   }
 })();
 const codeRemote = installedRemote(ROOT);
-const codeRepo = githubRepoFromRemote(codeRemote) || (codeRemote ? 'Custom Git remote' : '');
+const codeRepo = displayRemote(codeRemote);
 
 brain.initBrain(config);
 secrets.initSecrets(brain.vaultEnabled() ? config : { ...config, brainDir: '', secretsKey: '' });
@@ -752,7 +752,7 @@ function connections(req) {
       name: config.remote || topology.source === 'configured' ? config.localName : dedicatedHub ? 'Hub' : '',
       allowedHosts: config.allowedHosts || [],
     },
-    data: { ...data, repo: githubRepoFromRemote(repo) || (repo ? 'Custom Git remote' : '') },
+    data: { ...data, repo: displayRemote(repo) },
     app: { ...version, repo: codeRepo, update: updateStatus() },
   };
 }

@@ -2,6 +2,21 @@
 
 import { execFile } from 'node:child_process';
 
+export function displayRemote(remote) {
+  if (typeof remote !== 'string' || !remote) return '';
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(remote)) {
+    try {
+      const url = new URL(remote);
+      url.username = '';
+      url.password = '';
+      url.search = '';
+      url.hash = '';
+      return url.toString();
+    } catch { return 'Invalid Git remote'; }
+  }
+  return remote.replace(/^[^/@:\s]+:[^@\s]+@/, '');
+}
+
 export function githubRepoFromRemote(remote) {
   if (typeof remote !== 'string') return '';
   const url = URL.canParse(remote) ? new URL(remote) : null;
