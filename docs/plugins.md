@@ -26,7 +26,7 @@ Files are included by default up to 24 MB total. Uploads and the latest version 
 
 ## Companion apps
 
-Update the shared plugin library, enable **Companion apps**, then select **Add Video Kit** or **Add Code Kit**. Each entry has its own switch and keeps the familiar icon in the top bar. You can also add a GitHub repository by entering a name, local port and icon. The custom app needs a standalone Node `server.mjs` that uses `HOST` and `PORT`. Pick a free port on the laptop.
+Update the shared plugin library, enable **Companion apps**, then select an app to add. Each entry has its own switch. App-ai uses `public/icon.svg` from the companion's checkout in the top bar, with a default icon while the asset is unavailable. You can also add a GitHub repository by entering a name and a free local port. The custom app needs a standalone Node `server.mjs` that uses `HOST` and `PORT`.
 
 The repo, port, icon and switches follow app-ai-data. The actual apps run on the laptop in their own local checkouts and update from the default branch. The inbox can be handed to the hub while those apps stay open. Turning off an entry or the plugin stops the processes app-ai started. Code Kit's review data and Video Kit's existing working copies are reused.
 

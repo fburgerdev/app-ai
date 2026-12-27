@@ -218,6 +218,21 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'no-referrer');
   next();
 });
+// The inbox can be served by another device, but its launchers target this laptop.
+app.get('/api/companion-apps/local', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const entries = isLocal(req) ? await refreshCompanions() : [];
+  res.json({ entries: await Promise.all(entries.map(async entry => {
+    const icon = await runtime.icon(entry.id);
+    return icon ? { ...entry, iconUrl: `/api/companion-apps/local/${entry.id}/icon.svg?v=${icon.version}` } : entry;
+  })) });
+});
+app.get('/api/companion-apps/local/:id/icon.svg', async (req, res) => {
+  const icon = isLocal(req) && await runtime.icon(req.params.id);
+  if (!icon) return res.sendStatus(404);
+  res.set('Content-Security-Policy', "sandbox; default-src 'none'");
+  res.type('image/svg+xml').sendFile(icon.file, { dotfiles: 'allow', cacheControl: false });
+});
 if (linkBoot.membership) {
   // Keep the peer request's authentication and body intact across a standby.
   app.post(PEER_ROUTE, (req, res, next) => {
@@ -580,9 +595,6 @@ function refreshCompanions() {
   })().finally(() => { refreshingCompanions = null; });
   return refreshingCompanions;
 }
-app.get('/api/companion-apps/local', async (req, res) => {
-  res.json({ entries: isLocal(req) ? await refreshCompanions() : [] });
-});
 function localVideo(req, res, next) {
   if (dedicatedHub || !isLocal(req)) return res.status(403).json({ error: 'Open Video Kit on the laptop.' });
   if (!runtime.list().some(videoApp)) return res.status(404).json({ error: 'Video Kit is off.' });

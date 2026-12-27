@@ -212,6 +212,7 @@ kbd {
 .top-btn:hover, .top-btn.is-on { background: var(--panel); color: var(--text); }
 .top-btn.is-on { border-color: var(--line); }
 .top-btn svg, .window-close svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.top-btn img.companion-icon { width: 20px; height: 20px; flex: none; }
 .top-inbox { color: var(--text); border-color: var(--line); }
 .top-count {
   min-width: 20px; padding: 2px 6px; border-radius: 999px;
