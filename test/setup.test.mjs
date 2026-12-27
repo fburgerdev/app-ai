@@ -40,18 +40,81 @@ test('checkout setup isolates inboxes and reports the active code and data repos
   assert.equal(setup(personal, 'fburgerdev/app-ai-data').status, 0);
   const out = setup(team, 'https://github.com/theoater/data.git', '--port', String(port), '--provider', 'chatgpt');
   assert.equal(out.status, 0, out.stderr);
-  const { dataDir } = read(pointer(team));
-  const personalData = read(pointer(personal)).dataDir;
+  const dataDir = path.join(team, '.app-data');
+  const personalData = path.join(personal, '.app-data');
   assert.notEqual(dataDir, personalData);
+  assert.equal(fs.existsSync(pointer(team)), false);
+  assert.equal(fs.existsSync(pointer(personal)), false);
   assert.equal(read(path.join(personalData, 'config.json')).dataRepo, 'https://github.com/fburgerdev/app-ai-data.git');
   const config = path.join(dataDir, 'config.json');
   assert.deepEqual(read(config), { dataRepo: 'https://github.com/theoater/data.git', port, defaultChatProvider: 'codex' });
   git(team, 'check-ignore', '.app-ai-instance.json');
+  git(team, 'check-ignore', '.app-data/config.json');
   assert.equal(setup(team).status, 0);
-  assert.equal(read(pointer(team)).dataDir, dataDir);
   assert.equal(read(config).defaultChatProvider, 'codex');
   assert.equal(setup(team, 'different/data').status, 1);
   assert.equal(read(config).dataRepo, 'https://github.com/theoater/data.git');
+
+  const legacy = checkout('legacy');
+  const oldData = path.join(tmp, 'old-app-data');
+  fs.mkdirSync(oldData);
+  fs.writeFileSync(pointer(legacy), JSON.stringify({ dataDir: oldData }));
+  const oldConfig = { dataRepo: 'https://github.com/legacy/data.git', port };
+  fs.writeFileSync(path.join(oldData, 'config.json'), JSON.stringify(oldConfig));
+  fs.writeFileSync(path.join(oldData, 'state.json'), '{"effort":"low"}');
+  assert.equal(setup(legacy).status, 0);
+  assert.equal(read(pointer(legacy)).dataDir, oldData);
+  git(oldData, 'init', '--quiet');
+  git(oldData, 'add', 'state.json');
+  git(oldData, '-c', 'user.name=Setup Test', '-c', 'user.email=test@localhost', 'commit', '--quiet', '-m', 'Local data');
+  const worktree = path.join(oldData, 'local-worktree');
+  git(oldData, 'worktree', 'add', '--quiet', '-b', 'local-work', worktree);
+  const unsaved = path.join(worktree, 'unsaved.txt');
+  fs.writeFileSync(unsaved, 'Only on this device');
+  fs.symlinkSync(worktree, path.join(oldData, 'shared-work'), 'junction');
+
+  const busy = http.createServer();
+  await new Promise(resolve => busy.listen(port, '127.0.0.1', resolve));
+  try {
+    const refused = setup(legacy, '--migrate-data');
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /Stop the instance/);
+  } finally { await new Promise(resolve => busy.close(resolve)); }
+  const migrated = setup(legacy, '--migrate-data');
+  assert.equal(migrated.status, 0, migrated.stderr);
+  const migratedDir = path.join(legacy, '.app-data');
+  assert.equal(fs.existsSync(pointer(legacy)), false);
+  assert.deepEqual(read(path.join(migratedDir, 'config.json')), oldConfig);
+  assert.deepEqual(read(path.join(migratedDir, 'state.json')), read(path.join(oldData, 'state.json')));
+  const gitDir = dir => execFileSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: dir, env, encoding: 'utf8' }).trim();
+  assert.equal(path.normalize(gitDir(worktree)), path.join(oldData, '.git', 'worktrees', 'local-worktree'));
+  assert.equal(path.normalize(gitDir(path.join(migratedDir, 'local-worktree'))),
+    path.join(migratedDir, '.git', 'worktrees', 'local-worktree'));
+  fs.writeFileSync(unsaved, 'Changed in the backup after migration');
+  assert.equal(fs.readFileSync(path.join(migratedDir, 'shared-work', 'unsaved.txt'), 'utf8'), 'Only on this device');
+  assert.equal(setup(legacy).status, 0);
+
+  const collision = checkout('collision');
+  fs.writeFileSync(pointer(collision), JSON.stringify({ dataDir: oldData }));
+  fs.mkdirSync(path.join(collision, '.app-data'));
+  const conflict = setup(collision, '--migrate-data');
+  assert.equal(conflict.status, 1);
+  assert.match(conflict.stderr, /already exists/);
+  assert.equal(read(pointer(collision)).dataDir, oldData);
+
+  const platform = checkout('platform');
+  const dataPath = (cwd, expression, extraEnv = {}) => execFileSync(process.execPath, ['--input-type=module', '-e',
+    'import { DATA_DIR, platformDataDir } from "./server/config.js"; console.log(' + expression + ');'],
+  { cwd, env: { ...env, ...extraEnv }, encoding: 'utf8' }).trim();
+  const platformData = dataPath(platform, 'platformDataDir()');
+  assert.equal(dataPath(platform, 'DATA_DIR'), platformData);
+  fs.mkdirSync(platformData, { recursive: true });
+  fs.writeFileSync(path.join(platformData, 'config.json'), JSON.stringify(oldConfig));
+  const platformMigration = setup(platform, '--migrate-data');
+  assert.equal(platformMigration.status, 0, platformMigration.stderr);
+  assert.equal(dataPath(platform, 'DATA_DIR'), path.join(platform, '.app-data'));
+  assert.equal(dataPath(platform, 'DATA_DIR', { APP_AI_DATA: oldData }), oldData);
+  assert.deepEqual(read(path.join(platformData, 'config.json')), oldConfig);
 
   const remote = path.join(tmp, 'data.git');
   git(tmp, 'init', '--quiet', '--bare', '-b', 'main', remote);

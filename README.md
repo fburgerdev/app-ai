@@ -114,7 +114,9 @@ npm start
 
 The selected repo holds the app's inbox and state. A fresh instance restores any state already on the data repository's `main` branch at startup.
 
-For a second independent inbox on the same device, use a separate code checkout, a separate data repository, and a different port, for example `npm run setup -- theoater/data --port 4318`. Setup creates a local data directory for each checkout and `npm start` remembers it. The two repository names appear in **Settings → System → Repositories**. Install and pair the [Handoff plugin](docs/plugins.md#handoff) to pass threads between the inboxes.
+For a second independent inbox on the same device, use a separate code checkout, a separate data repository, and a different port, for example `npm run setup -- theoater/data --port 4318`. Setup creates `.app-data/` inside each new checkout. The code repository ignores this folder. The two repository names appear in **Settings → System → Repositories**. Install and pair the [Handoff plugin](docs/plugins.md#handoff) to pass threads between the inboxes.
+
+Existing installations keep their current data directory. To move one, stop the app and its autostart service, run `npm run setup -- --migrate-data` from its code checkout, then restart it. The command copies the local profile, including unpublished data, and keeps the original folder as a backup. Keep the checkout when you need its local data, and avoid Git cleanup commands that remove ignored files. Installations that set `APP_AI_DATA` keep using the directory set by that override.
 
 ### With your own vault
 

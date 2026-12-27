@@ -14,7 +14,7 @@ Move the entire plugin directory and keep the `id` in its `plugin.json`. Update 
 
 Update app-ai on both sides, then use **Settings → Plugins → Update** on the shared library. Installed libraries are pinned to an exact revision, so updating app-ai alone leaves the old Handoff form installed. Turn on **Handoff** and enter just the inbox name under **Settings → Plugins → Handoff**. app-ai supplies the address.
 
-For two standalone inboxes on the same computer, give each its own `APP_AI_DATA` folder and `APP_AI_PORT`. app-ai uses their loopback addresses when no Tailscale route is verified. Independent inboxes use separate app data repositories if sync is enabled.
+For two standalone inboxes on the same computer, use separate checkouts and ports as described in [Set up a new instance](../README.md#set-up-a-new-instance). app-ai uses their loopback addresses when no Tailscale route is verified.
 
 Across computers, open app-ai over localhost on each device and use **Settings → Connections → Tailscale for Handoff** to enable or verify its private route. The setup also works on a standby. If Tailscale needs authorization, run the command shown on that device and choose **Verify**. The verified route grants access only to the peer endpoint and needs no **Allowed hosts** entry. Follow the [per-device setup steps](laptop.md#tailscale-for-handoff).
 

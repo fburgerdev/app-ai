@@ -355,7 +355,7 @@ The prompts are in `prompts/`. They point at the vault's rules rather than repea
 
 ## Where things are, and how the state is saved
 
-App data is in its own folder, outside the vault (`APP_AI_DATA` sets another):
+New checkouts configured with `npm run setup` store app data in the Git-ignored `.app-data/` directory. Older checkouts keep their saved location. If the checkout has no data directory or saved location, app-ai uses the platform folder below. `APP_AI_DATA` overrides all of these.
 
 | | |
 |---|---|

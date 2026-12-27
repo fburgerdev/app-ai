@@ -4,6 +4,8 @@
 // reset to GitHub every minute by Brain Sync, and thread state changes far too often to
 // belong in the brain's git history.
 //
+// Setup puts each new instance in .app-data inside its checkout.
+// Installations without checkout setup use the platform folder:
 //   Windows   %LOCALAPPDATA%\app-ai
 //   macOS     ~/Library/Application Support/app-ai
 //   Linux     ~/.local/share/app-ai
@@ -31,12 +33,13 @@ export function platformDataDir() {
 }
 
 export const INSTANCE_FILE = fileURLToPath(new URL('../.app-ai-instance.json', import.meta.url));
+export const CHECKOUT_DATA_DIR = fileURLToPath(new URL('../.app-data', import.meta.url));
 
 export function checkoutDataDir() {
   let contents;
   try { contents = fs.readFileSync(INSTANCE_FILE, 'utf8'); }
   catch (error) {
-    if (error.code === 'ENOENT') return '';
+    if (error.code === 'ENOENT') return fs.existsSync(CHECKOUT_DATA_DIR) ? CHECKOUT_DATA_DIR : '';
     throw error;
   }
   let dataDir;
