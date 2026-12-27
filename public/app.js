@@ -3723,16 +3723,41 @@ function handoverConnections(initial) {
   const state = h('span', { class: 'conn-state' });
   const note = connNote('');
   const selected = h('select', { 'aria-label': 'Handover candidate', onchange: () => change('PUT', { url: selected.value }) });
+  const edit = h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => {
+    const device = view.candidates.find(candidate => candidate.url === view.selected);
+    if (!device) return;
+    editing = device.url;
+    name.value = device.name;
+    address.value = device.url;
+    draw();
+    address.focus();
+  } }, 'Edit device');
   const remove = h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => change('DELETE', { url: selected.value }) }, 'Remove');
-  const picker = h('div', { class: 'handover-fields' }, h('label', {}, 'Handover candidate', selected), remove);
+  const check = h('button', { type: 'button', class: 'btn btn-quiet', onclick: checkConnections }, 'Check connections');
+  const picker = h('div', { class: 'handover-fields' }, h('label', {}, 'Handover candidate', selected), edit, remove, check);
   const name = h('input', { required: true, maxlength: 80, autocomplete: 'off', placeholder: 'Workshop' });
-  const address = h('input', { type: 'url', required: true, spellcheck: false, autocomplete: 'off', placeholder: 'http://127.0.0.1:4318' });
+  const address = h('input', { type: 'url', required: true, spellcheck: false, autocomplete: 'off', placeholder: 'https://hub.example.ts.net' });
   const add = h('button', { type: 'submit', class: 'btn' }, 'Add device');
+  const cancel = h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => {
+    clearForm();
+    draw();
+    edit.focus();
+  } }, 'Cancel edit');
   const form = h('form', { class: 'handover-fields', onsubmit: event => {
     event.preventDefault();
-    void change('POST', { name: name.value, url: address.value });
-  } }, h('label', {}, 'Device name', name), h('label', {}, 'Private address', address), add);
+    void change(editing ? 'PATCH' : 'POST', { name: name.value, url: address.value, previousUrl: editing });
+  } }, h('label', {}, 'Device name', name), h('label', {}, 'Private or Tailscale address', address), add, cancel);
   let view = initial;
+  let editing = '';
+  let saving = false;
+  let checking = false;
+  let checkId = 0;
+  let connections = new Map();
+  function clearForm() {
+    editing = '';
+    name.value = '';
+    address.value = '';
+  }
   function draw() {
     state.textContent = view.inProgress ? 'moving inbox' : view.active === 'remote' && view.role === 'controller' ? 'handed over' : view.enabled ? 'on' : 'off';
     state.classList.toggle('is-on', view.enabled);
@@ -3740,27 +3765,55 @@ function handoverConnections(initial) {
       : !view.enabled ? 'Enable Device handover under Plugins to transfer the inbox.'
       : 'Use the inbox status menu to hand over to the selected device.');
     picker.hidden = !view.candidates.length;
-    selected.replaceChildren(...view.candidates.map(device => h('option', { value: device.url }, `${device.name} (${device.url})`)));
+    selected.replaceChildren(...view.candidates.map(device => {
+      const reachable = connections.get(device.url) ?? (device.url === view.selected ? view.online : null);
+      const status = reachable == null ? '' : reachable ? ' · Reachable' : ' · Unreachable';
+      return h('option', { value: device.url }, `${device.name} (${device.url})${status}`);
+    }));
     selected.value = view.selected;
-    selected.disabled = Boolean(view.reason);
+    const locked = Boolean(view.reason) || saving;
+    selected.disabled = edit.disabled = remove.disabled = locked || Boolean(editing);
     remove.hidden = !view.candidates.some(device => device.url === view.selected && !device.configured);
-    remove.disabled = Boolean(view.reason);
+    check.disabled = checking;
+    check.textContent = checking ? 'Checking…' : 'Check connections';
     form.hidden = Boolean(view.reason);
-    name.disabled = address.disabled = add.disabled = Boolean(view.reason);
+    name.disabled = address.disabled = add.disabled = cancel.disabled = locked;
+    add.textContent = editing ? 'Save device' : 'Add device';
+    cancel.hidden = !editing;
+  }
+  async function checkConnections() {
+    if (!view.candidates.length) return;
+    const id = ++checkId;
+    checking = true;
+    draw();
+    try {
+      const results = await api('GET', route + '/connections');
+      if (id === checkId) connections = new Map(results.map(result => [result.url, result.reachable]));
+    } catch (error) {
+      if (id === checkId && !bad.textContent) bad.textContent = error.message;
+    } finally {
+      if (id === checkId) { checking = false; draw(); }
+    }
   }
   async function change(method, body) {
-    selected.disabled = remove.disabled = name.disabled = address.disabled = add.disabled = true;
+    if (saving) return;
+    saving = true;
+    draw();
     bad.textContent = '';
     try {
       view = await api(method, route, body);
-      if (method === 'POST') { name.value = ''; address.value = ''; }
+      if (method === 'POST' || method === 'PATCH') {
+        clearForm();
+        void checkConnections();
+      }
       void checkStatus();
     } catch (error) {
       bad.textContent = error.message;
       view = await api('GET', route).catch(() => view);
-    } finally { draw(); }
+    } finally { saving = false; draw(); }
   }
   draw();
+  void checkConnections();
   return h('section', { class: 'conn-block' }, h('h3', { class: 'conn-title' }, 'Device handover', state),
     note, picker, form, bad);
 }

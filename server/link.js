@@ -58,6 +58,7 @@ let leaseAt = 0;
 let hubActive = false;
 let hubEpoch = 0;
 let configuredTopology;
+let configuredAddress;
 let candidates = [];
 let selectedPeer = '';
 const durable = () => config?.hubHandover === true;
@@ -83,9 +84,10 @@ export const isRemote = () => active === 'remote';
 
 // Where the choice is kept on this computer.
 const CHOICE_FILE = () => path.join(DATA_DIR, 'link.json');
-function remember(devices = candidates, selected = selectedPeer) {
+function remember(devices = candidates, selected = selectedPeer, address = configuredAddress) {
   const file = CHOICE_FILE();
   const record = { choice, handedOverAt, candidates: devices, selectedPeer: selected };
+  if (address) record.configuredAddress = address;
   if (choice === 'remote' || handedOverAt) record.ownerPeer = config.remote;
   fs.writeFileSync(file + '.tmp', JSON.stringify(record) + '\n', { flush: true });
   fs.renameSync(file + '.tmp', file);
@@ -109,14 +111,19 @@ export function readBootState(topology) {
   const devices = saved.map(handoverCandidate);
   if (new Set(devices.map(device => device.url)).size !== devices.length)
     throw Error('Duplicate Device handover addresses in link.json.');
-  const effective = candidateTopology(topology, devices, selected);
+  // An explicit change to the original config address supersedes the local edit.
+  const savedAddress = record?.configuredAddress;
+  const address = topology.peerUrl && savedAddress?.originalUrl === topology.peerUrl
+    ? { ...handoverCandidate(savedAddress), originalUrl: topology.peerUrl } : undefined;
+  const base = address ? { ...topology, peerUrl: address.url, peerName: address.name } : topology;
+  const effective = candidateTopology(base, devices, selected);
   const state = handoverBootState(effective, record);
   if (record.ownerPeer !== undefined && record.ownerPeer !== effective.peerUrl)
     throw Error('The handover owner address has changed. Restore the original address in order to take back the inbox.');
   const { hubEpoch = 0 } = record;
   if (!Number.isSafeInteger(hubEpoch) || hubEpoch < 0 || hubEpoch && topology.role !== 'receiver')
     throw Error('Invalid link.json receiver transfer sequence.');
-  return { ...state, hubEpoch, topology: effective, configuredTopology: topology, devices, selected };
+  return { ...state, hubEpoch, topology: effective, configuredTopology: base, address, devices, selected };
 }
 function setChoice(next) {
   if (choice === next) return;
@@ -191,17 +198,30 @@ export function changeCandidate(action, input) {
   if (view.reason) fail(409, view.reason);
   let devices = candidates;
   let selected = selectedPeer;
-  if (action === 'add') {
-    let device;
-    try { device = handoverCandidate(input ?? {}); }
+  let base = configuredTopology;
+  let address = configuredAddress;
+  if (action === 'add' || action === 'edit') {
+    const previous = action === 'edit' ? view.candidates.find(peer => peer.url === input?.previousUrl) : undefined;
+    if (action === 'edit' && !previous) fail(404, 'That device is no longer registered.');
+    let updated;
+    try { updated = handoverCandidate(input ?? {}); }
     catch (error) { fail(400, error.message); }
-    const url = new URL(device.url);
+    const url = new URL(updated.url);
     if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) &&
         Number(url.port || (url.protocol === 'https:' ? 443 : 80)) === config.port)
       fail(400, 'Enter the address of another app-ai installation.');
-    if (view.candidates.some(peer => peer.url === device.url)) fail(409, 'That device address is already registered.');
-    devices = [...devices, device];
-    if (!view.selected) selected = device.url;
+    if (view.candidates.some(peer => peer !== previous && peer.url === updated.url))
+      fail(409, 'That device address is already registered.');
+    if (!previous) {
+      devices = [...devices, updated];
+      if (!view.selected) selected = updated.url;
+    } else if (previous.configured) {
+      address = { ...updated, originalUrl: configuredAddress?.originalUrl ?? previous.url };
+      base = { ...base, peerUrl: updated.url, peerName: updated.name };
+    } else {
+      devices = devices.map(peer => peer === previous ? updated : peer);
+      if (selected === previous.url) selected = updated.url;
+    }
   } else {
     const device = view.candidates.find(peer => peer.url === input?.url);
     if (!device) fail(404, 'That device is no longer registered.');
@@ -212,12 +232,16 @@ export function changeCandidate(action, input) {
       if (device.url === selected) selected = configuredTopology.peerUrl ? '' : devices[0]?.url ?? '';
     }
   }
-  const topology = candidateTopology(configuredTopology, devices, selected);
-  remember(devices, selected);
+  const topology = candidateTopology(base, devices, selected);
+  remember(devices, selected, address);
   candidates = devices;
   selectedPeer = selected;
-  if (config.remote !== topology.peerUrl) {
+  configuredTopology = base;
+  configuredAddress = address;
+  const changedAddress = config.remote !== topology.peerUrl;
+  if (changedAddress || config.remoteName !== topology.peerName)
     Object.assign(config, handoverProtocolConfig(topology), { handoverTopology: topology });
+  if (changedAddress) {
     online = false;
     checkedAt = 0;
     misses = 0;
@@ -244,6 +268,17 @@ async function remoteCall(method, route, { timeout = 5000, peer = config.handove
   return data;
 }
 
+async function probePeer(peer) {
+  try { return (await remoteCall('GET', '/api/health', { timeout: 4000, peer })).ok === true; }
+  catch { return false; }
+}
+
+export async function checkCandidateConnections() {
+  return Promise.all(candidateStatus().candidates.map(async ({ name, url }) => ({
+    url, reachable: await probePeer({ peerName: name, peerUrl: url }),
+  })));
+}
+
 export async function remoteRepos() {
   const result = await remoteCall('GET', '/api/sync/hub/repos').catch(() => null);
   if (!Array.isArray(result?.repos)) throw new Error('Could not get the repo list from the hub. Check that it is reachable and up to date.');
@@ -263,14 +298,10 @@ export async function remoteCompanionApps() {
 
 async function ping() {
   const peer = config.handoverTopology;
-  const probe = async () => {
-    try { return Boolean((await remoteCall('GET', '/api/health', { timeout: 4000, peer })).ok); }
-    catch { return false; }
-  };
-  let ok = await probe();
+  let ok = await probePeer(peer);
   if (!ok && peer === config.handoverTopology && durable() && online) {
     await new Promise(resolve => setTimeout(resolve, 750));
-    ok = await probe();
+    ok = await probePeer(peer);
   }
   if (peer !== config.handoverTopology) return false;
   online = ok;
@@ -452,6 +483,7 @@ export async function choose(next, expectedPeer) {
 export async function initLink(cfg, { busy, boot, authorize }) {
   config = cfg;
   configuredTopology = boot.configuredTopology;
+  configuredAddress = boot.address;
   candidates = boot.devices;
   selectedPeer = boot.selected;
   isBusy = busy;
