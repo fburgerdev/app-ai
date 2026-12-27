@@ -59,6 +59,7 @@ let hubActive = false;
 let hubEpoch = 0;
 let configuredTopology;
 let configuredAddress;
+let removedConfiguredUrl;
 let candidates = [];
 let selectedPeer = '';
 const durable = () => config?.hubHandover === true;
@@ -84,13 +85,17 @@ export const isRemote = () => active === 'remote';
 
 // Where the choice is kept on this computer.
 const CHOICE_FILE = () => path.join(DATA_DIR, 'link.json');
-function remember(devices = candidates, selected = selectedPeer, address = configuredAddress) {
+function remember(devices = candidates, selected = selectedPeer, address = configuredAddress, removed = removedConfiguredUrl) {
   const file = CHOICE_FILE();
   const record = { choice, handedOverAt, candidates: devices, selectedPeer: selected };
   if (address) record.configuredAddress = address;
+  if (removed) record.removedConfiguredUrl = removed;
   if (choice === 'remote' || handedOverAt) record.ownerPeer = config.remote;
   fs.writeFileSync(file + '.tmp', JSON.stringify(record) + '\n', { flush: true });
   fs.renameSync(file + '.tmp', file);
+}
+function withoutConfiguredPeer(topology) {
+  return { ...topology, role: null, source: null, durable: false, peerUrl: '' };
 }
 function candidateTopology(base, devices, selected) {
   if (selected === '') return base;
@@ -111,11 +116,13 @@ export function readBootState(topology) {
   const devices = saved.map(handoverCandidate);
   if (new Set(devices.map(device => device.url)).size !== devices.length)
     throw Error('Duplicate Device handover addresses in link.json.');
-  // An explicit change to the original config address supersedes the local edit.
+  // An explicit change to the original config address supersedes the local edit or removal.
   const savedAddress = record?.configuredAddress;
   const address = topology.peerUrl && savedAddress?.originalUrl === topology.peerUrl
     ? { ...handoverCandidate(savedAddress), originalUrl: topology.peerUrl } : undefined;
-  const base = address ? { ...topology, peerUrl: address.url, peerName: address.name } : topology;
+  const removed = topology.peerUrl && record?.removedConfiguredUrl === topology.peerUrl ? topology.peerUrl : undefined;
+  const base = removed ? withoutConfiguredPeer(topology)
+    : address ? { ...topology, peerUrl: address.url, peerName: address.name } : topology;
   const effective = candidateTopology(base, devices, selected);
   const state = handoverBootState(effective, record);
   if (record.ownerPeer !== undefined && record.ownerPeer !== effective.peerUrl)
@@ -123,7 +130,7 @@ export function readBootState(topology) {
   const { hubEpoch = 0 } = record;
   if (!Number.isSafeInteger(hubEpoch) || hubEpoch < 0 || hubEpoch && topology.role !== 'receiver')
     throw Error('Invalid link.json receiver transfer sequence.');
-  return { ...state, hubEpoch, topology: effective, configuredTopology: base, address, devices, selected };
+  return { ...state, hubEpoch, topology: effective, configuredTopology: base, address: removed ? undefined : address, removed, devices, selected };
 }
 function setChoice(next) {
   if (choice === next) return;
@@ -183,13 +190,16 @@ export function candidateStatus() {
     : role === 'controller' && !configuredTopology.durable ? 'Upgrade the existing pair to durable handover to add devices.'
     : '';
   const available = installed || Boolean(status.role);
-  const reason = setupReason || (status.active === 'remote' || status.inProgress
-    ? 'You can add devices now. Take back the inbox before selecting, editing or removing one.' : '');
+  const canAdd = available && !setupReason;
+  const busy = status.active === 'remote' || status.inProgress;
+  const reason = setupReason || (busy ? 'Take back the inbox before selecting or editing a device.' : '');
+  const listed = [...(peerUrl ? [{ name: peerName, url: peerUrl, configured: true }] : []),
+    ...candidates.filter(device => device.url !== peerUrl)];
   return {
-    ...status, available, reason, canAdd: available && !setupReason,
+    ...status, available, reason, canAdd,
+    removable: canAdd ? listed.filter(device => !busy || device.url !== config.remote).map(device => device.url) : [],
     enabled: legacyEnabled || preference === true && installed,
-    candidates: [...(peerUrl ? [{ name: peerName, url: peerUrl, configured: true }] : []),
-      ...candidates.filter(device => device.url !== peerUrl)],
+    candidates: listed,
     selected: config.remote,
   };
 }
@@ -198,11 +208,14 @@ export function changeCandidate(action, input) {
   const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
   const view = candidateStatus();
   if (!view.available) fail(409, 'Install Device handover to register devices.');
-  if (action === 'add' ? !view.canAdd : view.reason) fail(409, view.reason);
+  if (action === 'add' || action === 'remove') {
+    if (!view.canAdd) fail(409, view.reason);
+  } else if (view.reason) fail(409, view.reason);
   let devices = candidates;
   let selected = selectedPeer;
   let base = configuredTopology;
   let address = configuredAddress;
+  let removed = removedConfiguredUrl;
   if (action === 'add' || action === 'edit') {
     const previous = action === 'edit' ? view.candidates.find(peer => peer.url === input?.previousUrl) : undefined;
     if (action === 'edit' && !previous) fail(404, 'That device is no longer registered.');
@@ -215,6 +228,9 @@ export function changeCandidate(action, input) {
       fail(400, 'Enter the address of another app-ai installation.');
     if (view.candidates.some(peer => peer !== previous && peer.url === updated.url))
       fail(409, 'That device address is already registered.');
+    const nameKey = name => name.trim().normalize('NFC').toLowerCase();
+    if (view.candidates.some(peer => peer !== previous && nameKey(peer.name) === nameKey(updated.name)))
+      fail(409, 'That device name is already registered.');
     if (!previous) {
       devices = [...devices, updated];
       if (!view.selected) selected = updated.url;
@@ -230,17 +246,23 @@ export function changeCandidate(action, input) {
     if (!device) fail(404, 'That device is no longer registered.');
     if (action === 'select') selected = device.configured ? '' : device.url;
     else {
-      if (device.configured) fail(409, 'This device is set in config.json.');
-      devices = devices.filter(peer => peer !== device);
-      if (device.url === selected) selected = configuredTopology.peerUrl ? '' : devices[0]?.url ?? '';
+      if (!view.removable.includes(device.url)) fail(409, 'Take back the inbox before removing the device in use.');
+      if (device.configured) {
+        removed = address?.originalUrl ?? device.url;
+        address = undefined;
+        base = withoutConfiguredPeer(base);
+      }
+      devices = devices.filter(peer => peer.url !== device.url);
+      if (device.url === view.selected) selected = base.peerUrl ? '' : devices[0]?.url ?? '';
     }
   }
   const topology = candidateTopology(base, devices, selected);
-  remember(devices, selected, address);
+  remember(devices, selected, address, removed);
   candidates = devices;
   selectedPeer = selected;
   configuredTopology = base;
   configuredAddress = address;
+  removedConfiguredUrl = removed;
   const changedAddress = config.remote !== topology.peerUrl;
   if (changedAddress || config.remoteName !== topology.peerName)
     Object.assign(config, handoverProtocolConfig(topology), { handoverTopology: topology });
@@ -487,6 +509,7 @@ export async function initLink(cfg, { busy, boot, authorize }) {
   config = cfg;
   configuredTopology = boot.configuredTopology;
   configuredAddress = boot.address;
+  removedConfiguredUrl = boot.removed;
   candidates = boot.devices;
   selectedPeer = boot.selected;
   isBusy = busy;

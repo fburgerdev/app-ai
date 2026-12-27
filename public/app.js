@@ -3806,6 +3806,8 @@ function handoverConnections(initial) {
   const remove = h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => change('DELETE', { url: selected.value }) }, 'Remove');
   const check = h('button', { type: 'button', class: 'btn btn-quiet', onclick: checkConnections }, 'Check connections');
   const picker = h('div', { class: 'handover-fields' }, h('label', {}, 'Handover candidate', selected), edit, remove, check);
+  const unused = h('div', { class: 'allowed-host-list' });
+  const manageUnused = h('details', {}, h('summary', {}, 'Remove unused devices'), unused);
   const name = h('input', { required: true, maxlength: 80, autocomplete: 'off', placeholder: 'Workshop' });
   const address = h('input', { type: 'url', required: true, spellcheck: false, autocomplete: 'off', placeholder: 'https://hub.example.ts.net' });
   const add = h('button', { type: 'submit', class: 'btn' }, 'Add device');
@@ -3845,7 +3847,14 @@ function handoverConnections(initial) {
     selected.value = view.selected;
     selected.disabled = saving || Boolean(editing);
     edit.disabled = remove.disabled = selected.disabled || Boolean(view.reason);
-    remove.hidden = !view.candidates.some(device => device.url === view.selected && !device.configured);
+    const removable = view.removable ?? view.candidates.filter(device => !device.configured && !view.reason).map(device => device.url);
+    remove.hidden = !removable.includes(view.selected);
+    const unusedDevices = view.reason ? view.candidates.filter(device => removable.includes(device.url)) : [];
+    manageUnused.hidden = !unusedDevices.length;
+    unused.replaceChildren(...unusedDevices.map(device => h('div', { class: 'allowed-host-row' },
+      h('span', {}, `${device.name} (${device.url})`),
+      h('button', { type: 'button', class: 'btn btn-quiet', disabled: saving,
+        'aria-label': `Remove ${device.name}`, onclick: () => change('DELETE', { url: device.url }) }, 'Remove'))));
     check.disabled = checking;
     check.textContent = checking ? 'Checking…' : 'Check connections';
     const canAdd = view.canAdd ?? !view.reason;
@@ -3890,7 +3899,7 @@ function handoverConnections(initial) {
   draw();
   void checkConnections();
   return h('section', { class: 'conn-block' }, h('h3', { class: 'conn-title' }, 'Device handover', state),
-    note, picker, form, bad);
+    note, picker, manageUnused, form, bad);
 }
 
 // Secrets (Florian, 01-12-2026): an API key or a code goes in here, never into a thread.
