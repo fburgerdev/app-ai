@@ -4539,6 +4539,8 @@ const coveringScreen = () => document.querySelector('.sleep[aria-modal="true"]:n
 // Show which device owns the inbox, whether this device can suspend, and handover controls.
 
 let statusNow = null;
+let handoverDestination = '';
+let requestingHandover = false;
 let fetchingPeerRepos = false;
 let fetchPeerReposNote = '';
 
@@ -4563,6 +4565,41 @@ async function fetchPeerRepos() {
 const PEER_DEVICE_ICON = '<svg class="peer-device-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="6" rx="1.5"/><rect x="3.5" y="14" width="17" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01M10 7h4M10 17h4"/></svg>';
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const quoted = (list, n = 2) => list.slice(0, n).map((t) => `“${clip(t.title, 30)}”`).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '');
+
+function memberHandoverActions(link) {
+  const destinations = link.destinations ?? [];
+  let destination = destinations.find(device => device.id === handoverDestination)
+    ?? destinations.find(device => device.id === link.localId)
+    ?? destinations[0];
+  if (!destination) return [];
+  const disabled = link.online === false || requestingHandover;
+  const label = () => `Handover to ${destination.name}`;
+  const button = h('button', { type: 'button', class: 'btn status-btn', disabled,
+    title: link.online === false ? 'The inbox owner is unreachable.' : 'Move the inbox to the selected device.',
+    onclick: async () => {
+      if (requestingHandover) return;
+      requestingHandover = true;
+      renderStatus();
+      try {
+        await api('POST', '/api/devices/transfer', { to: destination.id, owner: link.owner, epoch: link.epoch });
+      } catch (error) { toast(error.message); }
+      finally {
+        requestingHandover = false;
+        await checkStatus();
+      }
+    },
+  }, label());
+  if (destinations.length === 1) return [button];
+  const picker = h('select', { class: 'status-destination', 'aria-label': 'Handover destination', disabled,
+    onchange: event => {
+      destination = destinations.find(device => device.id === event.target.value) ?? destination;
+      handoverDestination = destination.id;
+      button.textContent = label();
+    },
+  }, ...destinations.map(device => h('option', { value: device.id }, device.name)));
+  picker.value = destination.id;
+  return [picker, button];
+}
 
 function renderStatus() {
   const bar = document.getElementById('statusbar');
@@ -4601,8 +4638,9 @@ function renderStatus() {
     else if (st.saved.error) text = `Not saved to GitHub: ${st.saved.error}`;
     else if (stage === 'safe') text = 'Safe to suspend.';
     else text = running.length ? `${running.join(', ')}.` : 'This device owns the inbox.';
-    buttons.push(h('button', { class: 'btn btn-quiet status-btn', type: 'button', onclick: () => openSettings('connections') }, 'Manage devices'));
     if (!moving && !ownerIsRemote) buttons.push(lockButton(Boolean(l.finalizing)));
+    if (!moving && l.owner) buttons.push(...memberHandoverActions(l));
+    buttons.push(h('button', { class: 'btn btn-quiet status-btn', type: 'button', onclick: () => openSettings('connections') }, 'Manage devices'));
   } else if (moving && l.choice === 'remote' && !ownerIsRemote) {
     const finished = [
       ...(st.busy.threads.length ? [`The assistant has finished ${quoted(st.busy.threads)}`] : []),
