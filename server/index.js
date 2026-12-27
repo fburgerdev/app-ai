@@ -693,10 +693,27 @@ const handoff = createHandoff({
       throw Object.assign(new Error('Push or finish the repo work before handing off this thread.'), { status: 409 });
     }
   },
-  closeThread: (thread, handedTo) => {
-    queue.recordDecision('done', thread);
+  prepareReply: (thread, reply) => {
+    if (!reply) return null;
+    const typed = cleanText(reply.text);
+    const answers = cleanAnswers(reply.answers);
+    const ids = Array.isArray(reply.files) ? [...new Set(reply.files)] : [];
+    const missing = () => Object.assign(new Error('Some attachments are no longer available. Attach them again before handing off.'), { status: 409 });
+    if (ids.length > 20 || ids.some(id => typeof id !== 'string' || !/^[a-z0-9]{6,40}$/.test(id))) throw missing();
+    const files = store.planAttachments(thread.id, pendingFiles(ids));
+    if (files.length !== ids.length) throw missing();
+    const text = answers.length ? runner.answersText(answers, typed) : typed;
+    return text || files.length ? { typed, answers, text, files } : null;
+  },
+  closeThread: (thread, handedTo, reply) => {
+    queue.recordDecision(reply ? 'replied and closed' : 'done', thread);
+    if (reply) {
+      const { text, typed, answers } = reply;
+      runner.sendMessage(thread.id, text, { files: store.attachPlannedFiles(thread.id, reply.files), doneAfter: true, answers, typed });
+      drafts.clearDraft(thread.id);
+    }
     const closed = store.updateThread(thread.id, { state: 'done', doneAt: Date.now(), error: '', handedTo });
-    runner.sign(thread.id, { again: true }).catch(() => {});
+    if (!reply) runner.sign(thread.id, { again: true }).catch(() => {});
     cards.maybeMakeCards();
     return closed;
   },

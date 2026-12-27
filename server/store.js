@@ -295,25 +295,40 @@ export function importHandoff({ title, project, repo, repoBranch, messages, uplo
   return meta;
 }
 
-// Moves files Florian uploaded into a thread. `pending` are folders holding one file
-// each. Returns what the message carries: the name the file has in the thread, and its size.
-export function attachFiles(id, pending) {
+// Plan the names without moving the pending uploads. Handoff can include them in
+// the copy while it waits for the recipient to acknowledge delivery.
+export function planAttachments(id, pending) {
   const out = [];
   if (!threads.has(id)) return out;
+  const taken = new Set();
+  const nameKey = name => process.platform === 'win32' ? name.toLowerCase() : name;
   for (const dir of pending) {
     let name;
     try { name = fs.readdirSync(dir)[0]; } catch { continue; }
     if (!name) continue;
-    fs.mkdirSync(uploadsDir(id), { recursive: true });
     const ext = path.extname(name);
     const stem = name.slice(0, name.length - ext.length);
     let final = name;
-    for (let n = 2; fs.existsSync(path.join(uploadsDir(id), final)); n += 1) final = `${stem} (${n})${ext}`;
-    fs.renameSync(path.join(dir, name), path.join(uploadsDir(id), final));
-    fs.rmSync(dir, { recursive: true, force: true });
-    out.push({ name: final, size: fs.statSync(path.join(uploadsDir(id), final)).size });
+    for (let n = 2; taken.has(nameKey(final)) || fs.existsSync(path.join(uploadsDir(id), final)); n += 1) final = `${stem} (${n})${ext}`;
+    taken.add(nameKey(final));
+    const source = path.join(dir, name);
+    out.push({ dir, source, name: final, size: fs.statSync(source).size });
   }
   return out;
+}
+
+export function attachPlannedFiles(id, files) {
+  if (!files.length) return [];
+  fs.mkdirSync(uploadsDir(id), { recursive: true });
+  return files.map(({ dir, source, name, size }) => {
+    fs.renameSync(source, path.join(uploadsDir(id), name));
+    fs.rmSync(dir, { recursive: true, force: true });
+    return { name, size };
+  });
+}
+
+export function attachFiles(id, pending) {
+  return attachPlannedFiles(id, planAttachments(id, [...new Set(pending)]));
 }
 
 export function uploadPath(id, name) {

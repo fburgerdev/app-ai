@@ -259,12 +259,15 @@ test('the migrated inbox accepts the same pairing after an owner move and dedupl
   const { thread } = await sender.call('/api/threads', { text: 'Send while the original owner is offline.' });
   await ready(sender, thread.id);
   dropReceipt = true;
-  const sent = await sender.handoff('send', { thread: thread.id, peer: peer.id });
+  const reply = { text: 'Pick this up here.' };
+  const sent = await sender.handoff('send', { thread: thread.id, peer: peer.id, reply });
   assert.equal(sent.thread.state, 'done');
   assert.deepEqual(attempts.map(entry => entry.id), ['desk', 'other', 'desk']);
   assert.equal(new Set(attempts.map(entry => entry.delivery)).size, 1);
   const copies = (await desk.call('/api/state')).threads.filter(entry => entry.handoff?.sourceThread === thread.id);
   assert.equal(copies.length, 1);
+  assert.equal((await desk.call('/api/threads/' + copies[0].id)).messages.at(-1).text, reply.text);
+  assert.equal((await sender.call('/api/threads/' + thread.id)).messages.filter(message => message.text === reply.text).length, 1);
   await desk.handoff('send', { thread: copies[0].id, peer: local.id });
   assert.equal((await sender.call('/api/state')).threads.filter(entry => entry.handoff?.sourceThread === copies[0].id).length, 1);
 

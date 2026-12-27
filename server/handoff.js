@@ -79,18 +79,18 @@ function portableMessage(message, uploads, artifacts) {
   return body || files.length ? { ...base, role: 'user', text: body, ...(message.auto ? { auto: true } : {}), ...(files.length ? { files } : {}) } : null;
 }
 
-function snapshot(thread, { withFiles, note }) {
+function snapshot(thread, { withFiles, note, reply }) {
   let bytes = 0;
   const copy = (name, filename, nested) => {
     if (!filename || !validName(name, nested) || !fs.lstatSync(filename).isFile()) {
-      fail('A file could not be copied. Check the files or send without them.');
+      fail('A file could not be copied. Check the attachments.');
     }
     bytes += fs.statSync(filename).size;
-    if (bytes > FILE_LIMIT) fail('The handoff files exceed 24 MB. Send without files or reduce their size.', 413);
+    if (bytes > FILE_LIMIT) fail('The handoff files exceed 24 MB. Reduce their total size.', 413);
     const data = fs.readFileSync(filename);
     const asText = data.toString('utf8');
     if (containsSecret(asText) || hasPlaceholder(asText)) {
-      fail('A file contains a saved secret. Send without files or remove the secret first.');
+      fail('A file contains a saved secret. Remove the secret before handing off.');
     }
     // Keep a mail draft readable as a file, without giving it send controls or
     // carrying Gmail identifiers as active state into a different account.
@@ -101,6 +101,9 @@ function snapshot(thread, { withFiles, note }) {
   const messages = store.readMessages(thread.id);
   const uploads = withFiles ? [...new Set(messages.flatMap(message => (message.files || []).map(file => file.name)))]
     .map(name => copy(name, store.uploadPath(thread.id, name), false)) : [];
+  for (const file of reply?.files || []) uploads.push(copy(file.name, file.source, false));
+  // Use a stable timestamp when calculating the delivery ID, then set the send time on the wire.
+  if (reply) messages.push({ role: 'user', ts: thread.changedAt ?? thread.updatedAt ?? 0, text: reply.text, files: reply.files });
   const artifacts = withFiles ? store.listArtifacts(thread.id)
     .map(({ name }) => copy(name, store.artifactPath(thread.id, name), true)) : [];
   const uploadMap = new Map(uploads.map(file => [file.name, file.size]));
@@ -115,6 +118,7 @@ function snapshot(thread, { withFiles, note }) {
     artifacts,
     notes: text(thread.notes?.text).trim(),
     note,
+    ...(reply ? { composerReply: true } : {}),
   };
 }
 
@@ -126,7 +130,10 @@ function validatedSnapshot(input) {
   const uploadMap = new Map(uploads.map(file => [file.name, file.bytes.length]));
   const artifactNames = new Set(artifacts.map(file => file.name));
   const messages = input.messages.map(message => portableMessage(message, uploadMap, artifactNames)).filter(Boolean);
-  if (text(input.notes).trim()) messages.push({ role: 'user', auto: true, handoffContext: true, ts: Date.now(), text: 'Notes from the sending thread:\n\n' + text(input.notes) });
+  if (text(input.notes).trim()) {
+    const position = input.composerReply === true && messages.at(-1)?.role === 'user' ? messages.length - 1 : messages.length;
+    messages.splice(position, 0, { role: 'user', auto: true, handoffContext: true, ts: Date.now(), text: 'Notes from the sending thread:\n\n' + text(input.notes) });
+  }
   if (text(input.note).trim()) messages.push({ role: 'user', auto: true, handoffContext: true, handoffNote: true, ts: Date.now(), text: text(input.note).slice(0, 4000) });
   const repo = REPO.test(input.repo || '') && !input.repo.split('/').some(part => part === '.' || part === '..') ? input.repo : '';
   return {
@@ -139,7 +146,7 @@ function validatedSnapshot(input) {
   };
 }
 
-export function createHandoff({ port, name, knownProject, closeThread, checkThread, file = path.join(DATA_DIR, 'handoff.json'),
+export function createHandoff({ port, name, knownProject, closeThread, checkThread, prepareReply = () => null, file = path.join(DATA_DIR, 'handoff.json'),
   membership, devices = () => null, owns = () => true, mayRefresh = owns, verifiedEndpoint = () => '',
   transport = fetch }) {
   const state = handoffState(file, membership);
@@ -361,13 +368,15 @@ export function createHandoff({ port, name, knownProject, closeThread, checkThre
     if (pending.has(thread.id)) fail('This thread is already being handed off.', 409);
     pending.add(thread.id);
     try {
-      const options = { withFiles: input.withFiles !== false, note: text(input.note).trim().slice(0, 4000) };
       await checkThread(thread);
       if (store.getThread(thread.id)?.state !== 'ready') fail('The thread changed. Try again once it is idle.', 409);
+      const reply = prepareReply(thread, input.reply);
+      const options = { withFiles: input.withFiles !== false || Boolean(reply), note: text(input.note).trim().slice(0, 4000), reply };
       const revision = thread.changedAt;
       const copy = snapshot(thread, options);
       const content = JSON.stringify(copy);
       const delivery = hash(JSON.stringify([thread.id, content]));
+      if (reply) copy.messages.at(-1).ts = Date.now();
       const receipt = await viaPeer(peer.id, async (current, recipient, address, signed) => {
         if (!sameToken(peer.token, recipient.token)) fail('This pairing changed. Try again.', 409);
         const result = await request(current, recipient, address, 'receive', { source: thread.id, delivery, copy }, { signed, timeout: 30_000 });
@@ -379,7 +388,7 @@ export function createHandoff({ port, name, knownProject, closeThread, checkThre
         JSON.stringify(snapshot(current, options)) !== content) {
         fail('The copy arrived, but this thread changed during delivery and is still open.', 409);
       }
-      return { thread: closeThread(current, { peerId: peer.id, name: peer.name, threadId: receipt.threadId, delivery, at: Date.now() }) };
+      return { thread: closeThread(current, { peerId: peer.id, name: peer.name, threadId: receipt.threadId, delivery, at: Date.now() }, reply) };
     } finally { pending.delete(thread.id); }
   }
 
