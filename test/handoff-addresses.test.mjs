@@ -9,6 +9,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createHandoff } from '../server/handoff.js';
 import { handoffState } from '../server/handoff-state.js';
+import { localEndpoints } from '../server/handoff-routes.js';
 import { PEER_ROUTE, signRequest, standaloneHandoffEndpoint } from '../server/handoff-wire.js';
 import { cleanup, freePort, until } from './helpers.mjs';
 
@@ -16,6 +17,25 @@ const server = fileURLToPath(new URL('../server/index.js', import.meta.url));
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('APP_AI_')));
 const route = port => 'http://127.0.0.1:' + port + PEER_ROUTE;
 const parseCode = code => JSON.parse(Buffer.from(code, 'base64url'));
+
+test('advertises the verified Handoff endpoint ahead of any ownership origin', () => {
+  const local = { name: 'Inbox', address: 'https://old.example.ts.net' };
+  const loopback = route(33300);
+  const localVerified = 'https://desk.example.ts.net:8443' + PEER_ROUTE;
+  const peerVerified = 'https://pi.example.ts.net:8444' + PEER_ROUTE;
+  const desk = { id: 'desk', name: 'Desk', url: 'https://desk.example.ts.net', handoffUrl: 'https://desk.example.ts.net:9443' + PEER_ROUTE };
+  const pi = { id: 'pi', name: 'Pi', url: 'https://pi.example.ts.net', handoffUrl: peerVerified };
+  const legacy = { id: 'legacy', name: 'Legacy', url: 'https://legacy.example.ts.net' };
+  const view = { local: desk, owner: desk, activeHere: true, members: [pi, desk, legacy] };
+  assert.deepEqual(localEndpoints(local, loopback, view, () => localVerified), [
+    { name: 'Desk', address: localVerified, owner: true },
+    { name: 'Pi', address: peerVerified, owner: false },
+    { name: 'Legacy', address: legacy.url + PEER_ROUTE, owner: false },
+  ]);
+  assert.equal(localEndpoints(local, loopback, view, () => null)[0].address, desk.handoffUrl);
+  assert.equal(localEndpoints(local, loopback, null, () => localVerified)[0].address, localVerified);
+  assert.equal(localEndpoints(local, loopback, null, () => null)[0].address, loopback);
+});
 
 test('authenticated updates survive a restart and an offline peer, and stale or unauthenticated routes cannot win', async t => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-handoff-routes-'));
@@ -30,8 +50,8 @@ test('authenticated updates survive a restart and an offline peer, and stale or 
     if (!target) throw Error('Offline');
     return Response.json(target(body, request.headers.Authorization));
   };
-  const setup = (name, port, standaloneEndpoint) => createHandoff({
-    port, name, file: path.join(tmp, name + '.json'), transport, standaloneEndpoint,
+  const setup = (name, port, verifiedEndpoint) => createHandoff({
+    port, name, file: path.join(tmp, name + '.json'), transport, verifiedEndpoint,
   });
   let provisioned;
   const a = setup('A', 33301);
@@ -191,7 +211,7 @@ test('the migrated inbox accepts the same pairing after an owner move and dedupl
   const sender = await instance('external');
   await hub.start({ dataRepo });
   await sender.start({});
-  await hub.handoff('configure', { name: 'Team inbox', address: hub.descriptor.url });
+  await hub.handoff('configure', { name: 'Team inbox' });
   const { code } = await hub.handoff('invite');
   const { local, peers: [peer] } = await sender.handoff('pair', { code });
   await Promise.all([hub.stop(), sender.stop()]);

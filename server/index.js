@@ -596,7 +596,7 @@ app.post('/api/sync/push', async (req, res) => {
   res.json({ ok: true });
 });
 const handoff = createHandoff({
-  standaloneEndpoint: tailscaleSetup.verifiedEndpoint,
+  verifiedEndpoint: tailscaleSetup.verifiedEndpoint,
   port: config.port,
   name: os.hostname() + ' · ' + config.port,
   membership: config.deviceMembership,

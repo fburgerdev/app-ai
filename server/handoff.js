@@ -140,14 +140,14 @@ function validatedSnapshot(input) {
 }
 
 export function createHandoff({ port, name, knownProject, closeThread, checkThread, file = path.join(DATA_DIR, 'handoff.json'),
-  membership, devices = () => null, owns = () => true, mayRefresh = owns, standaloneEndpoint = () => '',
+  membership, devices = () => null, owns = () => true, mayRefresh = owns, verifiedEndpoint = () => '',
   transport = fetch }) {
   const state = handoffState(file, membership);
   const pending = new Set();
   const loopback = endpoint('http://127.0.0.1:' + port);
   const localAliases = [loopback, endpoint('http://localhost:' + port), endpoint('http://[::1]:' + port)];
   const matches = (saved, id) => saved.peers.find(peer => peer.id === id);
-  const endpoints = (saved, view = devices()) => localEndpoints(saved.local, loopback, view, standaloneEndpoint);
+  const endpoints = (saved, view = devices()) => localEndpoints(saved.local, loopback, view, verifiedEndpoint);
   function write(next) {
     if (!owns()) fail('The inbox has moved. Try again on its owner.', 503);
     state.save(next);
@@ -156,7 +156,7 @@ export function createHandoff({ port, name, knownProject, closeThread, checkThre
     if (!owns()) fail('The inbox is waiting for its owner.', 503);
     const view = devices();
     const saved = state.load({ epoch: view?.epoch }) ?? {
-      local: { id: random(16), name: line(name || os.hostname(), 60), address: loopback }, peers: [],
+      local: { id: random(16), name: line(name || os.hostname(), 60) }, peers: [],
     };
     const current = {
       name: saved.local.name, endpoints: endpoints(saved, view).map(entry => entry.address), epoch: view?.epoch ?? null,
@@ -302,8 +302,7 @@ export function createHandoff({ port, name, knownProject, closeThread, checkThre
     if (input.action === 'configure') {
       const name = line(input.name, 60);
       if (!name) fail('Enter an inbox name.');
-      const address = !devices() && Object.hasOwn(input, 'address') ? endpoint(input.address) : saved.local.address;
-      write({ ...saved, local: { ...saved.local, name, address }, invite: null });
+      write({ ...saved, local: { id: saved.local.id, name }, invite: null });
       return profile(load());
     }
     if (input.action === 'invite') {
@@ -326,7 +325,7 @@ export function createHandoff({ port, name, knownProject, closeThread, checkThre
       peerAddress(saved, peer.address);
       const address = saved.advertisement.endpoints.find(value => value.startsWith('https:') === peer.address.startsWith('https:'));
       if (!address) {
-        fail('Set this instance’s Tailscale HTTPS address before pairing across devices.');
+        fail('Verify this device’s private Tailscale route in Settings → Connections before pairing across devices.');
       }
       const signed = invitation.authentication === 1;
       const existing = matches(saved, peer.id);
