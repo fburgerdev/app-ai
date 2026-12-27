@@ -2048,11 +2048,7 @@ function handoffLabel(t) {
   if (S.threads.has(t.handoff.sourceThread)) {
     return h('button', { type: 'button', class: 'handoff-badge', onclick: () => openThread(t.handoff.sourceThread) }, label);
   }
-  let address;
-  try { address = new URL(t.handoff.sourceAddress); } catch { return h('span', { class: 'handoff-badge' }, label); }
-  if (!['https:', 'http:'].includes(address.protocol)) return h('span', { class: 'handoff-badge' }, label);
-  address.searchParams.set('thread', t.handoff.sourceThread);
-  return h('a', { class: 'handoff-badge', href: address.href, target: '_blank', rel: 'noopener noreferrer', title: 'Open the sending thread' }, label);
+  return h('span', { class: 'handoff-badge' }, label);
 }
 
 function renderHead() {
