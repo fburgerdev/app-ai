@@ -6,6 +6,18 @@ import { libraryName } from './plugin-libraries.js';
 
 export const COMPANION_PLUGIN = 'companion-apps';
 
+async function checkoutIcon(dir) {
+  try {
+    const root = await fs.realpath(dir);
+    const file = path.join(root, 'public', 'icon.svg');
+    if (await fs.realpath(file) !== file) return null;
+    const info = await fs.stat(file);
+    if (info.isFile() && info.size > 0 && info.size <= 64 * 1024)
+      return { file, version: String(info.mtimeMs) };
+  } catch { /* the checkout may still be downloading */ }
+  return null;
+}
+
 export function companionEntries(plugin, installed, appPort) {
   if (!installed || plugin?.enabled !== true || !Array.isArray(plugin.data?.apps)) return [];
   const entries = [];
@@ -122,6 +134,10 @@ export function createCompanionRuntime({ resolve, log, fake = false, intervalMs 
 
   return {
     list: () => definitions.filter(app => app.enabled),
+    icon: id => {
+      const record = running.get(id);
+      return record?.active ? checkoutIcon(record.app.dir) : Promise.resolve(null);
+    },
     reconcile(entries) {
       const work = chain.then(async () => {
         definitions = entries;

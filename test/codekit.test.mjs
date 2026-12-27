@@ -48,6 +48,9 @@ test('a companion process starts when enabled and stops when disabled or removed
     import http from 'node:http';
     http.createServer((req, res) => res.end('companion')).listen(Number(process.env.PORT), process.env.HOST);
   `);
+  const icon = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+  fs.mkdirSync(path.join(seed, 'public'));
+  fs.writeFileSync(path.join(seed, 'public', 'icon.svg'), icon);
   git(seed, 'add', '.');
   git(seed, 'commit', '-qm', 'service');
   git(seed, 'push', '-q', 'origin', 'HEAD:main');
@@ -63,7 +66,11 @@ test('a companion process starts when enabled and stops when disabled or removed
   await assert.rejects(fetch(url));
   await runtime.reconcile([app]);
   await until(async () => (await (await fetch(url)).text()) === 'companion', 'companion startup', 3000);
+  const asset = await runtime.icon(app.id);
+  assert.equal(fs.readFileSync(asset.file, 'utf8'), icon);
+  assert.ok(asset.version);
   await runtime.reconcile([{ ...app, enabled: false }]);
+  assert.equal(await runtime.icon(app.id), null);
   await assert.rejects(fetch(url));
   await runtime.reconcile([app]);
   await until(async () => (await (await fetch(url)).text()) === 'companion', 'companion restart', 3000);
