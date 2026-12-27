@@ -4722,7 +4722,21 @@ function renderStatus() {
     pop.replaceChildren(h('div', { class: 'pop-head' }, side()), ...parts(),
       ...[fetchButton, st.canFetchHubRepos && fetchPeerReposNote &&
         h('span', { class: 'status-text', role: 'status' }, fetchPeerReposNote)].filter(Boolean));
+    positionStatusPop();
   }
+}
+
+function positionStatusPop() {
+  const pop = document.getElementById('status-pop');
+  if (pop.hidden) return;
+  const badge = document.getElementById('device-status').getBoundingClientRect();
+  const width = pop.offsetWidth;
+  const margin = 8;
+  const left = Math.max(margin, Math.min(badge.right - width, document.documentElement.clientWidth - width - margin));
+  pop.style.left = `${left}px`;
+  const top = Math.min(badge.bottom + 6, Math.max(margin, document.documentElement.clientHeight - margin));
+  pop.style.top = `${top}px`;
+  pop.style.maxHeight = `${Math.max(0, document.documentElement.clientHeight - top - margin)}px`;
 }
 
 // Toggle the device panel with the badge. A click outside or Escape closes it.
@@ -4738,6 +4752,7 @@ document.getElementById('device-status').addEventListener('click', (e) => { e.st
 document.getElementById('status-pop').addEventListener('click', (e) => e.stopPropagation());
 document.addEventListener('click', () => { if (!document.getElementById('status-pop').hidden) toggleStatusPop(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.getElementById('status-pop').hidden) toggleStatusPop(false); });
+window.addEventListener('resize', positionStatusPop);
 
 async function checkStatus() {
   try {

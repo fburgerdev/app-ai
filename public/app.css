@@ -1697,6 +1697,11 @@ a.chip:hover { border-color: var(--muted); }
   font-size: 13px; color: var(--muted);
 }
 .status-pop[hidden] { display: none; }
+#status-pop {
+  position: fixed; right: auto;
+  width: min(440px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px); overflow-y: auto;
+}
 .status-pop .status-text { white-space: normal; overflow: visible; color: var(--text); }
 .status-pop .status-actions { flex-wrap: wrap; }
 .status-pop .status-ready, .status-pop .status-warn { display: inline; }
