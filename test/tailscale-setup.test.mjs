@@ -246,6 +246,38 @@ test('uses the dedicated existing mount, skips a mixed listener and detects stal
   assert.equal(f.writes().length, 0);
 });
 
+test('reports durable endpoint changes independently of publication failures', { timeout: 5000 }, async t => {
+  const changes = [];
+  let rejectPublication;
+  const firstPublication = new Promise((_, reject) => { rejectPublication = reject; });
+  const f = await fixture(t, { overrides: {
+    onVerifiedEndpointChange(endpoint) {
+      const file = path.join(f.dataDir, 'tailscale-setup.json');
+      changes.push([endpoint, fs.existsSync(file)]);
+      if (changes.length === 1) return firstPublication;
+      if (endpoint) return Promise.reject(Error('Shared ledger unavailable'));
+      throw Error('Could not start publication');
+    },
+  } });
+  const handlers = { [MOUNT]: { Proxy: proxyTarget(f.port) } };
+  mount(f.daemon.config, 8443, handlers);
+  const first = `https://${DNS}:8443${MOUNT}`;
+  const next = `https://${DNS}:8444${MOUNT}`;
+
+  assert.equal((await f.setup.setup(first)).status, 'verified');
+  rejectPublication(Error('Shared ledger unavailable'));
+  assert.equal((await f.setup.verify()).status, 'verified');
+  const restarted = f.reopen();
+  assert.equal(restarted.verifiedEndpoint(), first);
+  assert.equal((await restarted.read()).status, 'verified');
+  delete f.daemon.config.Web[`${DNS}:8443`];
+  mount(f.daemon.config, 8444, handlers);
+  assert.equal((await restarted.read()).status, 'needs_verification');
+  assert.equal((await restarted.verify()).status, 'verified');
+  assert.equal(restarted.verifiedEndpoint(), next);
+  assert.deepEqual(changes, [[first, true], [null, false], [next, true]]);
+});
+
 test('rechecks the proposal before writes and reports if all dedicated ports are occupied', async t => {
   let available = true;
   const f = await fixture(t, { availablePort: async () => available });

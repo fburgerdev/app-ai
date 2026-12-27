@@ -134,6 +134,7 @@ const certUnavailable = 'Enable HTTPS certificates for this tailnet and check th
 export function createTailscaleSetup({
   port, dataDir, platform = process.platform, execute = runCli, probe = probeHttps,
   availablePort = portAvailable, windowsProgramFiles = process.env.ProgramFiles || 'C:\\Program Files',
+  onVerifiedEndpointChange,
 }) {
   if (!validPort(port)) throw new TypeError('Tailscale setup needs the app’s actual listener port.');
   const file = path.join(dataDir, 'tailscale-setup.json');
@@ -150,9 +151,17 @@ export function createTailscaleSetup({
   const permitsHost = host => Boolean(verified && verified.host === String(host ?? '').toLowerCase());
   const verifiedEndpoint = () => verified?.endpoint ?? null;
 
+  function notifyEndpointChange() {
+    const endpoint = verifiedEndpoint();
+    // Local verification completes independently of the shared membership ledger.
+    // Its regular refresh retries publication if this attempt fails.
+    void Promise.resolve().then(() => onVerifiedEndpointChange?.(endpoint)).catch(() => {});
+  }
+
   function invalidate() {
     if (!verified) return;
     verified = null;
+    notifyEndpointChange();
     fs.rmSync(file, { force: true });
   }
 
@@ -273,7 +282,9 @@ export function createTailscaleSetup({
       localPort: port, hostname: proposal.hostname, httpsPort: proposal.httpsPort, verifiedAt,
     }) + '\n', { mode: 0o600, flush: true });
     fs.renameSync(temp, file);
+    const previous = verifiedEndpoint();
     verified = { endpoint: proposal.endpoint, host, verifiedAt };
+    if (proposal.endpoint !== previous) notifyEndpointChange();
     return view('verified', 'Private Handoff route verified on this device.', proposal);
   }
 

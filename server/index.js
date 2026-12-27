@@ -198,7 +198,11 @@ const isLoopbackHost = (req) => localHosts.has(String(req.headers.host || '').to
 const isLocal = (req) => isLoopbackHost(req) && !arrivesThroughBridge(req);
 let deviceRequests = 0;
 
-const tailscaleSetup = createTailscaleSetup({ port: config.port, dataDir: DATA_DIR });
+const tailscaleSetup = createTailscaleSetup({
+  port: config.port,
+  dataDir: DATA_DIR,
+  onVerifiedEndpointChange: link.publishDeviceHandoffEndpoint,
+});
 app.use(tailscaleSetup.middleware);
 
 app.use((req, res, next) => {
@@ -322,6 +326,7 @@ const pruner = createPruner({
 const isBusy = () => store.listThreads().some((t) => t.state === 'working' && !t.held && store.mine(t)) || extraction.extractionStatus().running || cards.cardsStatus().running || Boolean(days.reportsRunning()) || pruner.status().partRunning || anyShipping() || google.changingGoogleConnection();
 await link.initLink(config, {
   boot: linkBoot,
+  verifiedHandoffEndpoint: tailscaleSetup.verifiedEndpoint,
   busy: () => Boolean(isBusy() || deviceRequests || gate.reason() === 'update'),
   beforeDeviceSave: async ({ capabilities }) => {
     if (capabilities.shareGoogle) await google.shareExistingConnection();
