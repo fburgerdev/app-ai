@@ -40,7 +40,7 @@ import { planNow } from './plan.js';
 import { startSelfUpdate, updateStatus, checkNow, lockForUpdate, unlockUpdate, noteMerged, fakeAvailable } from './selfupdate.js';
 import * as gate from './gate.js';
 import { parseMail, closesOnSend } from './mail.js';
-import { getState, setState, reloadState, readPad, writePad, MODELS, EFFORTS, TIER_NAMES, isTier } from './state.js';
+import { getState, setState, reloadState, readPad, writePad, cleanAllowedHost, savedAllowedHosts, MODELS, EFFORTS, TIER_NAMES, isTier } from './state.js';
 import * as drafts from './drafts.js';
 import * as secrets from './secrets.js';
 import { addSecret, SecretError } from './addsecret.js';
@@ -189,16 +189,17 @@ app.disable('x-powered-by');
 // state must come from this app's own pages and carry JSON (which other sites cannot
 // send without asking permission first, and permission is never given).
 const localHosts = new Set([`localhost:${config.port}`, `127.0.0.1:${config.port}`]);
-const allowedHosts = new Set([...localHosts, ...(config.allowedHosts || []).map((h) => String(h).toLowerCase())]);
+const configuredHosts = new Set((config.allowedHosts || []).map(h => String(h).trim().toLowerCase()));
+const allowedHost = (host) => localHosts.has(host) || configuredHosts.has(host) || savedAllowedHosts().includes(host);
 const arrivesThroughBridge = (req) => req.headers['x-app-ai-bridge'] === '1';
 const isLoopbackHost = (req) => localHosts.has(String(req.headers.host || '').toLowerCase());
 const isLocal = (req) => isLoopbackHost(req) && !arrivesThroughBridge(req);
 
 app.use((req, res, next) => {
-  if (!allowedHosts.has(String(req.headers.host || '').toLowerCase())) return res.status(403).send('Forbidden');
+  if (!allowedHost(String(req.headers.host || '').toLowerCase())) return res.status(403).send('Forbidden');
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     const origin = req.headers.origin;
-    if (origin && !allowedHosts.has(origin.replace(/^https?:\/\//, ''))) return res.status(403).send('Forbidden');
+    if (origin && !allowedHost(origin.replace(/^https?:\/\//, '').toLowerCase())) return res.status(403).send('Forbidden');
     if (!String(req.headers['content-type'] || '').startsWith('application/json')) return res.status(415).send('JSON only');
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -750,7 +751,9 @@ function connections(req) {
     remote: {
       local: isLocal(req),
       name: config.remote || topology.source === 'configured' ? config.localName : dedicatedHub ? 'Hub' : '',
-      allowedHosts: config.allowedHosts || [],
+      allowedHosts: [...new Set([...configuredHosts, ...savedAllowedHosts()])],
+      configuredHosts: [...configuredHosts],
+      savedHosts: savedAllowedHosts(),
     },
     data: { ...data, repo: displayRemote(repo) },
     app: { ...version, repo: codeRepo, update: updateStatus() },
@@ -858,6 +861,22 @@ app.post('/api/projects/start', (req, res) => {
 });
 
 app.get('/api/connections', (req, res) => res.json(connections(req)));
+
+app.route('/api/allowed-hosts').post(changeAllowedHost).delete(changeAllowedHost);
+
+function changeAllowedHost(req, res) {
+  if (!fromPage(req)) return res.status(403).json({ error: 'Open Settings in app-ai to change allowed hosts.' });
+  const host = cleanAllowedHost(req.body?.host);
+  if (!host) return res.status(400).json({ error: 'Enter a hostname or an HTTP or HTTPS address, with its port if needed.' });
+  const before = savedAllowedHosts();
+  const remove = req.method === 'DELETE';
+  if (remove && configuredHosts.has(host)) return res.status(409).json({ error: 'This host is set in config.json.' });
+  if (remove ? before.includes(host) : !allowedHost(host)) {
+    setState({ allowedHosts: remove ? before.filter(value => value !== host) : [...before, host] });
+  }
+  void datasync.saveNow('allowed hosts').catch(() => {});
+  res.json(connections(req).remote);
+}
 
 // ---------- signing in to Google ----------
 app.get('/auth/google', (req, res) => {

@@ -51,14 +51,9 @@ It prints the Pi's address, like `https://pi.tail1234.ts.net`. Only your own dev
 
 ### 4. Settings
 
-Start the app once (`npm run serve`, stop with Ctrl+C) so it creates its data folder, then edit `~/.local/share/app-ai/config.json`:
+Start the app and add the address from step 3 under **Settings → Connections → Allowed hosts**. The address takes effect immediately and syncs through the inbox's data repo.
 
-```json
-"allowedHosts": ["pi.tail1234.ts.net"],
-"maxParallel": 2
-```
-
-`allowedHosts` is the address from step 3, without `https://`. The app refuses every address not listed there.
+On a smaller Pi, set `"maxParallel": 2` in the instance's `config.json`.
 
 ### 5. Keep it running
 
@@ -89,7 +84,7 @@ On the laptop or phone: the address from step 3. Install it as an app from the b
 
 ## Without a Pi: reaching the laptop from the phone
 
-To reach the app from your phone while the laptop is awake, install Tailscale on both devices. Run `tailscale serve --bg 4317` on the laptop, add the hostname it prints to `allowedHosts`, restart the app, and open the address on your phone.
+To reach the app from your phone while the laptop is awake, install Tailscale on both devices. Run `tailscale serve --bg 4317` on the laptop, add the address it prints in **Settings → Connections → Allowed hosts**, and open the address on your phone.
 
 ## What is different on the Pi
 
