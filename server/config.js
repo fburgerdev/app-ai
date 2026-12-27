@@ -14,18 +14,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { handoverProtocolConfig, normalizeHandoverConfig } from './handover-policy.js';
 
-function defaultDataDir() {
-  if (process.env.APP_AI_DATA) return path.resolve(process.env.APP_AI_DATA);
-  // A test file that imports a module of the app runs in node's test runner, without
-  // APP_AI_DATA (the servers the tests start get their own). It must never use the real
-  // folder: until 24-11-2026 such tests wrote their lines into the real log.txt.
-  if (process.env.NODE_TEST_CONTEXT) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-test-data-'));
-    process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* left behind */ } });
-    return dir;
-  }
+export function platformDataDir() {
   if (process.platform === 'win32') {
     const base = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
     return path.join(base, 'app-ai');
@@ -35,6 +27,34 @@ function defaultDataDir() {
   }
   const base = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
   return path.join(base, 'app-ai');
+}
+
+export const INSTANCE_FILE = fileURLToPath(new URL('../.app-ai-instance.json', import.meta.url));
+
+export function checkoutDataDir() {
+  let contents;
+  try { contents = fs.readFileSync(INSTANCE_FILE, 'utf8'); }
+  catch (error) {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  }
+  let dataDir;
+  try { dataDir = JSON.parse(contents)?.dataDir; } catch { /* invalid pointer */ }
+  if (typeof dataDir !== 'string' || !path.isAbsolute(dataDir)) {
+    throw new Error('Invalid app-ai setup file: ' + INSTANCE_FILE);
+  }
+  return dataDir;
+}
+
+function defaultDataDir() {
+  if (process.env.APP_AI_DATA) return path.resolve(process.env.APP_AI_DATA);
+  // Tests that import app modules directly must never open the user's profile.
+  if (process.env.NODE_TEST_CONTEXT) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-test-data-'));
+    process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* left behind */ } });
+    return dir;
+  }
+  return checkoutDataDir() || platformDataDir();
 }
 
 export const DATA_DIR = defaultDataDir();
@@ -201,7 +221,7 @@ let activeBrainDir = path.join(DATA_DIR, 'brain');
 
 // Older installations sometimes relied on built-in remotes. Recover them
 // from their existing checkouts, respecting an explicitly empty setting.
-function installedRemote(dir) {
+export function installedRemote(dir) {
   if (!fs.existsSync(path.join(dir, '.git'))) return '';
   try {
     return execFileSync('git', ['config', '--local', '--get', 'remote.origin.url'], {

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import express from 'express';
-import { loadConfig, log, DATA_DIR } from './config.js';
+import { loadConfig, log, DATA_DIR, installedRemote } from './config.js';
 import * as brain from './brain.js';
 import * as store from './store.js';
 import * as runner from './runner.js';
@@ -28,7 +28,7 @@ import * as days from './days.js';
 import { initRepair, report } from './repair.js';
 import { createPruner } from './prune.js';
 import { buildPolicy, runAgent } from './agent.js';
-import { git as runGit } from './git.js';
+import { git as runGit, githubRepoFromRemote } from './git.js';
 import { initShip, isShipping, anyShipping, onMerged } from './ship.js';
 import { initPi } from './pi.js';
 import { initWorkFiles } from './workfiles.js';
@@ -82,6 +82,8 @@ const version = (() => {
     return { revision: '', commit: '', date: '', subject: '' };
   }
 })();
+const codeRemote = installedRemote(ROOT);
+const codeRepo = githubRepoFromRemote(codeRemote) || (codeRemote ? 'Custom Git remote' : '');
 
 brain.initBrain(config);
 secrets.initSecrets(brain.vaultEnabled() ? config : { ...config, brainDir: '', secretsKey: '' });
@@ -741,6 +743,7 @@ function publicConfig(req) {
 }
 
 function connections(req) {
+  const { repo, ...data } = datasync.dataSyncStatus();
   return {
     google: google.googleStatus(),
     remote: {
@@ -748,8 +751,8 @@ function connections(req) {
       name: config.remote || topology.source === 'configured' ? config.localName : dedicatedHub ? 'Hub' : '',
       allowedHosts: config.allowedHosts || [],
     },
-    data: datasync.dataSyncStatus(),
-    app: { ...version, update: updateStatus() },
+    data: { ...data, repo: githubRepoFromRemote(repo) || (repo ? 'Custom Git remote' : '') },
+    app: { ...version, repo: codeRepo, update: updateStatus() },
   };
 }
 

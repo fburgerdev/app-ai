@@ -8,6 +8,7 @@
     "node": ">=20"
   },
   "scripts": {
+    "setup": "node scripts/setup.mjs",
     "start": "node server/index.js --open",
     "serve": "node server/index.js",
     "login": "node scripts/login.mjs",

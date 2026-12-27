@@ -18,7 +18,7 @@ Across devices, give each installation its Tailscale Serve HTTPS address. Route 
 
 Create a pairing code on either installation and paste it into the other's Handoff settings within 15 minutes. This adds the pair on both sides. Pair each installation you want to send to. Pairing is local to the installation.
 
-Open an idle conversation and choose **Handoff** in the top bar. Pick a reachable instance, optionally write a note, and send. The recipient gets a fresh inbox thread with a pink marker and a source badge beside its title. **Return to sender** uses the same transfer. The source becomes **Done** after receipt and goes through normal Brain filing. The copied history and original copied artifacts are context for filing on the receiving side.
+Open an idle conversation and choose **Handoff** next to **Send**. Pick a reachable instance, optionally write a note, and send. The recipient gets a fresh inbox thread with a pink marker and a source badge beside its title. **Return to sender** uses the same transfer. The source becomes **Done** after receipt and goes through normal Brain filing. The copied history and original copied artifacts are context for filing on the receiving side.
 
 Files are included by default up to 24 MB total. Uploads and the latest version of each shown artifact travel with the thread. You can uncheck **Include attached files and artifacts** to send the conversation alone. Git work needs to be pushed separately. Each receiving installation uses its own provider session and connections.
 

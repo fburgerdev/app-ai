@@ -35,7 +35,7 @@ export function createPluginHost({ context, request, reportError, sleepSchedule,
         plugin.button.id = info.toolbar.id;
         plugin.button.className = 'top-btn';
         plugin.button.type = 'button';
-        document.querySelector('.topbar').append(plugin.button);
+        context.placeButton(id, plugin.button);
       }
       plugin.instance = mount({
         ...context,
