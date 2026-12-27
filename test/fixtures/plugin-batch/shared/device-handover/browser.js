@@ -33,7 +33,9 @@ export function mount({ h, readLocal, openSettings }) {
           const status = await readLocal('/api/device-handover');
           if (disposed) return;
           state.textContent = pairingMessage(status);
-          if (!status.role) {
+          if (status.managesCandidates && status.role !== 'receiver') {
+            setup.textContent = 'Register and select a receiver in Connections. Use the inbox status menu to hand over or take back the inbox.';
+          } else if (!status.role) {
             setup.textContent = 'Set deviceHandover in config.json on both installations. Give one the controller role and the other the receiver role. Put the receiver’s private-network origin in peerUrl on the controller, and configure both to use the same data repository and branch.';
           } else if (!status.sharedDataConfigured) {
             setup.textContent = 'Configure the shared data repository on both devices before transferring the inbox.';

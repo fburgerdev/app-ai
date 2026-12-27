@@ -18,6 +18,12 @@ function origin(value, field) {
   catch { throw invalid(); }
 }
 
+export function handoverCandidate({ name, url }) {
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 80 || /[\x00-\x1f\x7f]/.test(name))
+    throw Error('Enter a device name of up to 80 characters.');
+  return { name: name.trim(), url: origin(url, 'Device address') };
+}
+
 // Pass the raw config.json fields before adding legacy name defaults, or coercing
 // remote to a string. Keep dataRepo, dataBranch and transport settings independent.
 export function normalizeHandoverConfig(config) {

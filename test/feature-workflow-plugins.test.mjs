@@ -282,3 +282,73 @@ test('a legacy pair adopts the handover package when it appears', async () => {
   assert.equal((await controller.call('POST', '/api/link', { choice: 'remote' })).status, 200);
   await until(async () => (await controller.call('GET', '/api/link')).data.active === 'remote', 'legacy receiver owns the inbox');
 });
+
+test('Connections selects a local candidate without changing ownership or syncing addresses', async () => {
+  const controller = await profile('devices-controller');
+  const first = await profile('devices-first');
+  const second = await profile('devices-second');
+  const dataRepo = path.join(temp, 'devices.git');
+  execFileSync('git', ['init', '--bare', '-b', 'main', dataRepo]);
+  const config = { dataRepo, remoteCheckSeconds: 1, deviceHandover: {
+    role: 'controller', localName: 'Desk', peerName: 'Existing hub', peerUrl: first.origin,
+  } };
+  const route = '/api/device-handover/candidates';
+  const list = async () => (await controller.call('GET', route)).data;
+  const select = url => controller.call('PUT', route, { url });
+  const choose = (choice, peer) => controller.call('POST', '/api/link', { choice, peer });
+  const owner = async app => (await app.call('GET', '/api/device-handover')).data;
+
+  await controller.start(config);
+  assert.equal((await list()).selected, first.origin);
+  assert.deepEqual((await list()).candidates, [{ name: 'Existing hub', url: first.origin, configured: true }]);
+  assert.equal((await controller.call('GET', route, undefined, { 'x-app-ai-bridge': '1' })).status, 403);
+  assert.equal((await controller.call('POST', route, { name: 'Self', url: controller.origin })).status, 400);
+  assert.equal((await controller.call('POST', route, { name: 'Bad', url: second.origin + '/path' })).status, 400);
+  assert.equal((await controller.call('POST', route, { name: 'Already there', url: first.origin + '/' })).status, 409);
+  const added = await controller.call('POST', route, { name: 'Second hub', url: second.origin });
+  assert.equal(added.status, 200);
+  assert.equal(added.data.selected, first.origin);
+  assert.equal((await select(second.origin)).data.selected, second.origin);
+  assert.equal((await choose('remote', first.origin)).status, 409, 'an earlier status menu cannot send to the new device');
+  assert.equal((await setPlugin(controller, 'device-handover', { enabled: true })).status, 200);
+  assert.equal((await choose('remote', second.origin)).status, 200);
+  assert.equal((await select(first.origin)).status, 409, 'cannot switch during a pending transfer');
+  await second.start({ dataRepo, deviceHandover: { role: 'receiver', localName: 'Second hub', peerName: 'Desk' } }, emptyLibraries);
+  await until(async () => (await owner(controller)).active === 'remote', 'second candidate takes ownership');
+  assert.equal((await owner(second)).active, 'local');
+  assert.equal((await controller.call('DELETE', route, { url: second.origin })).status, 409, 'cannot remove the inbox owner');
+  assert.equal((await controller.call('GET', '/api/state')).status, 200, 'the selected receiver serves the inbox');
+  assert.equal((await controller.call('POST', '/api/link/fetch-repos', {})).status, 200);
+  assert.equal((await second.call('POST', route, { name: 'Other', url: first.origin })).status, 409);
+  const tracked = execFileSync('git', ['--git-dir', dataRepo, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' });
+  assert.doesNotMatch(tracked, /^link\.json$/m);
+  assert.equal(fs.existsSync(path.join(second.data, 'link.json')), true);
+  const receiverRecord = JSON.parse(fs.readFileSync(path.join(second.data, 'link.json'), 'utf8'));
+  assert.equal(receiverRecord.candidates, undefined);
+
+  await controller.stop();
+  await controller.start(config, emptyLibraries);
+  assert.equal((await owner(controller)).active, 'remote');
+  assert.equal((await list()).selected, second.origin);
+  assert.equal((await select(first.origin)).status, 409);
+  assert.equal((await choose('local', second.origin)).status, 200);
+  await until(async () => (await owner(controller)).active === 'local', 'controller takes ownership back');
+  assert.equal((await owner(second)).active, 'remote');
+  assert.equal((await controller.call('DELETE', route, { url: second.origin })).data.selected, first.origin);
+  assert.deepEqual((await list()).candidates, [{ name: 'Existing hub', url: first.origin, configured: true }]);
+});
+
+test('a controller can register its first candidate in Connections without editing config.json', async () => {
+  const app = await profile('new-devices-controller');
+  const route = '/api/device-handover/candidates';
+  await app.start();
+  assert.equal((await app.call('GET', route)).data.selected, '');
+  const added = await app.call('POST', route, { name: 'Workshop', url: 'http://127.0.0.1:9' });
+  assert.equal(added.status, 200);
+  assert.equal(added.data.role, 'controller');
+  assert.equal((await app.call('GET', '/api/status')).data.show, true);
+  await app.stop();
+  await app.start();
+  assert.equal((await app.call('GET', route)).data.selected, 'http://127.0.0.1:9');
+  assert.equal((await app.call('DELETE', route, { url: 'http://127.0.0.1:9' })).data.role, null);
+});
