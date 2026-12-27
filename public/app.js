@@ -2200,11 +2200,18 @@ function markGated(t) {
   }
 }
 
+function showHandoffButton(thread) {
+  const button = document.getElementById('handoff-button');
+  if (button) button.hidden = thread?.state !== 'ready' || thread.stackOf || thread.stack ||
+    !['chat', 'mail-reply'].includes(thread.kind);
+}
+
 function renderComposer() {
   if (usageReady && usageProvider !== chatProvider()) checkUsage();
   const t = S.current ? S.threads.get(S.current) : null;
   // A stack's subthread has no reply box: he tells its lead.
   els.composer.hidden = Boolean(S.pad) || t?.kind === 'card' || Boolean(t?.stackOf);
+  showHandoffButton(t);
   // A spin-off needs a thread to start from.
   els.spin.hidden = !t;
   // Both wordings; the styles show the short one where the thread's column is narrow.
@@ -3867,6 +3874,11 @@ async function fillSystem(body, token) {
   const block = connBlock;
   const note = connNote;
 
+  body.append(block('Repositories', { text: '' },
+    h('dl', { class: 'system-repositories' },
+      h('dt', {}, 'App code'), h('dd', {}, c.app?.repo || 'Local checkout'),
+      h('dt', {}, 'App data'), h('dd', {}, c.data.repo || 'This device only'))));
+
   if (c.app?.commit) {
     const when = (ts) => new Date(ts).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     const bridge = statusNow?.bridgeVersion;
@@ -3879,8 +3891,8 @@ async function fillSystem(body, token) {
   const d = c.data;
   body.append(block('Backup to GitHub', d.error ? { bad: true, text: 'not saving' } : d.enabled ? { on: true, text: d.lastPush ? `saved ${stamp(d.lastPush)}` : 'on' } : { text: 'off' },
     note(d.error || (d.enabled
-      ? `Threads, water levels, the scratchpad and what the queue has learned are committed and pushed to ${d.repo} every few minutes. Secrets and the brain clone are left out.`
-      : 'The state stays on this computer only. Set dataRepo in config.json to save it to GitHub.'))));
+      ? 'Threads, water levels, the scratchpad and what the queue has learned are saved every few minutes. Secrets and the brain clone are left out.'
+      : 'The state stays on this computer only.'))));
 
   const r = c.remote;
   body.append(block('Where the app runs', { on: true, text: r.name || (r.local ? 'this computer' : 'another computer') },
@@ -5558,6 +5570,7 @@ function boot() {
 }
 
 const coreTopbar = [...ROWS.topbar.items];
+const coreComposer = [...ROWS.composer.items];
 const coreParts = [...PARTS];
 const pluginToolbarLinks = new Map();
 let pluginCatalog = { entries: [], errors: [], libraries: [] };
@@ -5572,14 +5585,17 @@ function usePluginCatalog(catalog) {
 function setPluginCatalog(catalog) {
   pluginCatalog = { entries: [], errors: [], libraries: [], ...catalog };
   ROWS.topbar.items = [...coreTopbar];
+  ROWS.composer.items = [...coreComposer];
   PARTS.splice(0, PARTS.length, ...coreParts);
-  for (const { toolbar } of pluginCatalog.entries) {
-    if (!toolbar || ROWS.topbar.items.some(([id]) => id === toolbar.id)) continue;
-    const id = toolbar.id;
-    const selector = `#${id}`;
-    const after = ROWS.topbar.items.findIndex(([key]) => key === toolbar.after);
-    ROWS.topbar.items.splice(after < 0 ? ROWS.topbar.items.length : after + 1, 0, [id, toolbar.label, selector]);
-    PARTS.push({ group: 'Top bar', key: id, label: toolbar.label, sel: selector });
+  for (const { id, toolbar } of pluginCatalog.entries) {
+    if (!toolbar) continue;
+    const row = ROWS[pluginButtonRow(id)];
+    if (row.items.some(([key]) => key === toolbar.id)) continue;
+    const selector = `#${toolbar.id}`;
+    const after = row.items.findIndex(([key]) => key === (id === 'handoff' ? 'send' : toolbar.after));
+    const offset = id === 'handoff' ? 0 : 1;
+    row.items.splice(after < 0 ? row.items.length : after + offset, 0, [toolbar.id, toolbar.label, selector]);
+    PARTS.push({ group: row.label, key: toolbar.id, label: toolbar.label, sel: selector });
   }
   for (const links of pluginToolbarLinks.values()) {
     for (const { key, label, element } of links) {
@@ -5591,6 +5607,10 @@ function setPluginCatalog(catalog) {
     }
   }
 }
+
+// Keep the installed Handoff plugin's button ID and Settings entry while placing
+// it in the thread composer, including for previously pinned plugin versions.
+const pluginButtonRow = (id) => id === 'handoff' ? 'composer' : 'topbar';
 
 function setPluginToolbarLinks(id, links) {
   for (const { element } of pluginToolbarLinks.get(id) || []) element.remove();
@@ -5653,6 +5673,12 @@ async function changePlugin(id, patch) {
 const pluginHost = createPluginHost({
   context: { h, svg, clock, toast, closePickers, canCover: () => !document.querySelector('.sleep-night:not([hidden])'),
     arrangeToolbar: applyOrder, setToolbarLinks: setPluginToolbarLinks,
+    placeButton: (id, button) => {
+      const row = pluginButtonRow(id);
+      if (row === 'composer') button.className = 'btn btn-quiet';
+      document.querySelector(ROWS[row].box).append(button);
+      if (row === 'composer') showHandoffButton(S.threads.get(S.current));
+    },
     readLocal: (route) => api('GET', route),
     openSettings,
     handoff: {

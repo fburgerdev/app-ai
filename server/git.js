@@ -3,7 +3,12 @@
 import { execFile } from 'node:child_process';
 
 export function githubRepoFromRemote(remote) {
-  return /^(?:https:\/\/github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?$/i.exec(remote)?.[1] || '';
+  if (typeof remote !== 'string') return '';
+  const url = URL.canParse(remote) ? new URL(remote) : null;
+  const name = url?.hostname.toLowerCase() === 'github.com' && ['https:', 'http:', 'ssh:', 'git:'].includes(url.protocol)
+    ? url.pathname.slice(1) : /^git@github\.com:(.+)$/i.exec(remote)?.[1] || '';
+  const repo = name.replace(/\/$/, '').replace(/\.git$/i, '');
+  return /^[\w.-]+\/[\w.-]+$/.test(repo) && !repo.split('/').some(part => part === '.' || part === '..') ? repo : '';
 }
 
 export class GitError extends Error {

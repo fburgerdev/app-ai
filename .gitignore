@@ -1,4 +1,5 @@
 node_modules/
+/.app-ai-instance.json
 /plugins/
 *.log
 .DS_Store

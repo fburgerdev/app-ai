@@ -92,7 +92,7 @@ Only the first row is required. Everything else adds one feature and can be left
 |---|---|---|
 | **The app itself** (threads, queue and files) | Node 20+ and Git. Sign in with `npm run login` for Claude or `npm run login -- codex` for ChatGPT, then run `npm start`. | [AI providers](docs/providers.md) |
 | Vault context and Update brain | A Git repository with your Markdown vault, set as `brainRepo` in `config.json` | [With your own vault](#with-your-own-vault) |
-| Threads and state kept on GitHub, and taken over by another computer | A private repo as `dataRepo` | [manual: state](docs/manual.md#where-things-are-and-how-the-state-is-saved) |
+| Threads and state kept on GitHub, and taken over by another computer | A private GitHub repository selected with `npm run setup` | [New instance](#set-up-a-new-instance) |
 | Start the app automatically on Windows or Linux | Run the installer in `deploy/windows` or `deploy/linux` | [laptop.md](docs/laptop.md#autostart) |
 | Gmail and Calendar (mail cards that send, events, mail threads) | Your own Google Cloud OAuth client, about 10 minutes, free | [google.md](docs/google.md) |
 | The app on your phone | Tailscale on both devices, plus `tailscale serve` and `allowedHosts` | [pi.md](docs/pi.md#without-a-pi-reaching-the-laptop-from-the-phone) |
@@ -100,6 +100,20 @@ Only the first row is required. Everything else adds one feature and can be left
 | Claude renaming and creating repos | Nothing if git on the machine is signed in; otherwise a GitHub token | [repos.md](docs/repos.md) |
 | Claude running commands on the Pi (`pi_shell`) | An SSH key from the laptop to the Pi, and a sudoers entry | [pi.md](docs/pi.md#claude-runs-the-pi) |
 | Video Kit and Code Kit | The optional Companion apps plugin and Git access to each app's own repo | [plugin setup](docs/plugins.md#companion-apps) |
+
+### Set up a new instance
+
+Clone the app-ai code repository you want to run and open that checkout. Choose an existing private GitHub repository that this computer can read and write with Git. Then run:
+
+```sh
+npm run setup -- fburgerdev/app-ai-data
+npm ci
+npm start
+```
+
+`npm run setup` also prompts for the repo when run in a terminal. The selected repo holds the app's inbox and state. A fresh instance restores any state already on the data repository's `main` branch at startup.
+
+For a second independent inbox on the same device, use a separate code checkout, a separate data repository, and a different port, for example `npm run setup -- theoater/data --port 4318`. Setup creates a local data directory for each checkout and `npm start` remembers it. The two repository names appear in **Settings → System → Repositories**. Install and pair the [Handoff plugin](docs/plugins.md#handoff) to pass threads between the inboxes.
 
 ### With your own vault
 
