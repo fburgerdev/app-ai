@@ -224,7 +224,10 @@ app.get('/api/companion-apps/local', async (req, res) => {
   const entries = isLocal(req) ? await refreshCompanions() : [];
   res.json({ entries: await Promise.all(entries.map(async entry => {
     const icon = await runtime.icon(entry.id);
-    return icon ? { ...entry, iconUrl: `/api/companion-apps/local/${entry.id}/icon.svg?v=${icon.version}` } : entry;
+    return { ...entry,
+      ...(icon ? { iconUrl: `/api/companion-apps/local/${entry.id}/icon.svg?v=${icon.version}` } : {}),
+      ...(isOdysseus(entry) ? { launchUrl: '/api/odysseus/local' } : {}),
+    };
   })) });
 });
 app.get('/api/companion-apps/local/:id/icon.svg', async (req, res) => {
@@ -237,6 +240,16 @@ app.get('/api/odysseus/local', (req, res) => {
   res.set('Cache-Control', 'no-store').json({
     available: isLocal(req) && canRunOdysseus && (link.ownsInbox() || Boolean(link.equalDevices())),
   });
+});
+app.post('/api/odysseus/local', async (req, res) => {
+  if (!isLocal(req) || req.get('Sec-Fetch-Site') !== 'same-origin')
+    return res.status(403).json({ error: 'Open Odysseus from the laptop’s inbox.' });
+  try {
+    await refreshCompanions();
+    res.json(await odysseus.run(undefined, 'show'));
+  } catch (error) {
+    res.status(503).json({ error: error.message });
+  }
 });
 app.post('/api/threads/:id/odysseus', async (req, res) => {
   if (!isLocal(req) || req.get('Sec-Fetch-Site') !== 'same-origin')
@@ -252,7 +265,7 @@ app.post('/api/threads/:id/odysseus', async (req, res) => {
       return res.status(400).json({ error: 'Open Odysseus from a conversation thread.' });
   }
   // The standby's thread list may lag the owner. Only the owner can run tools for
-  // a thread, and activation only opens a blank tab on the user's own desktop.
+  // a thread, and activation only opens or focuses a linked tab on this desktop.
   try {
     await refreshCompanions();
     res.json(await odysseus.run(req.params.id, 'activate'));
