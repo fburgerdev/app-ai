@@ -53,6 +53,7 @@ export const IGNORE = [
   '/link.json',
   '/device-ownership.json',
   '/handoff.json',
+  '/tailscale-setup.json',
   '/prune-run.json',
   '/usage-sessions.json',
   '',
@@ -241,7 +242,7 @@ export function clearStaleLock(dir = DATA_DIR, { olderThan = 150_000 } = {}) {
 // Folders that are ignored now but were committed before the rule existed leave the
 // saved state (the files stay on disk).
 async function untrackIgnored() {
-  const local = ['worktrees', 'shared', 'config.json', 'google-token.json', 'link.json', 'device-ownership.json', 'handoff.json'];
+  const local = ['worktrees', 'shared', 'config.json', 'google-token.json', 'link.json', 'device-ownership.json', 'handoff.json', 'tailscale-setup.json'];
   if (!(await git(DATA_DIR, ['ls-files', '--', ...local])).trim()) return;
   await git(DATA_DIR, ['rm', '-r', '-f', '--cached', '--quiet', '--ignore-unmatch', '--', ...local]);
 }
