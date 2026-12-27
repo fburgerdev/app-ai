@@ -24,7 +24,7 @@ test('closed live feed retries without duplicating native retries or resetting s
     S: { current: 'selected', threads: new Map([['selected', {}]]) },
     refreshThread: () => refreshed++, load: noop, loadProjects: noop,
     loadReports: () => reportsLoaded++,
-    connLost: noop, connBack: noop, checkStatus: noop, onThread: noop,
+    connLost: noop, connBack: noop, checkStatus: noop, checkRunningVersion: noop, onThread: noop,
     onThreadDeleted: noop, onMessage: noop, onLive: noop, onArtifacts: noop,
     setBrain: noop, onReports: noop, usePluginCatalog: noop,
   };
@@ -41,6 +41,32 @@ test('closed live feed retries without duplicating native retries or resetting s
   await sources[2].onopen();
   assert.equal(refreshed, 1);
   assert.equal(reportsLoaded, 1);
+});
+
+test('update polling reloads a stale page even after Settings reads the new version', async () => {
+  const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const before = { revision: 'previous', subject: 'Previous version' };
+  const after = { revision: 'latest', subject: 'Restore handover in the device badge menu' };
+  let reloads = 0;
+  let runningVersion = before;
+  const storage = new Map();
+  const context = vm.createContext({
+    fetch: async () => ({ json: async () => ({ runningVersion }) }),
+    location: { reload: () => reloads++ },
+    sessionStorage: { setItem: (key, value) => storage.set(key, value) },
+    renderUpdate: () => {},
+  });
+  vm.runInContext(app.slice(app.indexOf('let updateNow = null;'), app.indexOf('function renderUpdate()')) +
+    app.slice(app.indexOf('async function checkUpdate()'), app.indexOf('\ncheckUpdate();')), context);
+  await vm.runInContext('checkUpdate()', context);
+  assert.equal(reloads, 0);
+  runningVersion = after;
+  context.S = { connections: { app: after } };
+  await vm.runInContext('checkUpdate()', context);
+  assert.equal(reloads, 1);
+  assert.equal(storage.get('app-updated'), after.subject);
+  assert.equal(vm.runInContext('checkRunningVersion(S.connections.app)', context), true);
+  assert.equal(reloads, 1, 'a reconnect during reload does not reload twice');
 });
 
 test('one missed probe stays online and a truncated feed reaches the browser', async t => {

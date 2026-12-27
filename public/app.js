@@ -56,10 +56,11 @@ let armedDeferTimer = 0;
 // Hidden parts are hidden by CSS, so anything drawn later is hidden too; their keys
 // still work. Saved with the app's state, so laptop, Pi and phone look the same; a copy
 // in this browser hides them before the page has loaded.
+const deviceStatusSelector = '.device-status-wrap';
 const PARTS = [
   { group: 'Top bar', key: 'focus', label: 'Focus switch (Catch-up / Focus)', sel: '#focus-toggle' },
   { group: 'Top bar', key: 'reports', label: 'Daily reports', sel: '#open-reports' },
-  { group: 'Top bar', key: 'computer', label: 'Which computer works (Laptop / Pi)', sel: '.laptop-wrap' },
+  { group: 'Top bar', key: 'computer', label: 'Device status', sel: deviceStatusSelector },
   { group: 'Top bar', key: 'usage', label: 'Plan usage', sel: '#usage' },
   { group: 'Inbox drawer', key: 'new-thread', label: 'New thread button (Alt N still works)', sel: '#new-thread' },
   { group: 'Inbox drawer', key: 'coming', label: 'Events coming later', sel: '[data-part="coming"]' },
@@ -133,7 +134,7 @@ applyParts();
 const ROWS = {
   topbar: { label: 'Top bar', box: '.topbar', items: [
     ['inbox', 'Inbox', '#open-inbox'], ['gap', '↔ gap', '.top-space'], ['focus', 'Focus', '.focus-wrap'], ['reports', 'Reports', '#open-reports'],
-    ['computer', 'Laptop / Pi', '.laptop-wrap'], ['usage', 'Usage', '#usage'],
+    ['computer', 'Device status', deviceStatusSelector], ['usage', 'Usage', '#usage'],
     ['search', 'Search', '#open-search'], ['settings', 'Settings', '#open-settings']] },
   composer: { label: 'Reply box', box: '.composer-foot', items: [
     ['attach', 'Attach', '#attach'], ['effort', 'Effort', '#tier'], ['chat-provider', 'AI', '#chat-provider'], ['gap', '↔ gap', '.foot-space'], ['replies', 'Your own buttons', '#replies'],
@@ -4769,6 +4770,22 @@ setInterval(() => { if (!document.hidden) checkStatus(); }, 4000);
 
 let updateNow = null;
 let updateNoteSeen = null;
+let pageRevision = '';
+let reloadingForUpdate = false;
+
+function checkRunningVersion(version) {
+  if (reloadingForUpdate) return true;
+  const revision = version?.revision || version?.commit;
+  if (!revision) return false;
+  pageRevision ||= revision;
+  if (pageRevision === revision) return false;
+  // Keep the version the page first connected to, even when Settings has read newer data.
+  reloadingForUpdate = true;
+  try { sessionStorage.setItem('app-updated', version.subject || ''); } catch { /* no toast then */ }
+  location.reload();
+  return true;
+}
+
 function renderUpdate() {
   const bar = document.getElementById('updatebar');
   const u = updateNow;
@@ -4800,7 +4817,8 @@ function renderUpdate() {
 
 async function checkUpdate() {
   try {
-    const next = await (await fetch('/api/update')).json();
+    const next = await (await fetch('/api/update', { cache: 'no-store' })).json();
+    if (checkRunningVersion(next.runningVersion)) return;
     // Why a lock ended without an update, once.
     if (updateNoteSeen !== null && next.note && next.note !== updateNoteSeen) toast(next.note);
     updateNoteSeen = next.note || '';
@@ -5676,18 +5694,11 @@ function connect(started = false) {
   };
   source.onopen = async () => {
     connBack();
-    const before = S.connections?.app?.commit;
     try {
       await load();
       void loadReports();
     } catch { return; }
-    // The app updated itself and restarted: take the new version of the page too, and say
-    // so once it is loaded.
-    if (before && S.connections?.app?.commit && S.connections.app.commit !== before) {
-      try { sessionStorage.setItem('app-updated', S.connections.app.subject || ''); } catch { /* no toast then */ }
-      location.reload();
-      return;
-    }
+    if (checkRunningVersion(S.connections?.app)) return;
     if (!started) {
       started = true;
       let updated = null;
