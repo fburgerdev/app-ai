@@ -169,6 +169,7 @@ export function createHandoff({ port, name, knownProject, closeThread, checkThre
     return saved;
   }
   const profile = saved => ({
+    automaticAddress: true,
     local: { id: saved.local.id, name: saved.local.name, address: saved.advertisement.endpoints[0] || '',
       endpoints: endpoints(saved) },
     peers: saved.peers.map(peerProfile),

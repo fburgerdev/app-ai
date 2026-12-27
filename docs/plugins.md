@@ -12,11 +12,13 @@ Move the entire plugin directory and keep the `id` in its `plugin.json`. Update 
 
 ## Handoff
 
-Update the shared library and turn on **Handoff** on both installations. Give each a name under **Settings → Plugins → Handoff**. On the same device, start each installation with its own `APP_AI_DATA` folder and `APP_AI_PORT`, and use its default loopback address. Independent inboxes use separate app data repositories if sync is enabled.
+Update app-ai on both sides, then use **Settings → Plugins → Update** on the shared library. Installed libraries are pinned to an exact revision, so updating app-ai alone leaves the old Handoff form installed. Turn on **Handoff** and enter just the inbox name under **Settings → Plugins → Handoff**. app-ai supplies the address.
 
-Across devices, give each installation its Tailscale Serve HTTPS address. Route requests at `/api/handoff/peer` to the same path on that installation's loopback port. In **Settings → Connections → Allowed hosts**, add the Tailscale address with its HTTPS port if it uses a nonstandard port. The app applies the change immediately and syncs it through the inbox's data repo. Give two installations on the same Tailscale device different HTTPS ports if they both need cross-device access. Restrict Serve access to your devices through your tailnet policy. [Tailscale Serve documentation](https://tailscale.com/docs/features/tailscale-serve)
+For two standalone inboxes on the same computer, give each its own `APP_AI_DATA` folder and `APP_AI_PORT`. app-ai uses their loopback addresses when no Tailscale route is verified. Independent inboxes use separate app data repositories if sync is enabled.
 
-Create a pairing code on either installation and paste it into the other's Handoff settings within 15 minutes. This adds the pair on both sides. Pair each installation you want to send to. Pairing is local to the installation.
+Across computers, open app-ai over localhost on each device and use **Settings → Connections → Tailscale for Handoff** to enable or verify its private route. The setup also works on a standby. If Tailscale needs authorization, run the command shown on that device and choose **Verify**. The verified route grants access only to the peer endpoint and needs no **Allowed hosts** entry. Follow the [per-device setup steps](laptop.md#tailscale-for-handoff).
+
+Pair two inboxes once by creating a pairing code on either inbox and pasting it into the other's Handoff settings within 15 minutes. Both sides save the pairing. In a shared inbox with equal devices, the inbox keeps its pairing across ownership changes. It advertises the owner's route first, and a reachable registered standby can forward to the owner if the direct route fails. The devices still use their registered full app origins for ownership and forwarding.
 
 Open an idle conversation and choose **Handoff** next to **Send**. Pick a reachable instance, optionally write a note, and send. The recipient gets a fresh inbox thread with a pink marker and a source badge beside its title. **Return to sender** uses the same transfer. The source becomes **Done** after receipt and goes through normal Brain filing. The copied history and original copied artifacts are context for filing on the receiving side.
 
