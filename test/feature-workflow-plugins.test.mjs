@@ -308,11 +308,15 @@ test('Connections selects a local candidate without changing ownership or syncin
   assert.equal((await controller.call('POST', route, { name: 'Bad', url: second.origin + '/path' })).status, 400);
   assert.equal((await controller.call('POST', route, { name: 'Already there', url: first.origin + '/' })).status, 409);
   const oldAddress = 'http://127.0.0.1:9';
+  const duplicateName = await controller.call('POST', route, { name: '  EXISTING HUB  ', url: oldAddress });
+  assert.equal(duplicateName.status, 409);
+  assert.match(duplicateName.data.error, /name is already registered/);
   const added = await controller.call('POST', route, { name: 'Second hub', url: oldAddress });
   assert.equal(added.status, 200);
   assert.equal(added.data.selected, first.origin);
   assert.equal((await select(oldAddress)).data.selected, oldAddress);
   assert.equal((await edit(oldAddress, 'Duplicate', first.origin)).status, 409);
+  assert.equal((await edit(oldAddress, 'existing hub', second.origin)).status, 409);
   assert.equal((await edit(oldAddress, 'Second hub', second.origin)).data.selected, second.origin);
   assert.equal((await choose('remote', first.origin)).status, 409, 'an earlier status menu cannot send to the new device');
   assert.equal((await setPlugin(controller, 'device-handover', { enabled: true })).status, 200);
@@ -347,11 +351,15 @@ test('Connections selects a local candidate without changing ownership or syncin
   assert.equal((await owner(controller)).active, 'remote');
   assert.equal((await list()).selected, second.origin);
   assert.ok((await list()).candidates.some(candidate => candidate.url === oldAddress), 'registration survives a controller restart');
+  const removedUnused = await controller.call('DELETE', route, { url: oldAddress });
+  assert.equal(removedUnused.status, 200);
+  assert.equal(removedUnused.data.selected, second.origin);
+  assert.ok(!removedUnused.data.candidates.some(candidate => candidate.url === oldAddress));
+  assert.equal((await owner(controller)).active, 'remote');
   assert.equal((await select(first.origin)).status, 409);
   assert.equal((await choose('local', second.origin)).status, 200);
   await until(async () => (await owner(controller)).active === 'local', 'controller takes ownership back');
   assert.equal((await owner(second)).active, 'remote');
-  assert.equal((await controller.call('DELETE', route, { url: oldAddress })).status, 200);
   assert.equal((await controller.call('DELETE', route, { url: second.origin })).data.selected, first.origin);
   assert.deepEqual((await list()).candidates, [{ name: 'Existing hub', url: first.origin, configured: true }]);
   assert.equal((await edit(first.origin, 'Existing hub via new address', second.origin)).data.selected, second.origin);
@@ -360,6 +368,10 @@ test('Connections selects a local candidate without changing ownership or syncin
   assert.deepEqual((await list()).candidates, [{ name: 'Existing hub via new address', url: second.origin, configured: true }]);
   assert.equal((await list()).selected, second.origin);
   assert.deepEqual(await checks(), [{ url: second.origin, reachable: true }]);
+  assert.equal((await controller.call('DELETE', route, { url: second.origin })).status, 200);
+  await controller.stop();
+  await controller.start(config);
+  assert.deepEqual((await list()).candidates, [], 'the removed configured candidate stays out of the list');
 });
 
 test('a controller can register its first candidate in Connections without editing config.json', async () => {
