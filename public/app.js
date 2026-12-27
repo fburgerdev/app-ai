@@ -56,10 +56,11 @@ let armedDeferTimer = 0;
 // Hidden parts are hidden by CSS, so anything drawn later is hidden too; their keys
 // still work. Saved with the app's state, so laptop, Pi and phone look the same; a copy
 // in this browser hides them before the page has loaded.
+const deviceStatusSelector = '.device-status-wrap';
 const PARTS = [
   { group: 'Top bar', key: 'focus', label: 'Focus switch (Catch-up / Focus)', sel: '#focus-toggle' },
   { group: 'Top bar', key: 'reports', label: 'Daily reports', sel: '#open-reports' },
-  { group: 'Top bar', key: 'computer', label: 'Which computer works (Laptop / Pi)', sel: '.laptop-wrap' },
+  { group: 'Top bar', key: 'computer', label: 'Device status', sel: deviceStatusSelector },
   { group: 'Top bar', key: 'usage', label: 'Plan usage', sel: '#usage' },
   { group: 'Inbox drawer', key: 'new-thread', label: 'New thread button (Alt N still works)', sel: '#new-thread' },
   { group: 'Inbox drawer', key: 'coming', label: 'Events coming later', sel: '[data-part="coming"]' },
@@ -133,7 +134,7 @@ applyParts();
 const ROWS = {
   topbar: { label: 'Top bar', box: '.topbar', items: [
     ['inbox', 'Inbox', '#open-inbox'], ['gap', '↔ gap', '.top-space'], ['focus', 'Focus', '.focus-wrap'], ['reports', 'Reports', '#open-reports'],
-    ['computer', 'Laptop / Pi', '.laptop-wrap'], ['usage', 'Usage', '#usage'],
+    ['computer', 'Device status', deviceStatusSelector], ['usage', 'Usage', '#usage'],
     ['search', 'Search', '#open-search'], ['settings', 'Settings', '#open-settings']] },
   composer: { label: 'Reply box', box: '.composer-foot', items: [
     ['attach', 'Attach', '#attach'], ['effort', 'Effort', '#tier'], ['chat-provider', 'AI', '#chat-provider'], ['gap', '↔ gap', '.foot-space'], ['replies', 'Your own buttons', '#replies'],
