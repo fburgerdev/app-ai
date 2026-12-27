@@ -233,6 +233,20 @@ app.get('/api/companion-apps/local/:id/icon.svg', async (req, res) => {
   res.set('Content-Security-Policy', "sandbox; default-src 'none'");
   res.type('image/svg+xml').sendFile(icon.file, { dotfiles: 'allow', cacheControl: false });
 });
+// A reload also checks the standby that served the address in the address bar.
+// Check on that device before forwarding the rest of the page to the owner.
+let lastReloadCheck = 0;
+const refreshOnReload = (alsoPeer = false) => {
+  if (Date.now() - lastReloadCheck < 10_000) return;
+  lastReloadCheck = Date.now();
+  if (alsoPeer && (hubController() || link.isRemote())) void link.refreshRemoteUpdate();
+  if (!link.handoverInProgress()) void checkNow();
+};
+app.post('/api/update/refresh', (req, res, next) => {
+  if (!isLocal(req)) return hubController() ? res.sendStatus(403) : next();
+  res.sendStatus(202);
+  refreshOnReload(true);
+});
 if (linkBoot.membership) {
   // Keep the peer request's authentication and body intact across a standby.
   app.post(PEER_ROUTE, (req, res, next) => {
@@ -356,19 +370,10 @@ await link.initLink(config, {
     return { preference: handoverPreference(), installed: installed(HANDOVER_PLUGIN), dataSyncEnabled: data.enabled && !data.error };
   },
 });
-// A reload checks both sides of a durable pairing, including a hub in standby.
-// A busy host keeps working and its normal updater will try again.
-let lastReloadCheck = 0;
-const refreshLocalAndHub = () => {
-  if (Date.now() - lastReloadCheck < 10_000) return;
-  lastReloadCheck = Date.now();
-  if (hubController()) void link.refreshRemoteUpdate();
-  if (!link.handoverInProgress()) void checkNow();
-};
+// Reloads from another device check the owner after normal forwarding.
 app.post('/api/update/refresh', (req, res) => {
-  if (hubController() && !isLocal(req)) return res.sendStatus(403);
   res.sendStatus(202);
-  refreshLocalAndHub();
+  refreshOnReload();
 });
 let receiving = false;
 app.get('/api/device-handover', (req, res) => {
