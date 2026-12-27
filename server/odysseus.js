@@ -16,13 +16,16 @@ export function createOdysseus({ directory, entry }) {
     async run(thread, action, params = {}) {
       const companion = entry();
       if (!companion) throw new Error('Odysseus is unavailable on the current inbox device.');
+      // Only local launch actions may need to download and package Electron.
+      const launching = action === 'show' || action === 'activate';
+      const timeout = launching ? 295_000 : action === 'status' ? 1000 : 30_000;
       let response;
       try {
         response = await fetch(`http://127.0.0.1:${companion.port}/browser`, {
           method: 'POST',
           headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
           body: JSON.stringify({ ...params, thread, action }),
-          signal: AbortSignal.timeout(action === 'status' ? 1000 : 30000),
+          signal: AbortSignal.timeout(timeout),
         });
       } catch {
         throw new Error('Odysseus is starting or unavailable. Try opening the browser again in a moment.');

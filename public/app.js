@@ -2093,13 +2093,18 @@ function renderHead() {
       class: 'btn btn-quiet', type: 'button',
       onclick: async (event) => {
         const button = event.currentTarget;
+        const label = button.textContent;
         button.disabled = true;
+        button.textContent = 'Opening browser…';
         try {
           const result = await api('POST', `/api/threads/${t.id}/odysseus`, {});
           if (result.paused) toast('The tab is open. Choose Resume agent in Odysseus to share control.');
         }
         catch (error) { toast(error.message); }
-        finally { button.disabled = false; }
+        finally {
+          button.disabled = false;
+          button.textContent = label;
+        }
       },
     }, 'Open browser'));
   }
