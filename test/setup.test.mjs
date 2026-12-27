@@ -72,6 +72,6 @@ test('checkout setup isolates inboxes and reports the active code and data repos
   }, 'the configured instance starts on its saved port');
   assert.equal(state.config.dataDir, dataDir);
   assert.equal(state.settings.effort, 'high');
-  assert.equal(state.connections.app.repo, 'team/app-ai-fork');
-  assert.equal(state.connections.data.repo, 'theoater/data');
+  assert.equal(state.connections.app.repo, 'git@github.com:team/app-ai-fork.git');
+  assert.equal(state.connections.data.repo, 'https://github.com/theoater/data.git');
 });
