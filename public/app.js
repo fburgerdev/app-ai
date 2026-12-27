@@ -2279,12 +2279,14 @@ function updateButton() {
 // message added into the running turn. And "When?", while Claude works: "Add now"
 // (Claude reads it at its next step) or "Next" (runs after the turn, with its own tier).
 let newChatProvider = '';
+const useChatProvider = (chat) => S.settings.quickByProvider || (S.config.defaultChatProvider && (!chat || chat.kind === 'chat'));
 const chatProvider = () => {
   const chat = S.threads.get(S.current);
-  const selected = S.settings.quickByProvider && (chat ? chat.preferredProvider : newChatProvider);
-  return selected || chat?.sessionProvider || chat?.brainProvider || (chat?.sessionId ? 'claude' : S.settings.automaticProvider || 'claude');
+  const selected = useChatProvider(chat) && (chat ? chat.preferredProvider : newChatProvider);
+  const setupProvider = !chat || chat.kind === 'chat' ? S.config.defaultChatProvider : '';
+  return selected || chat?.sessionProvider || chat?.brainProvider || (chat?.sessionId ? 'claude' : setupProvider || S.settings.automaticProvider || 'claude');
 };
-const quickList = (provider = chatProvider()) => S.settings.quickByProvider && S.settings.providerQuickNames?.[provider]
+const quickList = (provider = chatProvider()) => useChatProvider(S.threads.get(S.current)) && S.settings.providerQuickNames?.[provider]
   || (S.settings.quickNames?.length ? S.settings.quickNames : S.settings.tierNames || []);
 const askDefault = (names = quickList()) => {
   const provider = S.settings.tiers?.[names[0]]?.provider || 'claude';
@@ -2887,7 +2889,7 @@ async function send(done = false, tier = '', mode = '', say = '') {
       dropPicks(from, answers);
       if (!done && running && !out.message) toast('Queued as Next: it runs when this turn ends.');
     } else {
-      const out = await api('POST', '/api/threads', { text, files, done, tier: done ? '' : tier, project: S.newProject, provider: S.settings.quickByProvider && newChatProvider });
+      const out = await api('POST', '/api/threads', { text, files, done, tier: done ? '' : tier, project: S.newProject, provider: useChatProvider() && newChatProvider });
       newChatProvider = '';
       S.threads.set(out.thread.id, out.thread);
       S.newProject = '';
@@ -4893,7 +4895,7 @@ function renderSettings() {
   const s = S.settings;
   const t = S.current ? S.threads.get(S.current) : null;
   const switchAI = document.querySelector('#chat-provider');
-  switchAI.hidden = !s.quickByProvider;
+  switchAI.hidden = !useChatProvider(t);
   const provider = chatProvider();
   const other = provider === 'claude' ? 'codex' : 'claude';
   switchAI.textContent = PROVIDER_LABELS[provider];

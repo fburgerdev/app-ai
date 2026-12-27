@@ -68,6 +68,7 @@ export const GOOGLE_TOKEN_FILE = path.join(DATA_DIR, 'google-token.json');
 const DEFAULTS = {
   // The local web address. Bound to this computer only.
   port: 4317,
+  defaultChatProvider: '',
 
   // The brain vault on GitHub and the branch that is its ground truth.
   brainRepo: '',
@@ -253,6 +254,7 @@ export function loadConfig() {
   }
   const topology = normalizeHandoverConfig(stored);
   const config = { ...DEFAULTS, ...stored, ...handoverProtocolConfig(topology), handoverTopology: topology };
+  if (!['claude', 'codex'].includes(config.defaultChatProvider)) config.defaultChatProvider = '';
   for (const key of ['google', 'queue', 'cards', 'report', 'github', 'repair', 'limits', 'leftOver', 'autoRetry', 'ci']) config[key] = { ...DEFAULTS[key], ...(stored[key] || {}) };
   if (process.env.APP_AI_PORT) config.port = Number(process.env.APP_AI_PORT);
   if (process.env.APP_AI_REPO_BASE) config.repoBase = process.env.APP_AI_REPO_BASE;

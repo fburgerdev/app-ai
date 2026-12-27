@@ -2,7 +2,7 @@
 // Claude Code that ships inside the Agent SDK. Run once:  npm run login
 // "npm run login -- status" shows whether you are signed in.
 //
-// ChatGPT (Codex, for the small jobs when Settings → General says so), with your ChatGPT
+// ChatGPT through Codex, with your ChatGPT
 // subscription:  npm run login -- codex      (a link and a code to enter in the browser,
 // so it works on the Pi too);  "npm run login -- codex status" shows whether it is.
 
@@ -11,6 +11,12 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 
+function run(command, args) {
+  const child = spawn(command, args, { stdio: 'inherit' });
+  child.on('error', (error) => { console.error(error.message); process.exitCode = 1; });
+  child.on('exit', (code) => { process.exitCode = code ?? 1; });
+}
+
 if (process.argv[2] === 'codex') {
   let script;
   try { script = require.resolve('@openai/codex/bin/codex.js'); } catch {
@@ -18,7 +24,7 @@ if (process.argv[2] === 'codex') {
     process.exit(1);
   }
   const action = process.argv[3] === 'status' ? ['login', 'status'] : ['login', '--device-auth'];
-  spawn(process.execPath, [script, ...action], { stdio: 'inherit' }).on('exit', (code) => process.exit(code ?? 0));
+  run(process.execPath, [script, ...action]);
 } else {
   const file = process.platform === 'win32' ? 'claude.exe' : 'claude';
   const candidates = [
@@ -41,5 +47,5 @@ if (process.argv[2] === 'codex') {
   }
 
   const action = process.argv[2] === 'status' ? ['auth', 'status'] : ['auth', 'login', '--claudeai'];
-  spawn(bin, action, { stdio: 'inherit' }).on('exit', (code) => process.exit(code ?? 0));
+  run(bin, action);
 }
