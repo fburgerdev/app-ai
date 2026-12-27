@@ -3734,7 +3734,13 @@ function handoverConnections(initial) {
   const bad = h('p', { class: 'panel-note is-error', role: 'status' });
   const state = h('span', { class: 'conn-state' });
   const note = connNote('');
-  const selected = h('select', { 'aria-label': 'Handover candidate', onchange: () => change('PUT', { url: selected.value }) });
+  const selected = h('select', { 'aria-label': 'Handover candidate', onchange: () => {
+    if (view.reason) {
+      selected.value = view.selected;
+      return;
+    }
+    if (selected.value !== view.selected) void change('PUT', { url: selected.value });
+  } });
   const edit = h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => {
     const device = view.candidates.find(candidate => candidate.url === view.selected);
     if (!device) return;
@@ -3780,10 +3786,12 @@ function handoverConnections(initial) {
     selected.replaceChildren(...view.candidates.map(device => {
       const reachable = connections.get(device.url) ?? (device.url === view.selected ? view.online : null);
       const status = reachable == null ? '' : reachable ? ' · Reachable' : ' · Unreachable';
-      return h('option', { value: device.url }, `${device.name} (${device.url})${status}`);
+      return h('option', { value: device.url, disabled: Boolean(view.reason) && device.url !== view.selected },
+        `${device.name} (${device.url})${status}`);
     }));
     selected.value = view.selected;
-    selected.disabled = edit.disabled = remove.disabled = Boolean(view.reason) || saving || Boolean(editing);
+    selected.disabled = saving || Boolean(editing);
+    edit.disabled = remove.disabled = selected.disabled || Boolean(view.reason);
     remove.hidden = !view.candidates.some(device => device.url === view.selected && !device.configured);
     check.disabled = checking;
     check.textContent = checking ? 'Checking…' : 'Check connections';
