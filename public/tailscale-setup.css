@@ -1,0 +1,23 @@
+.tailscale-setup-details {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tailscale-setup-command,
+.tailscale-setup-address {
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--bright);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tailscale-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
