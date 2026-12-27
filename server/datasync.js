@@ -51,6 +51,7 @@ export const IGNORE = [
   '/threads/*/work/',
   '/purge-history.json',
   '/link.json',
+  '/device-ownership.json',
   '/handoff.json',
   '/prune-run.json',
   '/usage-sessions.json',
@@ -95,6 +96,63 @@ export const handoverRevision = () => git(DATA_DIR, ['rev-parse', 'HEAD']).then(
 export async function receiveHandover(revision) {
   if (!status.enabled || !/^[a-f0-9]{40}$/.test(revision || '')) throw Error('Missing app-ai handover revision.');
   await pullNow({ revision });
+}
+
+// Equal devices have a separate, signed ownership ref. These operations share
+// the data repo's Git queue, including its FETCH_HEAD.
+export function readDeviceLedger(ref) {
+  return serial(async () => {
+    try { await git(DATA_DIR, ['fetch', '--quiet', 'origin', ref], { timeout: 8000 }); }
+    catch (error) {
+      if (!/couldn't find remote ref/.test(error.stderr || '')) throw error;
+      return null;
+    }
+    const oid = (await git(DATA_DIR, ['rev-parse', 'FETCH_HEAD'])).trim();
+    const entry = JSON.parse((await git(DATA_DIR, ['show', '-s', '--format=%B', oid])).trim());
+    return { oid, entry };
+  });
+}
+
+export function writeDeviceLedger(ref, base, entry) {
+  return serial(async () => {
+    // An empty tree keeps inbox files and history out of the ownership ref.
+    const empty = path.join(DATA_DIR, 'device-ledger-tree.tmp');
+    let tree;
+    fs.writeFileSync(empty, '');
+    try { tree = (await git(DATA_DIR, ['hash-object', '-w', '-t', 'tree', empty])).trim(); }
+    finally { fs.rmSync(empty, { force: true }); }
+    const parent = base ? ['-p', base] : [];
+    const oid = (await git(DATA_DIR, ['commit-tree', tree, ...parent, '-m', JSON.stringify(entry)])).trim();
+    await git(DATA_DIR, ['push', '--quiet', `--force-with-lease=${ref}:${base}`, 'origin', `${oid}:${ref}`], { timeout: 15_000 });
+    return { oid, entry };
+  });
+}
+
+export async function saveDeviceRevision() {
+  if (!status.enabled) throw Error('Configure the shared inbox data repository.');
+  await saveNow('device handover');
+  return serial(async () => {
+    const revision = await handoverRevision();
+    if (!(await fetchOrigin()) ||
+        (await git(DATA_DIR, ['rev-parse', `origin/${config.dataBranch}`])).trim() !== revision ||
+        (await git(DATA_DIR, ['--no-optional-locks', 'status', '--porcelain'])).trim())
+      throw Error('The active inbox has changes that have yet to reach the shared repository.');
+    return revision;
+  });
+}
+
+export function receiveDeviceRevision(revision) {
+  return serial(async () => {
+    if (!status.enabled || !await fetchOrigin() ||
+        !await gitOk(DATA_DIR, ['merge-base', '--is-ancestor', revision, `origin/${config.dataBranch}`]))
+      throw Error('The new inbox owner is waiting for the saved data revision.');
+    // Standbys cannot have newer inbox work. Taking the owner's snapshot also
+    // preserves its deletions and discards stale state left by a legacy pair.
+    await git(DATA_DIR, ['reset', '--quiet', '--hard', `origin/${config.dataBranch}`]);
+    fs.writeFileSync(path.join(DATA_DIR, '.gitignore'), IGNORE);
+    rewrittenFrom = '';
+    await reload({ strict: true });
+  });
 }
 
 async function hasCommits() {
@@ -183,8 +241,9 @@ export function clearStaleLock(dir = DATA_DIR, { olderThan = 150_000 } = {}) {
 // Folders that are ignored now but were committed before the rule existed leave the
 // saved state (the files stay on disk).
 async function untrackIgnored() {
-  if (!(await git(DATA_DIR, ['ls-files', '--', 'worktrees', 'shared']).catch(() => '')).trim()) return;
-  await git(DATA_DIR, ['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--', 'worktrees', 'shared']).catch(() => {});
+  const local = ['worktrees', 'shared', 'config.json', 'google-token.json', 'link.json', 'device-ownership.json', 'handoff.json'];
+  if (!(await git(DATA_DIR, ['ls-files', '--', ...local])).trim()) return;
+  await git(DATA_DIR, ['rm', '-r', '-f', '--cached', '--quiet', '--ignore-unmatch', '--', ...local]);
 }
 
 // A secret value in a thread's conversation (Florian typed it, or a tool's output
@@ -319,8 +378,13 @@ export function pickThread(ours, theirs, host) {
   return { side, text: `${JSON.stringify(win, null, 2)}\n` };
 }
 
-async function reload() {
-  for (const fn of reloaders) { try { await fn(); } catch (err) { log(`app data: reload failed: ${err.message}`); } }
+async function reload({ strict = false } = {}) {
+  for (const fn of reloaders) {
+    try { await fn(); } catch (err) {
+      if (strict) throw err;
+      log(`app data: reload failed: ${err.message}`);
+    }
+  }
   events.emit('reloaded', {});
 }
 
