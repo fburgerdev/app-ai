@@ -1117,7 +1117,8 @@ async function runTurn(threadId, prompt) {
       // Codex fixes the tool list at thread/start. Replay the transcript once when
       // upgrading an existing session that now has access to the workbench tool.
       const needsWorkbench = p === 'codex' && base.secretsKey && base.artifactsShell && !thread.codexWorkbenchTool;
-      const browserChanged = p === 'codex' && (browser ? 'input-v1' : null) !== (thread.codexOdysseusTools || null);
+      const browserVersion = browser?.tools.some(tool => tool.name === 'create_tab') ? 'tabs-v2' : browser ? 'input-v1' : null;
+      const browserChanged = p === 'codex' && browserVersion !== (thread.codexOdysseusTools || null);
       const resume = needsWorkbench || browserChanged ? undefined : sessionOf(p);
       const cold = !resume && store.readMessages(threadId).length > 1;
       let out = await runAgent({ ...base, provider: p, prompt: cold ? recap(threadId, ask) : ask, resume });

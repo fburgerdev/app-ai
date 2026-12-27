@@ -4,6 +4,29 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { connectOdysseus, createOdysseus, odysseusTools } from '../server/odysseus.js';
 
+test('a fresh thread can create and target tabs through a paired desktop', async () => {
+  const calls = [];
+  const tabId = 'c0d80aac-1603-43c7-8971-f93014643cff';
+  const devices = {
+    browserPeers: () => [{ id: 'desktop' }],
+    async sendBrowserCommand(device, command) {
+      calls.push({ device, ...command });
+      return command.action === 'status' ? { connected: false, supportsTabs: true } : { tabId };
+    },
+  };
+  const connect = thread => connectOdysseus(thread, { available: () => false }, devices);
+  const server = await odysseusTools({ connect }, 'owner', {});
+  const run = (name, args) => server.tools.find(tool => tool.name === name).handler(args);
+  await run('create_tab', {});
+  await run('list_tabs', {});
+  await run('click', { tabId, x: 30, y: 40 });
+  await run('close_tab', { tabId });
+  assert.deepEqual(calls.map(call => call.action), ['status', 'create_tab', 'list_tabs', 'click', 'close_tab']);
+  assert.ok(calls.every(call => call.thread === 'owner' && call.device === 'desktop'));
+  assert.equal(calls[3].tabId, tabId);
+  assert.equal(calls[4].tabId, tabId);
+});
+
 test('a linked tab gets browser tools on the desktop and through the owner’s relay', async () => {
   const requests = [];
   const auth = [];
