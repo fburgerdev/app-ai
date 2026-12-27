@@ -177,16 +177,19 @@ test('the migrated inbox accepts the same pairing after an owner move and dedupl
     await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve));
     const url = 'http://127.0.0.1:' + relay.address().port;
     let child;
-    const call = async (route, body, status = 200) => {
+    const request = async (route, body) => {
       const response = await fetch(base + route, body === undefined ? undefined : {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       });
-      const payload = await response.text();
-      assert.equal(response.status, status, payload);
-      return JSON.parse(payload);
+      return { status: response.status, payload: await response.json() };
+    };
+    const call = async (route, body) => {
+      const { status, payload } = await request(route, body);
+      assert.equal(status, 200, JSON.stringify(payload));
+      return payload;
     };
     return {
-      descriptor: { id, name: id, url }, data, base, call,
+      descriptor: { id, name: id, url }, data, base, call, request,
       handoff: (action, fields) => call('/api/handoff', { action, ...fields }),
       async start(config) {
         fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({
@@ -236,10 +239,20 @@ test('the migrated inbox accepts the same pairing after an owner move and dedupl
   await watchOwner(desk, 'hub', 1);
   await watchOwner(other, 'hub', 1);
   assert.equal((await hub.handoff('profile')).local.id, peer.id);
+  // The periodic ledger refresh can start between reading the owner and writing
+  // membership. Retry only the explicit busy response, which accepts no write.
+  const changeMembership = async (route, body) => {
+    const result = await until(async () => {
+      const response = await hub.request(route, body);
+      if (response.status === 409 && response.payload.error === 'Wait for the current ownership change to finish.') return false;
+      return response;
+    }, route + ' waits for the ledger refresh', 3000);
+    assert.equal(result.status, 200, JSON.stringify(result.payload));
+  };
   for (const candidate of [desk, other]) {
-    await hub.call('/api/devices/register', { ...candidate.descriptor, owner: 'hub', epoch: 1 });
+    await changeMembership('/api/devices/register', { ...candidate.descriptor, owner: 'hub', epoch: 1 });
   }
-  await hub.call('/api/devices/transfer', { to: 'desk', owner: 'hub', epoch: 1 });
+  await changeMembership('/api/devices/transfer', { to: 'desk', owner: 'hub', epoch: 1 });
   await watchOwner(desk, 'desk', 2);
   await watchOwner(other, 'desk', 2);
   await hub.stop();
