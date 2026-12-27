@@ -87,6 +87,7 @@ export function quickNames(quick = load().quick) {
 export const BACKGROUND_PROVIDERS = ['claude', 'codex'];
 
 const DEFAULTS = {
+  allowedHosts: [],
   quickByProvider: false,
   providerDefaults: {},
   background: 'claude',
@@ -166,6 +167,23 @@ const cleanAlt = (alt, base = DEFAULTS.alt) => ({
 });
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+export function cleanAllowedHost(value) {
+  if (typeof value !== 'string') return '';
+  const input = value.trim();
+  const match = /^(https?:\/\/)?(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::(\d{1,5}))?\/?$/i.exec(input);
+  if (!match) return '';
+  try {
+    const url = new URL(match[1] ? input : 'https://' + input);
+    if (!url.hostname.startsWith('[') && (url.hostname.length > 253 ||
+      !url.hostname.replace(/\.$/, '').split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))) return '';
+    return !match[1] && match[2] ? url.hostname + ':' + Number(match[2]) : url.host;
+  } catch { return ''; }
+}
+
+const cleanAllowedHosts = (values) => [...new Set(values.map(cleanAllowedHost).filter(Boolean))];
+
+export function savedAllowedHosts() { return load().allowedHosts; }
+
 let state = null;
 
 function load() {
@@ -177,6 +195,7 @@ function load() {
     // first start
   }
   state = { ...DEFAULTS, ...stored };
+  state.allowedHosts = Array.isArray(state.allowedHosts) ? cleanAllowedHosts(state.allowedHosts) : [];
   if (!MODELS.includes(state.model)) state.model = DEFAULTS.model;
   if (!EFFORTS.includes(state.effort)) state.effort = DEFAULTS.effort;
   // Until 13-11-2026 a fixed tier could be set here too. Such a state reads as Auto now.
@@ -262,6 +281,7 @@ export function focusFrom(patch, sleep, now = Date.now()) {
 
 export function setState(patch) {
   const next = { ...load() };
+  if (Array.isArray(patch.allowedHosts)) next.allowedHosts = cleanAllowedHosts(patch.allowedHosts);
   if (typeof patch.mood === 'string') next.mood = patch.mood.slice(0, 300);
   if (MODELS.includes(patch.model)) next.model = patch.model;
   if (EFFORTS.includes(patch.effort)) next.effort = patch.effort;

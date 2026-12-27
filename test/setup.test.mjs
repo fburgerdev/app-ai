@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -76,6 +77,31 @@ test('checkout setup isolates inboxes and reports the active code and data repos
   assert.equal(state.settings.effort, 'high');
   assert.equal(state.connections.app.repo, 'git@github.com:team/app-ai-fork.git');
   assert.equal(state.connections.data.repo, 'https://github.com/theoater/data.git');
+
+  const laptopHost = 'laptop.test.ts.net:8443';
+  const changeHost = (method, host, headers = { 'Sec-Fetch-Site': 'same-origin' }) => fetch(base + '/api/allowed-hosts', {
+    method, headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ host }),
+  });
+  const viaLaptopHost = () => new Promise((resolve, reject) => {
+    http.get(base + '/api/health', { headers: { Host: laptopHost } }, response => {
+      response.resume();
+      resolve(response.statusCode);
+    }).on('error', reject);
+  });
+  assert.equal(await viaLaptopHost(), 403);
+  assert.equal((await changeHost('POST', laptopHost, { 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+  assert.equal((await changeHost('POST', '*.test.ts.net')).status, 400);
+  const added = await changeHost('POST', 'https://' + laptopHost + '/');
+  assert.equal(added.status, 200);
+  assert.deepEqual((await added.json()).savedHosts, [laptopHost]);
+  assert.equal(await viaLaptopHost(), 200);
+  const backedUpHosts = () => JSON.parse(execFileSync('git', ['show', 'main:state.json'], {
+    cwd: remote, env, encoding: 'utf8',
+  })).allowedHosts;
+  await until(() => backedUpHosts()?.includes(laptopHost), 'the new host reaches the data repository');
+  assert.equal((await changeHost('DELETE', laptopHost)).status, 200);
+  assert.equal(await viaLaptopHost(), 403);
+  await until(() => backedUpHosts()?.length === 0, 'removing the host syncs to the data repository');
 
   const response = await fetch(base + '/api/threads', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },

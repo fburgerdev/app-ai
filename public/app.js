@@ -3689,6 +3689,7 @@ async function fillConnections(body, token) {
     !devices.error && h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => openSettings('plugins') }, 'Open Plugins')));
   const c = await connections;
   if (!c || token !== settingsToken) return;
+  body.append(allowedHostsBlock(c.remote));
   const block = connBlock;
   const note = connNote;
 
@@ -3727,6 +3728,58 @@ async function fillConnections(body, token) {
   }
 
   body.append(secretsBlock());
+}
+
+function allowedHostsBlock(initial) {
+  let view = initial;
+  let saving = false;
+  const list = h('div', { class: 'allowed-host-list' });
+  const status = h('p', { class: 'panel-note', role: 'status' });
+  const input = h('input', { required: true, spellcheck: false, autocomplete: 'off', placeholder: 'laptop.example.ts.net:8443' });
+  const add = h('button', { type: 'submit', class: 'btn' }, 'Add host');
+  const form = h('form', { class: 'handover-fields', onsubmit: (event) => {
+    event.preventDefault();
+    void change('POST', input.value);
+  } }, h('label', {}, 'Hostname or address', input), add);
+
+  function draw() {
+    input.disabled = saving;
+    add.disabled = saving;
+    list.replaceChildren(...view.allowedHosts.map(host => {
+      const configured = view.configuredHosts?.includes(host);
+      return h('div', { class: 'allowed-host-row' }, h('span', {}, host),
+        configured || !view.savedHosts?.includes(host)
+          ? h('span', { class: 'panel-note' }, 'From config.json')
+          : h('button', {
+            type: 'button', class: 'btn btn-quiet', disabled: saving, 'aria-label': 'Remove ' + host,
+            onclick: () => change('DELETE', host),
+          }, 'Remove'));
+    }));
+  }
+
+  async function change(method, host) {
+    if (saving) return;
+    saving = true;
+    status.textContent = '';
+    status.classList.remove('is-error');
+    draw();
+    try {
+      view = await api(method, '/api/allowed-hosts', { host });
+      if (method === 'POST') input.value = '';
+      status.textContent = 'Allowed hosts saved.';
+    } catch (error) {
+      status.classList.add('is-error');
+      status.textContent = error.message;
+    } finally {
+      saving = false;
+      draw();
+      input.focus();
+    }
+  }
+
+  draw();
+  return connBlock('Allowed hosts', { text: '' },
+    connNote('Add the address you use to reach this inbox through a proxy or Tailscale Serve.'), list, form, status);
 }
 
 function handoverConnections(initial) {
