@@ -14,6 +14,7 @@ import { runThread, decide, innerCommand, readPaths, toDynamicTools } from '../s
 import { buildPolicy } from '../server/policy.js';
 import { setSecrets } from '../server/secrets.js';
 import { defineServer, defineTool, ok } from '../server/mcptools.js';
+import { odysseusTools } from '../server/odysseus.js';
 import { cleanQuick, allTiers } from '../server/state.js';
 import { threadProvider } from '../server/providers/index.js';
 
@@ -57,6 +58,20 @@ rl.on('line', async (line) => {
   note('turn/started', { threadId: tid, turn: { id: 'tu-1' } });
   if (/SLOW/.test(prompt)) await new Promise((r) => { onSteer = r; });
   const said = [];
+  if (prompt === 'browser-check') {
+    const invoke = (tool, args) => ask('item/tool/call', { threadId: tid, turnId: 'tu-1', callId: tool, namespace: 'odysseus', tool, arguments: args });
+    const tab = await invoke('create_tab', {});
+    if (!tab.success) said.push(tab.contentItems[0].text);
+    else {
+      const { tabId } = JSON.parse(tab.contentItems[0].text);
+      const opened = await invoke('open', { address: 'example.org', tabId });
+      const page = await invoke('read', { tabId });
+      said.push(opened.contentItems[0].text, page.contentItems[0].text);
+    }
+    note('item/completed', { threadId: tid, item: { type: 'agentMessage', id: 'browser', text: said.join(' ') } });
+    note('turn/completed', { threadId: tid, turn: { id: 'tu-1', status: 'completed', error: null } });
+    return;
+  }
   if (prompt === 'secret-check') {
     const invoke = async (script) => ask('item/tool/call', { threadId: tid, turnId: 'tu-1', callId: 'probe', namespace: 'app', tool: 'run_workbench_script', arguments: { script, secrets: ['dummy'] } });
     for (const script of ['probe.cjs', '../probe.cjs']) {
@@ -120,6 +135,37 @@ test('a turn on ChatGPT: the policy answers, the tool is called, the text stream
   assert.ok(events.some((e) => e.type === 'tool-input' && e.name === 'Write' && e.input.file_path.endsWith('Mail.md')));
   assert.deepEqual(out.usage, { input_tokens: 600, output_tokens: 50, cache_read_input_tokens: 400, cache_creation_input_tokens: 0 });
   assert.equal(out.cost, 0);
+});
+
+test('Codex can create, navigate and read an owned Odysseus tab in new and resumed sessions', async () => {
+  const calls = [];
+  const thread = 'browser-thread';
+  const tabId = 'c0d80aac-1603-43c7-8971-f93014643cff';
+  const odysseus = await odysseusTools({
+    async connect(owner) {
+      assert.equal(owner, thread);
+      return {
+        supportsTabs: true,
+        async run(action, args) {
+          calls.push([action, args]);
+          if (action === 'create_tab') return { tabId };
+          if (action === 'open') return { url: 'https://example.org/' };
+          return { title: 'Example Domain' };
+        },
+      };
+    },
+  }, thread, {});
+  const run = extra => runThread(params({ prompt: 'browser-check', ...extra }), { bin, slug: 'test', ...helpers });
+  const first = await run({ mcpServers: { odysseus } });
+  assert.match(first.text, /Navigated to https:\/\/example\.org\/.*"title":"Example Domain"/);
+  const resumed = await run({ resume: first.sessionId, mcpServers: { odysseus } });
+  assert.equal(resumed.text, first.text);
+  const withoutBrowser = await run({});
+  assert.match(withoutBrowser.text, /No tool odysseus\.create_tab/);
+  const extraction = await run({ mode: 'extract', mcpServers: { odysseus } });
+  assert.match(extraction.text, /not available/);
+  const expected = [['create_tab', {}], ['open', { address: 'example.org', tabId }], ['read', { tabId }]];
+  assert.deepEqual(calls, [...expected, ...expected]);
 });
 
 test('a Codex workbench call injects only requested secrets and redacts both streams before returning', async () => {
