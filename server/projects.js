@@ -60,7 +60,7 @@ function noteChanged(name) {
 // in one of its threads, or the last change to its note in the vault).
 export function projectTree() {
   const file = indexFile();
-  if (!file) return { groups: [], causes: [], missing: true };
+  if (!file) return { groups: [], missing: true };
   try { followRenames(); } catch { /* the outline shows what it can */ }
   const groups = withAreaFiles(parseIndexFile(file));
   const threads = store.listThreads().filter((t) => t.project && t.kind !== 'card');
