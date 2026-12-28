@@ -106,3 +106,57 @@ Legacy pairs keep their saved owner and adopt the plugin on discovery. The local
 - `server.mjs` is optional. Its synchronous `update(data, action, value)` returns serializable data, or `undefined` for no change. Optional `disable(data)` can stop active work while preserving preferences. Data is visible to the app's browser, so store preferences there and keep credentials in the installation's secret storage.
 
 Install libraries you trust. Enabled plugin code runs inside the app's browser and any plugin server module runs in the app's Node process.
+
+## Inbox extension v1
+
+The optional manifest field below adds capabilities to plugin API 1. Omit capabilities you do not use. Each flag defaults to false, and `oauth` requires `requests`. This extension works without a vault.
+
+```json
+{
+  "id": "instagram",
+  "name": "Instagram",
+  "apiVersion": 1,
+  "toolbar": { "id": "instagram-btn", "label": "Instagram", "after": "settings" },
+  "inbox": { "version": 1, "requests": true, "oauth": true, "drafting": true }
+}
+```
+
+### Browser requests
+
+- With `requests` enabled, `mount(context)` also receives `currentThreadId()` and `request(action, value)`. Call `currentThreadId()` at click time. It returns the displayed inbox thread's ID or `null`. The plugin can use its toolbar button to open its own drafts view filtered by that ID and use its existing `settings(body)` function for account configuration. The request returns JSON or a JPEG `Blob`. Use an object URL for a thumbnail and revoke it when the preview closes.
+- The wire endpoint is `POST /api/plugins/<id>/request` with `Content-Type: application/json` and a JSON body `{action, value}` (64 KiB maximum). Actions match `[a-z][a-z0-9-]{0,39}`. Only the app's same-origin page may call it. The ingress checks `Sec-Fetch-Site: same-origin` and compares any supplied `Origin` to the exact inbox origin before device forwarding. There is no cross-origin browser support.
+- Export `async request({action, value}, host)` in `server.mjs`, returning `{json: value}` or `{jpeg: buffer}`. The JPEG response supports re-encoded preview thumbnails up to 2 MiB. The host checks JPEG markers and sets the content type, nosniff, sandbox and no-store headers. Decode and re-encode thumbnails in the plugin. Return only browser-safe fields in JSON.
+- Host errors are JSON `{code, error}`. The browser request rejects with those fields exposed as `Error.code` and `Error.message`, plus `Error.status`. Call `host.fail(code)` with `invalid_request` (400), `invalid_state` (400), `forbidden` (403), `not_found` (404), `conflict` (409), `upstream` (502) or `unavailable` (503). Unexpected exceptions are reported as `internal_error` (500) without the exception text. The existing forwarding layer can also report owner or connection errors. Unavailable capabilities and disabled plugins return 404 on valid requests.
+- The handler runs on the inbox's current owner. Handover counts an accepted request as active until the handler finishes. Call `host.assertActive()` immediately before an external side effect, especially after an await. It throws if the capability or ownership has been lost. Perform authorization, preview token checks and replay protection in the plugin. A publish action should require deliberate browser confirmation of the snapshotted account, caption and media. Keep it out of agent tools and the synchronous settings update hook.
+
+### OAuth callback
+
+With `oauth` enabled the browser context also provides `callbackUrl`, built from the inbox page's origin and the fixed path `/api/plugins/<id>/oauth/callback`. For Instagram the path is `/api/plugins/instagram/oauth/callback`. Register the full URL at the provider and use the exact same URL when starting and completing OAuth. The browser can pass this URL in the start action. The plugin should accept only its configured private inbox redirect URI and bind it to the attempt. For HTTPS use a private inbox hostname already allowed by app-ai, with a loopback TLS proxy preserving the host and setting `X-Forwarded-Host` and `X-Forwarded-Proto: https`. The handoff-only Tailscale endpoint is not an inbox hostname. Open the inbox on the registered origin before connecting. The redirect is followed by the user's browser, so the endpoint can stay on the private network.
+
+- The only callback is a top-level GET with one `state` (16–512 base64url characters) and either one `code` or one `error` from the provider. It sends `Cache-Control: no-store`. This route allows cross-site navigation, remains subject to the inbox Host and owner checks, and counts as a write for handover. HEAD cannot run the callback.
+- Export `async consumeOAuthState(state, host)`. Generate state with a secure random generator when starting the flow, store a short-lived record bound to the exact redirect URI and attempt, and atomically take the record in this function. Return the validated record or a falsy value. `host.storage.take(key)` supplies the one-use primitive. A lowercase hex hash of the state with an OAuth-specific prefix fits the storage key grammar. The host will only call the exchange function after a truthy return.
+- Export `async oauthCallback({code, error, pending}, host)`. It receives the consumed record as `pending`. Handle cancellation and exchange the code in the plugin, then return normally for a fixed 303 redirect to `/` or throw a safe error with `host.fail(code)`. Do not send tokens, provider errors or OAuth state back to the browser. The callback and any private data remain local to the inbox owner; a new owner needs its own connection.
+
+### Server storage and thread files
+
+- `host.storage.get(key)`, `set(key, buffer)`, `delete(key)` and `take(key)` are synchronous. Reads and takes return a new `Buffer` or `null`. Each entry is limited to 25 MiB. Keys match `[a-z0-9][a-z0-9_-]{0,99}`. Files are namespaced by plugin ID in the current installation's Git-ignored private storage, with 0700 directories and 0600 files on POSIX. On Windows the app data directory must be protected by the user's profile ACL. Storage stays out of app state, the vault, Git backup and handover. Use it for account credentials, one-use state and local snapshots. It persists across restart and plugin disable/enable.
+- `host.threadFiles(threadId)` returns `{uploads, artifacts}`. Uploads are image refs `{kind: "upload", name}`. Artifacts are `{name, versions: [number, ...]}` for shown JPEG and JSON artifacts. Names are exact single filenames. The request's thread ID comes from the inbox, never from a path embedded in a draft.
+- `host.readImage(threadId, ref)` returns `{bytes: Buffer, contentType}`. It accepts a JPEG, PNG or WebP thread upload by exact name, or a shown JPEG artifact with `{kind: "artifact", name, version}` and an explicit positive integer version. The host checks the applicable signature and limits each file to 25 MiB. The plugin should enforce its own decoded-pixel and output limits.
+- `host.readJsonArtifact(threadId, ref)` takes the same versioned artifact ref for a shown `.json` file and returns parsed JSON (256 KiB maximum). Validate the schema in the plugin. Only resolve subsequent image references inside that same thread. These APIs keep paths on the server, reject symlinks and never fill secret placeholders. Snapshot validated bytes with the caption and selected account before presenting them for approval.
+
+### Drafting hook and Instagram draft manifest
+
+With `drafting` enabled, export the synchronous `draftingInstruction({threadId, uploads, artifacts})` from `server.mjs`. Return a short string or nothing. The host appends up to 12,000 characters to ordinary conversation turns even without a vault. The inputs have the same ref shapes as `host.threadFiles`. Instruct the model to create an artifact only when asked to draft for this workflow. The hook receives filenames as untrusted data and should format them as data. It receives no plugin credentials.
+
+For Instagram, show a JSON artifact with a filename ending in `.instagram.json` and this versioned shape. A single image uses one entry. A carousel uses multiple entries in publish order. The plugin selects and binds the account during review. A manifest is a draft and carries no publish approval.
+
+```json
+{
+  "version": 1,
+  "caption": "Photos from our first plant-based lunch.",
+  "images": [
+    { "kind": "upload", "name": "lunch.jpg" },
+    { "kind": "artifact", "name": "Team photo.jpg", "version": 2 }
+  ]
+}
+```

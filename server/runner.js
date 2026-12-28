@@ -44,14 +44,16 @@ import { isOwnPin, pingLine } from './pings.js';
 import { odysseusTools } from './odysseus.js';
 
 let config;
+let draftPluginInstructions;
 let browserCompanion;
 export const setBrowserCompanion = companion => { browserCompanion = companion; };
 const running = new Map(); // threadId -> { abort: AbortController, parts: [] }
 const waiting = []; // threadIds waiting for a free slot
 const heldPrompt = new Map(); // threadId -> the message a turn started again after a hold is really about
 
-export function initRunner(cfg) {
+export function initRunner(cfg, { pluginInstructions } = {}) {
   config = cfg;
+  draftPluginInstructions = pluginInstructions;
   ship.onMergeFailed(mergeFailed);
   repos.onGranted((full, threadId) => resumeParked(full, threadId));
   stack.initStack(cfg, { send: sendMessage, stop: stopTurn, isRunning });
@@ -1045,7 +1047,7 @@ async function runTurn(threadId, prompt) {
       cwd: usingVault && brain.vaultWritable() ? brain.brainDir() : workDir,
       systemAppend: thread.filesItself ? `${instructions}\n\n${filingPolicy?.followUpSystem || FILING_SYSTEM}`
         : stack.isPart(thread) ? `${instructions}\n\n${readPrompt(thread.kind === stack.MERGE ? 'stack-merge.md' : 'stack-task.md', { lead: thread.lead || '', branch: thread.stackBase || thread.repoBranch || '', repo: thread.repo || '' })}`
-          : instructions,
+          : [instructions, await draftPluginInstructions?.(threadId)].filter(Boolean).join('\n\n'),
       repoDir,
       reposDir: config.reposDir,
       repoRoots: [repos.dirsForPolicy().worktrees, repos.dirsForPolicy().shared],
