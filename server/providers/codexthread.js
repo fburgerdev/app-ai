@@ -187,7 +187,7 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
     servers.app = { ...servers.app, tools: [...servers.app.tools, workbenchTool({ workDir, repoDir, signal })] };
   }
   const { specs, handlers } = toDynamicTools(servers);
-  const policy = buildPolicy({ mode, cwd, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, google: Boolean(servers.google), repoDir, reposDir, repoRoots, repoShared, vaultWrite: Boolean(vaultWrite) });
+  const policy = buildPolicy({ mode, cwd, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, google: Boolean(servers.google), odysseus: servers.odysseus, repoDir, reposDir, repoRoots, repoShared, vaultWrite: Boolean(vaultWrite) });
 
   let sessionId = resume || null;
   let turnId = null;

@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { withEnv } from './secrets.js';
+import { isToolServer } from './mcptools.js';
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS']);
@@ -95,8 +96,11 @@ export function sharedRefusal(file, rules) {
 }
 
 // Builds the function the SDK calls before every tool use that needs a decision.
-export function buildPolicy({ mode, cwd, artifactsDir, workDir = '', readDirs = [], protectedPaths = [], shell = false, artifactsShell = false, google = false, repoDir = () => null, reposDir = '', repoRoots = [], repoShared = () => null, secretsKey = '', vaultWrite = false }) {
+export function buildPolicy({ mode, cwd, artifactsDir, workDir = '', readDirs = [], protectedPaths = [], shell = false, artifactsShell = false, google = false, odysseus, repoDir = () => null, reposDir = '', repoRoots = [], repoShared = () => null, secretsKey = '', vaultWrite = false }) {
   const readable = [cwd, artifactsDir, workDir, ...readDirs, reposDir, ...repoRoots].filter(Boolean);
+  const browserTools = mode === 'thread' && isToolServer(odysseus)
+    ? new Set(odysseus.tools.map(tool => `mcp__odysseus__${tool.name}`))
+    : new Set();
   const target = (input) => {
     const p = input.file_path || input.notebook_path || input.path;
     return p ? path.resolve(cwd, String(p)) : null;
@@ -188,6 +192,8 @@ export function buildPolicy({ mode, cwd, artifactsDir, workDir = '', readDirs = 
     if (toolName.startsWith('mcp__google__')) {
       return mode === 'thread' && google ? allow(input) : deny('Gmail and Calendar are not connected in this app.');
     }
+
+    if (browserTools.has(toolName)) return allow(input);
 
     // The app's own tools for a thread (spinning off another thread).
     if (toolName.startsWith('mcp__app__')) {
