@@ -363,7 +363,8 @@ export function createHandoff({ port, name, knownProject, closeThread, checkThre
     const thread = store.getThread(input.thread);
     if (!thread) fail('Thread not found.', 404);
     if (thread.handedTo?.peerId === peer.id && thread.state === 'done') return { thread };
-    if (thread.state !== 'ready' || thread.stackOf || thread.stack || !['chat', 'mail-reply'].includes(thread.kind) ||
+    if (thread.stackOf || thread.stack) fail('Threads in a stack can’t be handed off.', 409);
+    if (thread.state !== 'ready' || !['chat', 'mail-reply'].includes(thread.kind) ||
       thread.deferred || thread.queued?.length || thread.pending?.length || thread.unsent?.length) fail('Handoff needs an idle conversation with no queued replies or unsent answers.', 409);
     if (pending.has(thread.id)) fail('This thread is already being handed off.', 409);
     pending.add(thread.id);
