@@ -222,7 +222,7 @@ export function mountPlugins(app, root, log, {
           if (!browser) throw new Error('browser.js is missing');
           const server = file(dir, 'server.mjs');
           if (inbox !== undefined && (!server || inbox?.version !== 1 ||
-              ['requests', 'oauth', 'drafting'].some(key => Object.hasOwn(inbox, key) && typeof inbox[key] !== 'boolean') ||
+              ['requests', 'oauth', 'drafting', 'background'].some(key => Object.hasOwn(inbox, key) && typeof inbox[key] !== 'boolean') ||
               inbox.oauth && !inbox.requests))
             throw new Error('Invalid inbox plugin contract');
           if (toolbar && (typeof toolbar.id !== 'string' || !ID.test(toolbar.id) || typeof toolbar.label !== 'string')) throw new Error('Invalid toolbar button');
@@ -237,7 +237,8 @@ export function mountPlugins(app, root, log, {
               toolbar: toolbar ? { id: toolbar.id, label: toolbar.label, after: typeof toolbar.after === 'string' ? toolbar.after : '' } : null,
               style: Boolean(style), ...(id === 'wellbeing' && sleepSchedule === true && { sleepSchedule: true }),
               ...(id === 'wellbeing' && causeFocus === true && { causeFocus: true }),
-              ...(inbox && { inbox: { version: 1, requests: inbox.requests === true, oauth: inbox.oauth === true, drafting: inbox.drafting === true } }) },
+              ...(inbox && { inbox: { version: 1, requests: inbox.requests === true, oauth: inbox.oauth === true, drafting: inbox.drafting === true,
+                ...(inbox.background && { background: true }) } }) },
             browser, style, server,
           });
         } catch (error) {
@@ -414,7 +415,28 @@ export function mountPlugins(app, root, log, {
     }
   });
   const enabledServer = (id) => pluginState(id).enabled === true ? plugins.get(id)?.server : null;
+  const backgroundJobs = new Set();
+  async function runBackground() {
+    for (const [id, plugin] of plugins) {
+      if (!ownsInbox() || !plugin.info.inbox?.background || !enabledServer(id) || backgroundJobs.has(id)) continue;
+      const state = pluginState(id);
+      const assertActive = () => {
+        if (!ownsInbox() || enabledServer(id) !== plugin.server || pluginState(id) !== state)
+          throw new PluginError('unavailable');
+      };
+      backgroundJobs.add(id);
+      const end = beginRequest();
+      try {
+        const backend = await import(pathToFileURL(plugin.server).href);
+        assertActive();
+        await backend.background({ assertActive, storage: privateStorage(id, assertActive),
+          fail: code => { throw new PluginError(code); } });
+      } catch { log(`Plugin ${id}: background refresh failed`); }
+      finally { end(); backgroundJobs.delete(id); }
+    }
+  }
   return {
+    runBackground,
     catalog: () => catalog,
     reconcile: () => serial(reconcile),
     backend: (id) => backends.get(enabledServer(id)),

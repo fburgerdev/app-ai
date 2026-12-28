@@ -921,6 +921,7 @@ plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'p
   },
 });
 const reconcilePlugins = () => { void plugins.reconcile().catch(error => log(`plugins: ${error.message}`)); };
+setInterval(() => { void plugins.runBackground(); }, 5 * 60_000).unref();
 datasync.onReload(() => {
   if (!topology.durable || link.maySyncPeriodically()) return plugins.reconcile();
 });

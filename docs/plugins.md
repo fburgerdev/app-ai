@@ -123,6 +123,8 @@ The optional manifest field below adds capabilities to plugin API 1. Omit capabi
 
 ### Browser requests
 
+Set `inbox.background` to true to export an async `background(host)` hook. The inbox owner calls it every five minutes while the plugin is enabled, including when the browser is closed. It has the same installation-private storage, activity guard and error helper as a browser request. Use it to prepare review data. Publication belongs in a browser action.
+
 - With `requests` enabled, `mount(context)` also receives `currentThreadId()` and `request(action, value)`. Call `currentThreadId()` at click time. It returns the displayed inbox thread's ID or `null`. The plugin can use its toolbar button to open its own drafts view filtered by that ID and use its existing `settings(body)` function for account configuration. The request returns JSON or a JPEG `Blob`. Use an object URL for a thumbnail and revoke it when the preview closes.
 - The wire endpoint is `POST /api/plugins/<id>/request` with `Content-Type: application/json` and a JSON body `{action, value}` (64 KiB maximum). Actions match `[a-z][a-z0-9-]{0,39}`. Only the app's same-origin page may call it. The ingress checks `Sec-Fetch-Site: same-origin` and compares any supplied `Origin` to the exact inbox origin before device forwarding. There is no cross-origin browser support.
 - Export `async request({action, value}, host)` in `server.mjs`, returning `{json: value}` or `{jpeg: buffer}`. The JPEG response supports re-encoded preview thumbnails up to 2 MiB. The host checks JPEG markers and sets the content type, nosniff, sandbox and no-store headers. Decode and re-encode thumbnails in the plugin. Return only browser-safe fields in JSON.
