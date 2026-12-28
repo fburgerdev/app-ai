@@ -42,6 +42,25 @@ export function createPluginHost({ context, request, reportError, sleepSchedule,
         button: plugin.button,
         read: () => entry(id).data,
         dispatch: (action, value) => request(id, { action, value }),
+        ...(info.inbox?.requests && {
+          currentThreadId: context.currentThreadId,
+          request: async (action, value) => {
+            if (active.get(id) !== plugin || entry(id).enabled !== true) throw new Error('Plugin is off');
+            const response = await fetch(`${base}/request`, {
+              method: 'POST', mode: 'same-origin', redirect: 'error', cache: 'no-store',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action, value }),
+            });
+            if (active.get(id) !== plugin || entry(id).enabled !== true) throw new Error('Plugin is off');
+            if (response.ok && response.headers.get('Content-Type') === 'image/jpeg') return response.blob();
+            const result = await response.json().catch(() => null);
+            if (!response.ok) throw Object.assign(new Error(result?.error || 'Plugin request failed.'), {
+              code: result?.code, status: response.status,
+            });
+            return result;
+          },
+          ...(info.inbox.oauth && { callbackUrl: new URL(`${base}/oauth/callback`, window.location.origin).href }),
+        }),
         causeFocus: id === 'wellbeing' && info.causeFocus === true,
         ...((id === 'wellbeing' && info.sleepSchedule) && { sleepSchedule: {
           ...sleepSchedule,
