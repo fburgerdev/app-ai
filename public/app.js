@@ -4499,15 +4499,20 @@ function paletteCommands() {
 const stateWord = (t) => (t.state === 'working' ? (t.held ? 'held' : 'The assistant is working') : t.state === 'ready' ? 'waiting for you' : t.archived ? 'archived' : t.deferred ? 'deferred' : 'done');
 const stateClass = (t) => (t.kind === 'event' ? 'event' : t.state === 'working' ? 'working' : t.state === 'ready' ? 'ready' : 'done');
 const lastTouched = (t) => Math.max(t.lastUserAt || 0, t.updatedAt || 0, t.doneAt || 0);
+const closedAt = (t) => t.doneAt || t.updatedAt || t.createdAt;
+const archiveDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
 function drawPalette() {
   const q = palette.input.value.trim().toLowerCase();
   const words = q.split(/\s+/).filter(Boolean);
   const has = (text) => words.every((w) => text.toLowerCase().includes(w));
   const rank = { ready: 0, working: 1, done: 2 };
-  const threads = all().filter((t) => t.kind !== 'card' && (!q || has(`${t.title} ${t.project || ''}`)))
+  const conversations = all().filter((t) => t.kind !== 'card');
+  const threads = conversations.filter((t) => q ? has(`${t.title} ${t.project || ''}`) : !t.archived)
     .sort((a, b) => (q ? (rank[a.state] ?? 2) - (rank[b.state] ?? 2) : 0) || lastTouched(b) - lastTouched(a))
     .slice(0, q ? 12 : 6);
+  const archived = q ? [] : conversations.filter((t) => t.archived)
+    .sort((a, b) => closedAt(b) - closedAt(a) || lastTouched(b) - lastTouched(a));
   const commands = paletteCommands().filter((c) => !q || has(c.title));
   const named = new Set(threads.map((t) => t.id));
   const hits = palette.hitsFor === q ? palette.hits.filter((x) => !named.has(x.id) && S.threads.has(x.id)).slice(0, 12) : [];
@@ -4519,6 +4524,7 @@ function drawPalette() {
   });
   const sections = [
     [q ? 'Threads' : 'Recent threads', threads.map((t) => threadRow(t, [stateWord(t), t.project, ago(lastTouched(t))].filter(Boolean).join(' · ')))],
+    ['Archived threads', archived.map((t) => threadRow(t, [t.project, closedAt(t) ? archiveDate.format(closedAt(t)) : ''].filter(Boolean).join(' · ')))],
     ['Commands', commands.map((c) => ({ run: c.run, el: h('span', { class: 'palette-main' }, h('span', { class: 'palette-dot is-command', 'aria-hidden': 'true' }), h('span', { class: 'palette-text' }, h('span', { class: 'palette-title' }, c.title)), c.hint ? h('kbd', {}, c.hint) : null) }))],
     ['Said in a thread', hits.map((x) => threadRow(S.threads.get(x.id), `${{ you: 'You', claude: 'The assistant', app: 'The app' }[x.who] || ''}: ${x.snippet}`, words[0]))],
   ];
