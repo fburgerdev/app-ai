@@ -48,7 +48,7 @@ import { addSecret, SecretError } from './addsecret.js';
 import { dateDMY, dateTimeDMY, readPrompt, todayLine } from './util.js';
 import { ROOT } from './util.js';
 import { MAX_OWN_PINS, isOwnPin } from './pings.js';
-import { mountPlugins } from './plugins.js';
+import { isPluginRequest, isPluginCallback, mountPlugins } from './plugins.js';
 import { createHandoff, HANDOFF_PLUGIN, PEER_ROUTE, peerAuthorization, WIRE_LIMIT } from './handoff.js';
 import { libraryCheckouts } from './plugin-libraries.js';
 import { VAULT_PLUGIN, legacyVault, vaultProfile } from './vault-context.js';
@@ -91,7 +91,7 @@ const codeRepo = displayRemote(codeRemote);
 brain.initBrain(config);
 secrets.initSecrets(brain.vaultEnabled() ? config : { ...config, brainDir: '', secretsKey: '' });
 repos.initRepos(config);
-runner.initRunner(config);
+runner.initRunner(config, { pluginInstructions: threadId => plugins?.draftingInstructions(threadId) });
 extraction.initExtraction(config, () => plugins?.backend(extraction.FILING_PLUGIN)?.filing);
 initOutline(() => selectOutline(getState().plugins[OUTLINE_PLUGIN], plugins?.backend(OUTLINE_PLUGIN)?.outline));
 google.initGoogle(config, () => {
@@ -198,6 +198,7 @@ const arrivesThroughBridge = (req) => req.headers['x-app-ai-bridge'] === '1';
 const isLoopbackHost = (req) => localHosts.has(String(req.headers.host || '').toLowerCase());
 const isLocal = (req) => isLoopbackHost(req) && !arrivesThroughBridge(req);
 let deviceRequests = 0;
+const fromPage = (req) => req.headers['sec-fetch-site'] === 'same-origin';
 
 const tailscaleSetup = createTailscaleSetup({
   port: config.port,
@@ -209,6 +210,23 @@ app.use(tailscaleSetup.middleware);
 app.use((req, res, next) => {
   const host = String(req.headers.host || '').toLowerCase();
   if (!allowedHost(host) && !tailscaleSetup.permitsHost(host)) return res.status(403).send('Forbidden');
+  if (isPluginRequest(req.path)) {
+    res.set('Cache-Control', 'no-store');
+    if (req.method !== 'POST') return res.status(405).json({ code: 'method_not_allowed', error: 'Use POST for plugin requests.' });
+    const localProxy = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) &&
+      String(req.get('X-Forwarded-Host') || '').toLowerCase() === host && req.get('X-Forwarded-Proto') === 'https';
+    const protocol = req.secure || localProxy ? 'https' : 'http';
+    const origin = req.get('Origin');
+    // Validate before the device bridge rewrites Host and strips Origin.
+    if (!fromPage(req) || (origin !== undefined && origin !== `${protocol}://${host}`))
+      return res.status(403).json({ code: 'forbidden', error: 'Open the plugin from the inbox.' });
+    if (!req.is('application/json'))
+      return res.status(415).json({ code: 'invalid_request', error: 'Plugin requests require JSON.' });
+  }
+  if (isPluginCallback(req.path)) {
+    res.set('Cache-Control', 'no-store');
+    if (req.method !== 'GET') return res.status(405).json({ code: 'method_not_allowed', error: 'Use GET for the OAuth callback.' });
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     const origin = req.headers.origin;
     if (origin && !allowedHost(origin.replace(/^https?:\/\//, '').toLowerCase())) return res.status(403).send('Forbidden');
@@ -320,7 +338,7 @@ if (linkBoot.membership) {
     if (!view.activeHere) return link.passOn(req, res);
     // Let reads and live status continue while an idle boundary is reached.
     // Google callbacks are GETs that can write a token, so count them as writes.
-    const writes = !['GET', 'HEAD'].includes(req.method) || req.path === '/auth/google/callback';
+    const writes = !['GET', 'HEAD'].includes(req.method) || req.path === '/auth/google/callback' || isPluginCallback(req.path);
     if (!writes) return next();
     if (view.transferring) return res.status(503).json({ error: 'Handover in progress. Try again once it finishes.' });
     ++deviceRequests;
@@ -500,7 +518,7 @@ app.post('/api/link', express.json(), async (req, res) => {
   catch (error) { res.status(error.status || 500).json({ error: error.message }); }
 });
 app.use('/api', (req, res, next) => {
-  if (link.handoverInProgress() && !['GET', 'HEAD'].includes(req.method))
+  if (link.handoverInProgress() && (!['GET', 'HEAD'].includes(req.method) || isPluginCallback(req.originalUrl.split('?', 1)[0])))
     return res.status(503).json({ error: 'Handover in progress. Try again once it finishes.' });
   next();
 });
@@ -755,7 +773,7 @@ app.get('/api/companion-apps/configuration', (req, res) => res.json({ entries: c
 // Uploads carry a whole file and get a larger limit; everything else stays small.
 const smallJson = express.json({ limit: '5mb' });
 const uploadJson = express.json({ limit: '36mb' });
-app.use((req, res, next) => (req.path === '/api/uploads' ? uploadJson : smallJson)(req, res, next));
+app.use((req, res, next) => isPluginRequest(req.path) ? next() : (req.path === '/api/uploads' ? uploadJson : smallJson)(req, res, next));
 app.post('/api/handoff', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (!handoffEnabled()) return res.status(404).json({ error: 'Enable Handoff in Settings → Plugins.' });
@@ -874,6 +892,11 @@ async function syncWorkflowPlugins() {
 plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'plugins'), log, {
   checkout: libraryCheckouts(path.join(DATA_DIR, 'plugin-checkouts')),
   projectTree: projects.projectTree,
+  ownsInbox: link.ownsInbox,
+  beginRequest: () => {
+    ++deviceRequests;
+    return () => { --deviceRequests; };
+  },
   beforeChange: guardHandoverPreference,
   changed: async (catalog) => {
     days.policyChanged();
@@ -1639,7 +1662,6 @@ app.get('/api/threads/:id/artifact', (req, res) => {
 // itself: a browser marks its own requests "same-origin", a script on this computer
 // (a thread's shell, say) does not.
 const FILLABLE = /\.(md|txt|csv|json|html?)$/i;
-const fromPage = (req) => req.headers['sec-fetch-site'] === 'same-origin';
 
 app.post('/api/fill', async (req, res) => {
   if (!fromPage(req)) return res.status(403).json({ error: 'Only the app\'s own page can fill in secrets.' });

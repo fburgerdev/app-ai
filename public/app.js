@@ -5993,6 +5993,7 @@ const pluginHost = createPluginHost({
       },
     } },
   request: changePlugin,
+  currentThreadId: () => !S.pad && S.threads.has(S.current) ? S.current : null,
   reportError: (error) => toast(error.message),
   sleepSchedule,
   settingsChanged: (id) => {
