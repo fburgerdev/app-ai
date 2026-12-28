@@ -6041,10 +6041,10 @@ function fillPluginSettings(id, body) {
 }
 
 function fillPlugins(body) {
-  const repo = h('input', { class: 'sleep-time', type: 'text', required: true,
+  const repo = h('input', { class: 'repo-input', type: 'text', required: true,
     placeholder: 'owner/repo or GitHub URL', 'aria-label': 'GitHub plugin repository', spellcheck: 'false' });
   const add = h('button', { type: 'submit', class: 'btn btn-brain' }, 'Add repository');
-  const status = h('p', { class: 'panel-note', role: 'status' });
+  const status = h('p', { class: 'panel-note plugin-library-status', role: 'status' });
   const change = async (target, input, action) => {
     target.disabled = true;
     status.textContent = action === 'remove' ? 'Removing repository…' : 'Downloading library…';
@@ -6052,23 +6052,29 @@ function fillPlugins(body) {
     catch (error) { status.textContent = error.message; }
     finally { target.disabled = false; }
   };
-  const form = h('form', { class: 'repo-pick', onsubmit: (event) => {
+  const form = h('form', { class: 'plugin-library-form', onsubmit: (event) => {
     event.preventDefault();
     void change(add, repo.value, 'add');
   } }, repo, add);
-  body.append(h('h3', { class: 'window-head' }, 'Plugin repositories'), form, status);
+  const libraries = h('div', { class: 'plugin-settings-card' }, form, status);
+  body.append(h('h3', { class: 'window-head' }, 'Plugin repositories'), libraries);
   for (const library of pluginCatalog.libraries) {
     const button = (label, action) => h('button', { type: 'button', class: 'btn btn-quiet',
       onclick: (event) => change(event.currentTarget, library.repo, action) }, label);
-    body.append(h('div', { class: 'repo-pick' },
-      h('a', { href: `https://github.com/${library.repo}`, target: '_blank', rel: 'noreferrer' }, library.repo),
-      button(library.error ? 'Retry download' : 'Update', library.error ? 'retry' : 'update'), button('Remove', 'remove')));
-    if (library.error) body.append(h('p', { class: 'panel-note' }, library.error));
+    libraries.append(h('div', { class: 'plugin-library-row' },
+      h('div', { class: 'plugin-library-info' },
+        h('a', { href: `https://github.com/${library.repo}`, target: '_blank', rel: 'noreferrer' }, library.repo),
+        library.error && h('p', { class: 'panel-note' }, library.error)),
+      h('div', { class: 'repo-actions' },
+        button(library.error ? 'Retry download' : 'Update', library.error ? 'retry' : 'update'), button('Remove', 'remove'))));
   }
   for (const error of pluginCatalog.errors) body.append(h('p', { class: 'panel-note' }, error));
+  body.append(h('h3', { class: 'window-head' }, 'Installed plugins'));
   if (!pluginCatalog.entries.length) body.append(h('p', { class: 'panel-note' }, 'No plugins installed.'));
   for (const { id, name, description } of pluginCatalog.entries) {
-    const toggle = h('input', { type: 'checkbox', 'data-plugin-id': id, checked: savedPlugin(id)?.enabled === true });
+    const toggle = h('input', { class: 'plugin-toggle', type: 'checkbox', role: 'switch',
+      'aria-label': name, 'aria-describedby': description ? `plugin-description-${id}` : undefined,
+      'data-plugin-id': id, checked: savedPlugin(id)?.enabled === true });
     toggle.addEventListener('change', async () => {
       toggle.disabled = true;
       try { await changePlugin(id, { enabled: toggle.checked }); }
@@ -6078,10 +6084,12 @@ function fillPlugins(body) {
         toggle.disabled = false;
       }
     });
-    body.append(h('h3', { class: 'window-head' }, h('label', { class: 'check' }, toggle, name)));
-    if (description) body.append(h('p', { class: 'panel-note' }, description));
-    const settings = h('div', { 'data-plugin-settings': id });
-    body.append(settings);
+    const settings = h('div', { class: 'plugin-settings-content', 'data-plugin-settings': id });
+    body.append(h('section', { class: 'plugin-settings-card' },
+      h('label', { class: 'plugin-settings-heading' },
+        h('span', { class: 'plugin-settings-name' }, name), toggle,
+        description && h('span', { class: 'plugin-settings-description', id: `plugin-description-${id}` }, description)),
+      settings));
     fillPluginSettings(id, settings);
   }
 }

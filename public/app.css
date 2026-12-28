@@ -1346,6 +1346,59 @@ a.wikilink-path code { color: var(--work); text-decoration: underline dashed rgb
 .window-body h3.window-head:not(:first-child) { margin-top: 16px; }
 .window-body .pad { min-height: 16rem; }
 
+.plugin-settings-card {
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.plugin-library-form, .plugin-library-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 12px 14px;
+}
+.plugin-library-form .repo-input { flex: 1 1 14rem; min-height: 34px; }
+.plugin-library-row { border-top: 1px solid var(--line); }
+.plugin-library-info { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.plugin-library-info a { color: var(--link); }
+.plugin-library-status:not(:empty) { padding: 0 14px 12px; }
+.plugin-settings-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 12px 14px;
+  cursor: pointer;
+}
+.plugin-settings-name { font-weight: 650; color: var(--bright); }
+.plugin-settings-description { grid-column: 1; color: var(--muted); }
+.plugin-settings-content:not(:empty) { border-top: 1px solid var(--line); padding: 12px 14px; }
+.plugin-toggle {
+  appearance: none;
+  display: grid;
+  align-items: center;
+  width: 36px;
+  height: 22px;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--faint);
+  border-radius: 20px;
+  background: var(--sunken);
+  color: var(--muted);
+  cursor: pointer;
+}
+.plugin-toggle::before { content: ''; width: 14px; height: 14px; border-radius: 50%; background: currentColor; }
+.plugin-toggle:checked { border-color: var(--quote); color: var(--quote); }
+.plugin-toggle:checked::before { justify-self: end; }
+.plugin-toggle:focus-visible { outline: 2px solid var(--work); outline-offset: 3px; }
+.plugin-toggle:disabled { opacity: .6; cursor: wait; }
+@media (forced-colors: active) {
+  .plugin-toggle { appearance: auto; width: 22px; color: ButtonText; }
+  .plugin-toggle::before { content: none; }
+}
+
 /* ---------- attached files ---------- */
 
 .attached { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }
