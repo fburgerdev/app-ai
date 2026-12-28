@@ -6001,6 +6001,7 @@ async function changePlugin(id, patch) {
 
 const pluginHost = createPluginHost({
   context: { h, svg, clock, toast, picker, closePickers, githubRepoField, githubRepoIcon,
+    currentThreadId: () => !S.pad && S.threads.has(S.current) ? S.current : null,
     canCover: () => !document.querySelector('.sleep-night:not([hidden])'),
     arrangeToolbar: applyOrder, setToolbarLinks: setPluginToolbarLinks,
     placeButton: (id, button) => {
@@ -6023,7 +6024,6 @@ const pluginHost = createPluginHost({
       },
     } },
   request: changePlugin,
-  currentThreadId: () => !S.pad && S.threads.has(S.current) ? S.current : null,
   reportError: (error) => toast(error.message),
   sleepSchedule,
   settingsChanged: (id) => {
