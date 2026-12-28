@@ -984,14 +984,28 @@ function treeNodes() {
       mine.length ? h('div', { class: 'out-list' }, ...mine.map((p) => projectRow(p))) : null);
   };
   const loose = active.filter((p) => !areaOf.get(p.name));
+  const causes = t.causes || [];
+  const assignedAreas = new Set(causes.flatMap((cause) => cause.areas));
+  const areasInOrder = [...rankedAreas, ...unrankedAreas];
+  const rankedOutside = rankedAreas.filter((area) => !assignedAreas.has(area.name));
+  const unrankedOutside = unrankedAreas.filter((area) => !assignedAreas.has(area.name));
   const first = [
-    ...rankedAreas.map(group),
-    rankedAreas.length && unrankedAreas.length ? h('div', { class: 'out-divide', role: 'separator', 'aria-label': 'Not ranked' }) : null,
-    ...unrankedAreas.map(group),
+    ...causes.map((cause) => {
+      const members = new Set(cause.areas);
+      return h('section', { class: 'cause-group', dataset: { cause: cause.id }, 'aria-label': cause.name },
+        h('div', { class: 'out-list is-flat is-cause' }, row({
+          name: cause.name, project: cause.name, open: openIn(cause.name), about: cause.areas.join(', '),
+        })),
+        h('div', { class: 'cause-areas' }, ...areasInOrder.filter((area) => members.has(area.name)).map(group)));
+    }),
+    assignedAreas.size && (rankedOutside.length || unrankedOutside.length) ? h('div', { class: 'area-none' }, 'Areas without a cause') : null,
+    ...rankedOutside.map(group),
+    rankedOutside.length && unrankedOutside.length ? h('div', { class: 'out-divide', role: 'separator', 'aria-label': 'Not ranked' }) : null,
+    ...unrankedOutside.map(group),
     loose.length ? h('div', { class: 'area-group' },
       h('div', { class: 'area-none' }, 'No area'),
       h('div', { class: 'out-list' }, ...loose.map((p) => projectRow(p)))) : null,
-    !projects.length && !areas.length ? h('p', { class: 'tree-note' }, 'No projects in the vault.') : null,
+    !projects.length && !areas.length && !causes.length ? h('p', { class: 'tree-note' }, 'No projects in the vault.') : null,
     // Paused means he is waiting on something, so they are folded away and unfold on hover.
     paused.length ? hoverFold(h('div', { class: 'out-folded', dataset: { part: 'tree-paused', brainRow: 'paused' } },
       h('div', { class: 'out-folded-head' }, `${paused.length} paused`),
@@ -1112,6 +1126,11 @@ const treeShown = () => hasVault() && wide.matches && !partHidden('tree');
 
 // A refresh can add, remove or move rows above the viewport. Keep a visible row at
 // the same offset, using the next visible row if the first one was removed.
+function brainRowKey(row) {
+  const cause = row.closest('[data-cause]')?.dataset.cause;
+  return cause ? `cause:${cause}/${row.dataset.brainRow}` : row.dataset.brainRow;
+}
+
 function brainScrollPosition(pane) {
   const top = pane.scrollTop;
   const anchors = [];
@@ -1124,7 +1143,7 @@ function brainScrollPosition(pane) {
       const rect = row.getBoundingClientRect();
       if (!rect.height || rect.bottom <= paneTop) continue;
       if (rect.top >= paneBottom) break;
-      anchors.push({ key: row.dataset.brainRow, offset: rect.top - paneTop });
+      anchors.push({ key: brainRowKey(row), offset: rect.top - paneTop });
     }
   }
   return { top, anchors };
@@ -1132,7 +1151,7 @@ function brainScrollPosition(pane) {
 
 function restoreBrainScroll(pane, { top, anchors }) {
   if (anchors.length) {
-    const rows = new Map([...pane.querySelectorAll('[data-brain-row]')].map((row) => [row.dataset.brainRow, row]));
+    const rows = new Map([...pane.querySelectorAll('[data-brain-row]')].map((row) => [brainRowKey(row), row]));
     for (const { key, offset } of anchors) {
       const row = rows.get(key);
       if (!row || row.closest('.out-folded-list')) continue;

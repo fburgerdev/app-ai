@@ -27,6 +27,14 @@ export function parseIndex(text) {
   return groups;
 }
 
+export function parseCause(text) {
+  const id = /^id:[ \t]*([a-z0-9]+(?:-[a-z0-9]+)*)[ \t]*$/m.exec(text)?.[1];
+  if (!id) return null;
+  const membership = /^areas:[ \t]*(.*)$/m.exec(text)?.[1] || '';
+  const areas = [...membership.matchAll(new RegExp(wikiLink, 'g'))].map((match) => match[1].trim());
+  return { id, areas };
+}
+
 export function parseProjectStatus(text) {
   return (/^Status:\s*([a-z]+)/im.exec(text.slice(0, 600))?.[1] || 'active').toLowerCase();
 }

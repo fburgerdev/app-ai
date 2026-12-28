@@ -1948,6 +1948,10 @@ body.is-booting .shell { visibility: hidden; }
 .area-group.is-bare { margin-top: 4px; }
 .area-group.is-bare + .area-group:not(.is-bare) { margin-top: 12px; }
 .area-group.is-bare .out-list.is-area .out-row { color: var(--faint); font-weight: 600; opacity: 0.8; }
+.cause-group { margin: 0 0 14px; }
+.out-list.is-cause { margin-left: 0; }
+.out-list.is-cause .out-row { font-weight: 650; }
+.cause-areas { margin-left: 12px; }
 .area-none { margin: 0; padding: 3px 0 3px 26px; color: var(--faint); font: 650 11px/1.3 var(--sans); letter-spacing: 0.07em; text-transform: uppercase; }
 .out-divide { margin: 12px 10px 4px 26px; opacity: 0.6; }
 
