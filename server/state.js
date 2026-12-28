@@ -246,12 +246,10 @@ export function setPomodoroAvailable(available) {
 function effectiveFocus(now) {
   const { focus, plugins } = load();
   const timer = plugins.wellbeing?.data;
-  if (pomodoroAvailable && plugins.wellbeing?.enabled && timer?.focusMode === 'pomodoro') {
-    if (timer.phase === 'work' && timer.until > now && timer.cause?.name) {
-      return { controlledBy: 'pomodoro', on: true, until: timer.until, scope: 'project',
-        project: timer.cause.name, members: timer.cause.members };
-    }
-    return { ...DEFAULTS.focus, controlledBy: 'pomodoro' };
+  if (pomodoroAvailable && plugins.wellbeing?.enabled && timer?.focusMode === 'pomodoro' &&
+      timer.phase === 'work' && timer.until > now && timer.cause?.name) {
+    return { controlledBy: 'pomodoro', on: true, until: timer.until, scope: 'project',
+      project: timer.cause.name, members: timer.cause.members };
   }
   return focus.on && focus.until && focus.until <= now ? { ...DEFAULTS.focus } : focus;
 }
@@ -266,7 +264,9 @@ export function reloadState() { state = null; }
 export function getState() {
   const s = { ...load() };
   s.automaticProvider = (s.followChat && s.lastChatProvider) || s.background;
-  s.focus = effectiveFocus(Date.now());
+  const now = Date.now();
+  s.focus = effectiveFocus(now);
+  if (s.focus.controlledBy === 'pomodoro') s.focus.manual = load().focus;
   // Derived, never saved: every tier with his own buttons, and what quick select shows.
   s.tiers = allTiers(s.quick);
   s.quickNames = quickNames(s.quick);

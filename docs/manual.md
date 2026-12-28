@@ -282,7 +282,7 @@ From 00:00 to 08:00 the app shows a go-to-sleep screen instead of the queue. The
 
 Install the shared plugin library and turn on **Wellbeing** in **Settings → Plugins**. [Plugin setup](plugins.md)
 
-Update the shared library for cause tracking. Open **Pomodoro** in the top bar, choose a cause and start 25 minutes of work. The same panel shows completed sessions since Monday in your local time, each cause’s share and editable percentage goals. Every cause stays selectable. In **Settings → Plugins → Wellbeing**, choose **Manual** to keep using the Focus switch or **Pomodoro** to focus the queue on the selected cause’s areas and projects during work.
+Update the shared library for cause tracking. Open **Pomodoro** in the top bar, choose a cause and start 25 minutes of work. The same panel shows completed sessions since Monday in your local time. You can set a total session goal for the week, percentage goals by cause, or both. Every cause stays selectable. In **Settings → Plugins → Wellbeing**, choose **Pomodoro** to focus the queue on the selected cause’s areas and projects during work. The Focus switch remains available for manual changes between work sessions.
 
 After 25 minutes, start a **5-minute** break, or a **1-hour** break after every fourth Pomodoro. Choose a cause again when the break ends. **Stop pomodoros** ends the round. The shared timer survives reloads. The sleep screen takes precedence and a chime plays on devices where you have interacted with the page.
 

@@ -453,8 +453,13 @@ async function clearPing(t) {
 // (store.isLater).
 const APP_KINDS = new Set(['card', 'brain-update', 'mail-reply', 'checkin-active', 'checkin-paused', 'checkin-areas', 'repair', 'prep']);
 const isAppThread = (t) => APP_KINDS.has(t.kind) && !(t.lastUserAt > 0);
-const focusOn = () => Boolean(S.settings.focus?.on) && (!S.settings.focus.until || Date.now() < S.settings.focus.until);
-const focusNow = () => (focusOn() ? S.settings.focus : null);
+function focusNow() {
+  let f = S.settings.focus;
+  const now = Date.now();
+  if (f?.controlledBy === 'pomodoro' && now >= f.until) f = f.manual;
+  return f?.on && (!f.until || now < f.until) ? f : null;
+}
+const focusOn = () => Boolean(focusNow());
 function isLater(t, focus = focusNow()) {
   if (typeof t.later === 'boolean') return t.later;
   if (t.kind === 'event') return false;
@@ -631,6 +636,7 @@ function focusUntil(f = focusNow()) {
   const days = Math.round((new Date(f.until).setHours(0, 0, 0, 0) - today.getTime()) / 86400_000);
   return days <= 1 ? `until ${clock(f.until)}` : `until ${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`;
 }
+let pomodoroFocusEndTimer;
 function renderFocus() {
   const b = document.getElementById('focus-toggle');
   const f = focusNow();
@@ -639,7 +645,11 @@ function renderFocus() {
     ? `Focus on ${f.scope === 'project' ? f.project : 'deep work'}, ${focusUntil(f)}: ${f.scope === 'project' ? 'only its threads' : 'your own threads'}, events, and mail that has to go out today. Everything else waits; no new cards. Click to change.`
     : 'Catch-up: everything, piled-up work, mail, cards and opportunities. Click to focus.';
   const sub = f && f.until ? focusUntil(f) : '';
-  if (S.settings.focus?.controlledBy === 'pomodoro') b.title = 'Pomodoro controls focus. Click for details.';
+  clearTimeout(pomodoroFocusEndTimer);
+  if (f?.controlledBy === 'pomodoro') {
+    b.title = 'Pomodoro controls focus. Click for details.';
+    pomodoroFocusEndTimer = setTimeout(() => { renderFocus(); renderRail(); }, Math.max(0, f.until - Date.now()));
+  }
   b.replaceChildren(svg('<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>'),
     h('span', { class: 'top-label' }, f ? (f.scope === 'project' ? `Focus: ${f.project}` : 'Focus') : 'Catch-up'),
     ...(sub ? [h('span', { class: 'top-sub' }, sub)] : []));
@@ -674,9 +684,9 @@ const focusPick = { project: '', until: 'open', day: '' };
 function renderFocusPop() {
   const pop = document.getElementById('focus-pop');
   const f = focusNow();
-  if (S.settings.focus?.controlledBy === 'pomodoro') {
+  if (f?.controlledBy === 'pomodoro') {
     pop.replaceChildren(h('strong', {}, 'Pomodoro controls focus'),
-      h('p', { class: 'panel-note' }, f ? f.project + ', ' + focusUntil(f) + '.' : 'Focus follows your next work session.'),
+      h('p', { class: 'panel-note' }, f.project + ', ' + focusUntil(f) + '.'),
       h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => { toggleFocusPop(false); sleepSchedule.openSettings(); } }, 'Wellbeing settings'));
     return;
   }
@@ -726,7 +736,14 @@ document.getElementById('focus-pop').addEventListener('click', (e) => e.stopProp
 document.addEventListener('click', () => { if (!document.getElementById('focus-pop').hidden) toggleFocusPop(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.getElementById('focus-pop').hidden) toggleFocusPop(false); });
 // It ends by itself: checked every minute, like the event times.
-setInterval(() => { if (S.settings.focus?.on && !focusOn()) { S.settings = { ...S.settings, focus: { on: false, controlledBy: S.settings.focus.controlledBy } }; renderFocus(); renderRail(); } }, 60_000);
+setInterval(() => {
+  const saved = S.settings.focus;
+  const manual = saved?.controlledBy === 'pomodoro' ? saved.manual : saved;
+  if (manual?.on && !focusOn()) {
+    S.settings = { ...S.settings, focus: { on: false } };
+    renderFocus(); renderRail();
+  }
+}, 60_000);
 
 // Next Actions, asleep: lines of Next Actions.md, and threads deferred until the next
 // brain update writes their line. Filed actions sit below their project or area in Brain.
@@ -5954,7 +5971,7 @@ async function changePlugin(id, patch) {
 }
 
 const pluginHost = createPluginHost({
-  context: { h, svg, clock, toast, closePickers, canCover: () => !document.querySelector('.sleep-night:not([hidden])'),
+  context: { h, svg, clock, toast, picker, closePickers, canCover: () => !document.querySelector('.sleep-night:not([hidden])'),
     arrangeToolbar: applyOrder, setToolbarLinks: setPluginToolbarLinks,
     placeButton: (id, button) => {
       const row = pluginButtonRow(id);
