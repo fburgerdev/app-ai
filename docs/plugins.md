@@ -107,6 +107,10 @@ Legacy pairs keep their saved owner and adopt the plugin on discovery. The local
 
 Install libraries you trust. Enabled plugin code runs inside the app's browser and any plugin server module runs in the app's Node process.
 
+### Settings fields
+
+Use the Agora settings as the model for text fields. Put a visible label above each field and let the host supply the theme surface, rounded border, padding and keyboard focus outline. Plain inputs and textareas inside plugin settings inherit that treatment, including password fields and read-only URLs. Use `githubRepoField(input)` for a GitHub repository to get the same field with a GitHub mark and the `owner/repo` format.
+
 ## Inbox extension v1
 
 The optional manifest field below adds capabilities to plugin API 1. Omit capabilities you do not use. Each flag defaults to false, and `oauth` requires `requests`. This extension works without a vault.
