@@ -873,6 +873,7 @@ async function syncWorkflowPlugins() {
 
 plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'plugins'), log, {
   checkout: libraryCheckouts(path.join(DATA_DIR, 'plugin-checkouts')),
+  projectTree: projects.projectTree,
   beforeChange: guardHandoverPreference,
   changed: async (catalog) => {
     days.policyChanged();
@@ -1011,6 +1012,9 @@ app.get('/api/search', (req, res) => {
 app.put('/api/settings', (req, res) => {
   const { mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, hidden, order, keys, replies, look, alt, background } = req.body || {};
   let { focus } = req.body || {};
+  if (focus != null && getState().focus.controlledBy === 'pomodoro') {
+    return res.status(409).json({ error: 'Pomodoro controls focus. Choose Manual in Wellbeing settings to change it.' });
+  }
   // Focus on one project: an area brings its projects with it. The names are taken from
   // the Projects Index here, so the page cannot widen the focus to anything else.
   if (focus && typeof focus === 'object' && focus.scope === 'project') {
