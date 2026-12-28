@@ -805,11 +805,34 @@ function brainRepoUrl() {
   const m = /github\.com[/:]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(String(S.config?.brainRepo || ''));
   return m ? `https://github.com/${m[1]}/${m[2]}` : '';
 }
+function githubRepoIcon() {
+  return svg('<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>');
+}
+
+function githubRepoField(input) {
+  input.classList.add('repo-input');
+  input.placeholder = 'owner/repo';
+  input.title = 'Enter a GitHub repository as owner/repo.';
+  input.pattern = String.raw`[A-Za-z0-9](?:[A-Za-z0-9\-]{0,37}[A-Za-z0-9])?\/(?!(?:\.{1,2}|.*\.[Gg][Ii][Tt])$)[A-Za-z0-9_.\-]{1,100}`;
+  input.spellcheck = false;
+  input.autocapitalize = 'none';
+  return h('span', { class: 'github-repo-field' }, githubRepoIcon(), input);
+}
+
+function githubRepoLabel(name) {
+  return h('span', { class: 'github-repo-label' }, githubRepoIcon(), h('span', {}, name));
+}
+
+function settingsRemoteLabel(remote) {
+  const isGitHub = /^(?:[a-z]+:\/\/(?:git@)?github\.com\/|git@github\.com:)[^/]+\/[^/]+\/?$/i.test(remote);
+  return isGitHub ? githubRepoLabel(remote) : remote;
+}
+
 function brainRepoLink(withName = false) {
   const url = brainRepoUrl();
   if (!url) return null;
   return h('a', { class: `brain-gh${withName ? ' has-name' : ''}`, href: url, target: '_blank', rel: 'noopener', title: `Open the brain on GitHub (${url.replace('https://github.com/', '')})`, 'aria-label': 'Open the brain on GitHub' },
-    svg('<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>'),
+    githubRepoIcon(),
     withName ? h('span', { class: 'brain-title' }, 'Brain') : null,
     withName ? h('span', { class: 'brain-repo' }, url.replace('https://github.com/', '')) : null);
 }
@@ -4084,8 +4107,8 @@ async function fillSystem(body, token) {
 
   body.append(block('Repositories', { text: '' },
     h('dl', { class: 'system-repositories' },
-      h('dt', {}, 'App code'), h('dd', {}, c.app?.repo || 'Local checkout'),
-      h('dt', {}, 'App data'), h('dd', {}, c.data.repo || 'This device only'))));
+      h('dt', {}, 'App code'), h('dd', {}, settingsRemoteLabel(c.app?.repo || 'Local checkout')),
+      h('dt', {}, 'App data'), h('dd', {}, settingsRemoteLabel(c.data.repo || 'This device only')))));
 
   if (c.app?.commit) {
     const when = (ts) => new Date(ts).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -5977,7 +6000,8 @@ async function changePlugin(id, patch) {
 }
 
 const pluginHost = createPluginHost({
-  context: { h, svg, clock, toast, picker, closePickers, canCover: () => !document.querySelector('.sleep-night:not([hidden])'),
+  context: { h, svg, clock, toast, picker, closePickers, githubRepoField, githubRepoIcon,
+    canCover: () => !document.querySelector('.sleep-night:not([hidden])'),
     arrangeToolbar: applyOrder, setToolbarLinks: setPluginToolbarLinks,
     placeButton: (id, button) => {
       const row = pluginButtonRow(id);
@@ -6047,8 +6071,7 @@ function fillPluginSettings(id, body) {
 }
 
 function fillPlugins(body) {
-  const repo = h('input', { class: 'repo-input', type: 'text', required: true,
-    placeholder: 'owner/repo or GitHub URL', 'aria-label': 'GitHub plugin repository', spellcheck: 'false' });
+  const repo = h('input', { type: 'text', required: true, 'aria-label': 'GitHub plugin repository' });
   const add = h('button', { type: 'submit', class: 'btn btn-brain' }, 'Add repository');
   const status = h('p', { class: 'panel-note plugin-library-status', role: 'status' });
   const change = async (target, input, action) => {
@@ -6061,7 +6084,7 @@ function fillPlugins(body) {
   const form = h('form', { class: 'plugin-library-form', onsubmit: (event) => {
     event.preventDefault();
     void change(add, repo.value, 'add');
-  } }, repo, add);
+  } }, githubRepoField(repo), add);
   const libraries = h('div', { class: 'plugin-settings-card' }, form, status);
   body.append(h('h3', { class: 'window-head' }, 'Plugin repositories'), libraries);
   for (const library of pluginCatalog.libraries) {
@@ -6069,7 +6092,7 @@ function fillPlugins(body) {
       onclick: (event) => change(event.currentTarget, library.repo, action) }, label);
     libraries.append(h('div', { class: 'plugin-library-row' },
       h('div', { class: 'plugin-library-info' },
-        h('a', { href: `https://github.com/${library.repo}`, target: '_blank', rel: 'noreferrer' }, library.repo),
+        h('a', { href: `https://github.com/${library.repo}`, target: '_blank', rel: 'noreferrer' }, githubRepoLabel(library.repo)),
         library.error && h('p', { class: 'panel-note' }, library.error)),
       h('div', { class: 'repo-actions' },
         button(library.error ? 'Retry download' : 'Update', library.error ? 'retry' : 'update'), button('Remove', 'remove'))));
@@ -6093,7 +6116,9 @@ function fillPlugins(body) {
     const settings = h('div', { class: 'plugin-settings-content', 'data-plugin-settings': id });
     body.append(h('section', { class: 'plugin-settings-card' },
       h('label', { class: 'plugin-settings-heading' },
-        h('span', { class: 'plugin-settings-name' }, name), toggle,
+        h('span', { class: 'plugin-settings-name' }, name),
+        h('span', { class: 'plugin-switch' }, toggle,
+          h('span', { class: 'plugin-switch-state', 'aria-hidden': 'true' }, h('span', {}, 'Off'), h('span', {}, 'On'))),
         description && h('span', { class: 'plugin-settings-description', id: `plugin-description-${id}` }, description)),
       settings));
     fillPluginSettings(id, settings);

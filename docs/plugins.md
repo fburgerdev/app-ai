@@ -1,6 +1,6 @@
 # Plugins
 
-Open **Settings → Plugins**, enter the GitHub repository as `owner/name` or paste its HTTPS URL, then press **Add repository**. For shared plugins, add or update `fburgerdev/app-ai-plugins-shared`. New workflows start off on a fresh install.
+Open **Settings → Plugins**, enter the GitHub repository as `owner/repo`, then press **Add repository**. For shared plugins, add or update `fburgerdev/app-ai-plugins-shared`. New workflows start off on a fresh install.
 
 app-ai saves the repository and its exact Git revision in `state.json` alongside the plugin switches and data. Handover sync carries those settings through app-ai-data. Each device downloads the same revision into a local cache that stays out of app-ai-data. For a private repository, each device needs Git access. If a download fails, **Retry download** tries the saved revision again. **Update** installs and syncs the latest revision, and **Remove** takes the library out of the setup while keeping plugin preferences.
 
