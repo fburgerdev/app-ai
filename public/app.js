@@ -5954,7 +5954,7 @@ async function changePlugin(id, patch) {
 }
 
 const pluginHost = createPluginHost({
-  context: { h, svg, clock, toast, closePickers, canCover: () => !document.querySelector('.sleep-night:not([hidden])'),
+  context: { h, svg, clock, toast, picker, closePickers, canCover: () => !document.querySelector('.sleep-night:not([hidden])'),
     arrangeToolbar: applyOrder, setToolbarLinks: setPluginToolbarLinks,
     placeButton: (id, button) => {
       const row = pluginButtonRow(id);
