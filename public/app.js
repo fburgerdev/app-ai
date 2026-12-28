@@ -6115,7 +6115,7 @@ function fillPlugins(body) {
     });
     const settings = h('div', { class: 'plugin-settings-content', 'data-plugin-settings': id });
     body.append(h('section', { class: 'plugin-settings-card' },
-      h('label', { class: 'plugin-settings-heading' },
+      h('div', { class: 'plugin-settings-heading' },
         h('span', { class: 'plugin-settings-name' }, name),
         h('span', { class: 'plugin-switch' }, toggle,
           h('span', { class: 'plugin-switch-state', 'aria-hidden': 'true' }, h('span', {}, 'Off'), h('span', {}, 'On'))),
