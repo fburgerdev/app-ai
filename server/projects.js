@@ -90,7 +90,34 @@ export function projectTree() {
   // Someday, each line with its short label (made in the background the first time).
   const someday = somedayList();
   labelMissing(someday.map((x) => x.text));
-  return { groups, people: peopleList(), someday: someday.map((x) => ({ ...x, label: labelOf(x.text) || 'View Someday item' })) };
+  const areaNames = new Map(groups.filter((g) => g.isArea).map((g) => [g.name.toLowerCase(), g.name]));
+  const causes = causeList().map((cause) => ({
+    ...cause,
+    areas: [...new Set(cause.areas.map((name) => areaNames.get(name.toLowerCase())).filter(Boolean))],
+  }));
+  return { groups, causes, people: peopleList(), someday: someday.map((x) => ({ ...x, label: labelOf(x.text) || 'View Someday item' })) };
+}
+
+let causeCache = { head: null, list: [] };
+export function causeList() {
+  const rel = outlinePath('causes');
+  if (!rel) return [];
+  const head = schemaKey();
+  if (causeCache.head === head && head) return causeCache.list;
+  let names = [];
+  try { names = fs.readdirSync(directory('causes')); } catch { /* optional directory */ }
+  const causes = new Map();
+  for (const file of names.sort()) {
+    if (!file.endsWith('.md')) continue;
+    try {
+      const note = brain.readVaultFile(`${rel}/${file}`);
+      if (!note) continue;
+      const cause = parseOutline('parseCause', fs.readFileSync(note.full, 'utf8'));
+      if (cause && !causes.has(cause.id)) causes.set(cause.id, { ...cause, name: file.slice(0, -3) });
+    } catch { /* note unavailable during a vault update */ }
+  }
+  causeCache = { head, list: [...causes.values()] };
+  return causeCache.list;
 }
 
 // Every note in Core/Areas is an area, whether or not the Projects Index has a heading
@@ -248,10 +275,10 @@ export function repoOf(name) {
   } catch { return ''; }
 }
 
-// A project or area from the index; also a person, or Someday, which threads can be on too.
+// Threads can also belong to a cause, a person, or Someday.
 export function isKnownProject(name) {
   if (!name || !outline()) return false;
-  if (name === 'Someday' || peopleList().some((p) => p.name === name)) return true;
+  if (name === 'Someday' || causeList().some((c) => c.name === name) || peopleList().some((p) => p.name === name)) return true;
   const file = indexFile();
   if (!file) return false;
   return withAreaFiles(parseIndexFile(file)).some((g) => (g.isArea && g.name === name) || g.projects.some((p) => p.name === name));
