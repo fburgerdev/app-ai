@@ -32,7 +32,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 git(dir, 'init', '--bare', '-b', 'main', vault);
 const seed = path.join(dir, 'seed');
 git(dir, 'clone', vault, seed);
-for (const d of ['Core/Projects', 'Core/Areas', 'Core/People', 'Claude']) fs.mkdirSync(path.join(seed, d), { recursive: true });
+for (const d of ['Core/Projects', 'Core/Areas', 'Core/Causes', 'Core/People', 'Claude']) fs.mkdirSync(path.join(seed, d), { recursive: true });
+fs.writeFileSync(path.join(seed, 'Core', 'Causes', 'Direct Impact.md'), 'id: direct-impact\nareas: [[Campaign]], [[Old area]]\n');
+fs.writeFileSync(path.join(seed, 'Core', 'Causes', 'Networking.md'), 'id: networking\nareas: [[campaign|Campaign]], [[Campaign]]\n');
 fs.writeFileSync(path.join(seed, 'CLAUDE.md'), '# vault\n');
 fs.writeFileSync(path.join(seed, 'Claude', 'Instructions.md'), '# Instructions\n');
 fs.writeFileSync(path.join(seed, 'Core', 'Areas', 'Campaign.md'), '# Campaign\n');
@@ -73,6 +75,16 @@ const ready = (id) => until(async () => { const t = await thread(id); return t.t
 
 test('the app is up', async () => {
   await until(async () => (await state()).brain.brain.ready, 'brain cloned', 40000);
+});
+
+test('one area can serve multiple causes while its projects stay in one place', async () => {
+  const { causes, groups } = (await call('GET', '/api/projects')).data;
+  assert.deepEqual(causes, [
+    { id: 'direct-impact', name: 'Direct Impact', areas: ['Campaign'] },
+    { id: 'networking', name: 'Networking', areas: ['Campaign'] },
+  ]);
+  assert.equal(groups.filter((g) => g.name === 'Campaign').length, 1);
+  assert.equal(groups.find((g) => g.name === 'Campaign').projects[0].name, 'Mensa Tracker');
 });
 
 test('people and Someday come with the outline', async () => {

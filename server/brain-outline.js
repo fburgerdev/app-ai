@@ -31,7 +31,9 @@ export function outline() {
 }
 
 export function outlinePath(field) {
-  const rel = outline()?.[field];
+  const profile = outline();
+  // Older personal outline plugins already use this vault layout.
+  const rel = profile?.[field] ?? (field === 'causes' && profile?.areas === 'Areas' ? 'Causes' : '');
   return rel ? brain.corePath(rel) : '';
 }
 
