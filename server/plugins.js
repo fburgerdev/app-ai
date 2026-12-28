@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { getState, setState } from './state.js';
+import { getState, setState, setPomodoroAvailable } from './state.js';
 import { libraryName } from './plugin-libraries.js';
 
 const ID = /^[a-z][a-z0-9-]{0,39}$/;
@@ -27,7 +27,7 @@ function file(dir, name) {
   return fs.lstatSync(filename, { throwIfNoEntry: false })?.isFile() ? filename : null;
 }
 
-export function mountPlugins(app, root, log, { checkout, changed = () => {}, settingsChanged = () => {}, beforeChange = () => {} } = {}) {
+export function mountPlugins(app, root, log, { checkout, projectTree, changed = () => {}, settingsChanged = () => {}, beforeChange = () => {} } = {}) {
   const plugins = new Map();
   const backends = new Map();
   let catalog;
@@ -54,7 +54,7 @@ export function mountPlugins(app, root, log, { checkout, changed = () => {}, set
         try {
           const manifest = file(dir, 'plugin.json');
           if (!manifest) continue;
-          const { id, name, description, apiVersion, toolbar, sleepSchedule } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+          const { id, name, description, apiVersion, toolbar, sleepSchedule, causeFocus } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
           if (typeof id !== 'string' || !ID.test(id) || typeof name !== 'string' || !name.trim()) throw new Error('plugin.json needs a valid id and name');
           if (apiVersion !== 1) throw new Error('Unsupported plugin API version');
           const browser = file(dir, 'browser.js');
@@ -69,7 +69,8 @@ export function mountPlugins(app, root, log, { checkout, changed = () => {}, set
           plugins.set(id, {
             info: { id, name, repo, revision, description: typeof description === 'string' ? description : '',
               toolbar: toolbar ? { id: toolbar.id, label: toolbar.label, after: typeof toolbar.after === 'string' ? toolbar.after : '' } : null,
-              style: Boolean(style), ...(id === 'wellbeing' && sleepSchedule === true && { sleepSchedule: true }) },
+              style: Boolean(style), ...(id === 'wellbeing' && sleepSchedule === true && { sleepSchedule: true }),
+              ...(id === 'wellbeing' && causeFocus === true && { causeFocus: true }) },
             browser, style, server: file(dir, 'server.mjs'),
           });
         } catch (error) {
@@ -79,6 +80,7 @@ export function mountPlugins(app, root, log, { checkout, changed = () => {}, set
     }
     for (const id of duplicates) errors.push(`More than one plugin uses "${id}". Keep one copy and restart app-ai.`);
     for (const error of errors) log(error);
+    setPomodoroAvailable(plugins.get('wellbeing')?.info.causeFocus === true);
     return { entries: [...plugins.values()].map(({ info }) => info), errors, libraries };
   }
 
@@ -152,14 +154,14 @@ export function mountPlugins(app, root, log, { checkout, changed = () => {}, set
       } else {
         if (current.enabled !== true) return res.status(409).json({ error: 'Plugin is off' });
         if (!backend?.update) return res.status(400).json({ error: 'Plugin does not accept actions' });
-        data = backend.update(data, action, req.body.value);
+        data = backend.update(data, action, req.body.value, plugin.info.causeFocus ? { projectTree } : undefined);
         if (data === undefined) return res.json({ plugin: current });
       }
       const next = { ...current, enabled: toggle ? enabled : current.enabled, data };
       beforeChange(id);
       setState({ plugins: { ...getState().plugins, [id]: next } });
       await settingsChanged(id);
-      res.json({ plugin: next });
+      res.json({ plugin: next, ...(plugin.info.causeFocus && { focus: getState().focus }) });
     } catch (error) {
       log(`${id}: ${error.message}`);
       if (error.code === 'PLUGIN_INPUT') return res.status(400).json({ error: error.message });

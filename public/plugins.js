@@ -42,6 +42,7 @@ export function createPluginHost({ context, request, reportError, sleepSchedule,
         button: plugin.button,
         read: () => entry(id).data,
         dispatch: (action, value) => request(id, { action, value }),
+        causeFocus: id === 'wellbeing' && info.causeFocus === true,
         ...((id === 'wellbeing' && info.sleepSchedule) && { sleepSchedule: {
           ...sleepSchedule,
           save: (patch) => {

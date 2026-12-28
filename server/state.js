@@ -235,10 +235,29 @@ export function focusEnd(now = Date.now(), sleep = load().sleep) {
   return at.getTime();
 }
 
-// Whether focus is on right now (it ends by itself at `until`).
+// Keep the saved manual selection intact while the installed timer owns focus.
+let pomodoroAvailable = false;
+export function setPomodoroAvailable(available) {
+  if (pomodoroAvailable === available) return;
+  pomodoroAvailable = available;
+  events.emit('state', getState());
+}
+
+function effectiveFocus(now) {
+  const { focus, plugins } = load();
+  const timer = plugins.wellbeing?.data;
+  if (pomodoroAvailable && plugins.wellbeing?.enabled && timer?.focusMode === 'pomodoro') {
+    if (timer.phase === 'work' && timer.until > now && timer.cause?.name) {
+      return { controlledBy: 'pomodoro', on: true, until: timer.until, scope: 'project',
+        project: timer.cause.name, members: timer.cause.members };
+    }
+    return { ...DEFAULTS.focus, controlledBy: 'pomodoro' };
+  }
+  return focus.on && focus.until && focus.until <= now ? { ...DEFAULTS.focus } : focus;
+}
+
 export function inFocus(now = Date.now()) {
-  const f = load().focus;
-  return Boolean(f?.on) && (!f.until || now < f.until);
+  return Boolean(effectiveFocus(now).on);
 }
 
 // The file changed on disk (the other computer's state came in).
@@ -247,7 +266,7 @@ export function reloadState() { state = null; }
 export function getState() {
   const s = { ...load() };
   s.automaticProvider = (s.followChat && s.lastChatProvider) || s.background;
-  if (s.focus?.on && !inFocus()) s.focus = { ...DEFAULTS.focus };
+  s.focus = effectiveFocus(Date.now());
   // Derived, never saved: every tier with his own buttons, and what quick select shows.
   s.tiers = allTiers(s.quick);
   s.quickNames = quickNames(s.quick);
@@ -261,7 +280,8 @@ export function getState() {
 
 // The focus in force right now, or null in Catch-up.
 export function focusNow(now = Date.now()) {
-  return inFocus(now) ? load().focus : null;
+  const focus = effectiveFocus(now);
+  return focus.on ? focus : null;
 }
 
 // What he chose in the switch: true (deep work, as before), false (Catch-up), or
