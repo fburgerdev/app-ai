@@ -1632,12 +1632,25 @@ a.chip:hover { border-color: var(--muted); }
 .repo-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--you); }
 .repo-pick { display: flex; align-items: center; gap: 10px; }
 .window-body .repo-pick { flex-wrap: wrap; }
-.repo-input {
-  flex: 1; min-width: 0;
+.repo-input,
+.plugin-settings-content :where(input:not([type]), input:is([type="text"], [type="search"], [type="url"], [type="email"], [type="password"], [type="tel"], [type="number"]), textarea) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
   background: var(--raised); border: 1px solid var(--line); border-radius: 7px;
   padding: 6px 9px; font: 13px var(--mono); color: inherit;
 }
+.repo-input { flex: 1; }
 .repo-input:focus { outline: none; border-color: var(--you); }
+.plugin-settings-content :where(input:not([type]), input:is([type="text"], [type="search"], [type="url"], [type="email"], [type="password"], [type="tel"], [type="number"]), textarea) {
+  min-height: 34px;
+  color: var(--text);
+}
+.plugin-settings-content :where(textarea) { resize: vertical; }
+.plugin-settings-content :where(input:not([type]), input:is([type="text"], [type="search"], [type="url"], [type="email"], [type="password"], [type="tel"], [type="number"]), textarea):focus-visible {
+  outline: 2px solid var(--work);
+  outline-offset: 2px;
+}
 .github-repo-field { position: relative; display: flex; min-width: 0; }
 .github-repo-field > .repo-input { box-sizing: border-box; width: 100%; min-height: 34px; padding-inline-start: 32px; }
 .github-repo-field > svg { position: absolute; inset-inline-start: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; }
