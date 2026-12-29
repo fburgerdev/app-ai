@@ -322,7 +322,7 @@ if (linkBoot.membership) {
   app.get(deviceRoutes.endpoints, handleDevice(link.advertisedDeviceEndpoints));
   app.get('/api/device-handover/candidates', handleDevice(() => link.candidateStatus()));
   app.get(deviceRoutes.probe, handleDevice(req => devices().proof(req.query.challenge, req.query.expected, req.headers['x-app-ai-device-proof'])));
-  app.post(deviceRoutes.browser, express.json({ limit: '32kb' }), handleDevice(req => {
+  app.post(deviceRoutes.browser, express.json({ limit: '272kb' }), handleDevice(req => {
     if (req.headers.origin) throw Object.assign(new Error('Browser relay requires a paired device.'), { status: 403 });
     return devices().acceptBrowserCommand(req.body, async (thread, action, params) => {
       if (action === 'status' && !odysseus.available()) return { connected: false };

@@ -133,7 +133,8 @@ export const deviceRoutes = {
 };
 
 const browserActions = new Set(['status', 'open', 'read', 'observe', 'screenshot',
-  'move', 'click', 'scroll', 'type', 'press', 'create_tab', 'list_tabs', 'close_tab']);
+  'move', 'click', 'scroll', 'type', 'press', 'create_tab', 'list_tabs', 'close_tab',
+  'instagram_password', 'instagram_stage', 'instagram_photos']);
 const browserWindowMs = 60_000;
 
 // Only the settled owner may publish the next epoch. It fsyncs its own fence

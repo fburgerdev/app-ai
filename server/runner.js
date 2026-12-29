@@ -41,7 +41,8 @@ import * as stack from './stack.js';
 import { threadProvider } from './providers/index.js';
 import { planNow } from './plan.js';
 import { isOwnPin, pingLine } from './pings.js';
-import { odysseusTools } from './odysseus.js';
+import { odysseusTools, odysseusVersion, PBU_INSTAGRAM_SECRET } from './odysseus.js';
+import { readThreadImage } from './plugins.js';
 
 let config;
 let draftPluginInstructions;
@@ -1041,8 +1042,14 @@ async function runTurn(threadId, prompt) {
     }
 
     const instructions = threadInstructions(store.getThread(threadId), usingVault);
+    const instagramPassword = usingVault && secrets.secretNames().includes(PBU_INSTAGRAM_SECRET)
+      ? () => {
+        const placeholder = `{{secret:${PBU_INSTAGRAM_SECRET}}}`;
+        const value = secrets.fill(placeholder);
+        return value === placeholder ? undefined : value;
+      } : undefined;
     const browser = !config.fake && !thread.filesItself && !stack.isPart(thread)
-      ? await odysseusTools(browserCompanion, threadId, { workDir, showFile }) : undefined;
+      ? await odysseusTools(browserCompanion, threadId, { workDir, showFile, readImage: readThreadImage, instagramPassword }) : undefined;
     const base = {
       cwd: usingVault && brain.vaultWritable() ? brain.brainDir() : workDir,
       systemAppend: thread.filesItself ? `${instructions}\n\n${filingPolicy?.followUpSystem || FILING_SYSTEM}`
@@ -1119,7 +1126,7 @@ async function runTurn(threadId, prompt) {
       // Codex fixes the tool list at thread/start. Replay the transcript once when
       // upgrading an existing session that now has access to the workbench tool.
       const needsWorkbench = p === 'codex' && base.secretsKey && base.artifactsShell && !thread.codexWorkbenchTool;
-      const browserVersion = browser?.tools.some(tool => tool.name === 'create_tab') ? 'tabs-v2' : browser ? 'input-v1' : null;
+      const browserVersion = odysseusVersion(browser);
       const browserChanged = p === 'codex' && browserVersion !== (thread.codexOdysseusTools || null);
       const resume = needsWorkbench || browserChanged ? undefined : sessionOf(p);
       const cold = !resume && store.readMessages(threadId).length > 1;
