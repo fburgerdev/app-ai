@@ -2,7 +2,39 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { connectOdysseus, createOdysseus, odysseusTools } from '../server/odysseus.js';
+import { connectOdysseus, createOdysseus, odysseusTools, odysseusVersion } from '../server/odysseus.js';
+
+test('Instagram tools send the saved password without returning it and transfer only this thread’s photos', async () => {
+  const calls = [];
+  const tabId = 'c0d80aac-1603-43c7-8971-f93014643cff';
+  const server = await odysseusTools({
+    async connect() {
+      return { supportsTabs: true, supportsInstagram: true, run: async (action, params) => {
+        calls.push([action, params]);
+        return { count: 2, password: 'test-password' };
+      } };
+    },
+  }, 'owner', {
+    instagramPassword: () => 'test-password',
+    readImage: (thread, { name }) => {
+      assert.equal(thread, 'owner');
+      return { bytes: name === 'long.jpg' ? Buffer.alloc(192 * 1024 + 1, 7) : Buffer.from('second') };
+    },
+  });
+  assert.equal(odysseusVersion(server), 'instagram-v1-login');
+  const invoke = (name, args) => server.tools.find(tool => tool.name === name).handler(args);
+  const login = await invoke('instagram_login', { tabId });
+  assert.doesNotMatch(JSON.stringify(login), /test-password/);
+  assert.deepEqual(calls.shift(), ['instagram_password', { tabId, password: 'test-password' }]);
+  const result = await invoke('instagram_photos', { tabId, photos: [
+    { kind: 'upload', name: 'long.jpg' }, { kind: 'artifact', name: 'second.jpg', version: 1 },
+  ] });
+  assert.match(result.content[0].text, /Selected 2 photos/);
+  assert.deepEqual(calls.map(([action, { tabId: target, index, offset }]) => [action, target, index, offset]), [
+    ['instagram_stage', tabId, undefined, undefined], ['instagram_stage', tabId, 0, 0],
+    ['instagram_stage', tabId, 0, 192 * 1024], ['instagram_stage', tabId, 1, 0], ['instagram_photos', tabId, undefined, undefined],
+  ]);
+});
 
 test('a fresh thread can create and target tabs through a paired desktop', async () => {
   const calls = [];

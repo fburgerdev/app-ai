@@ -126,6 +126,8 @@ function readThreadFile(id, ref, format) {
   return { bytes, contentType };
 }
 
+export const readThreadImage = (id, ref) => readThreadFile(id, ref, 'image');
+
 function privateStorage(id, assertActive) {
   const root = path.join(DATA_DIR, 'plugin-private');
   const dir = path.join(root, id);
@@ -328,7 +330,7 @@ export function mountPlugins(app, root, log, {
           fail: (code) => { throw new PluginError(code); },
           storage: privateStorage(id, assertActive),
           threadFiles: (threadId) => { assertActive(); return threadFiles(threadId); },
-          readImage: (threadId, ref) => { assertActive(); return readThreadFile(threadId, ref, 'image'); },
+          readImage: (threadId, ref) => { assertActive(); return readThreadImage(threadId, ref); },
           readJsonArtifact: (threadId, ref) => { assertActive(); return readThreadFile(threadId, ref, 'json'); },
         });
         const backend = await import(pathToFileURL(plugin.server).href);

@@ -34,6 +34,8 @@ The controls in **Settings → Plugins** take over from the old Kit switches in 
 
 To use **Odysseus**, add `fburgerdev/app-browser` with the name **Odysseus** and a free port, such as **4323**. Install Chrome or Edge on the laptop, then choose **Open browser** in a thread. The agent can open pages, inspect visible text and HTML, take screenshots, click, move the pointer, scroll, type and press keys in the linked tab.
 
+With the current Odysseus Desktop, a thread can prepare an Instagram photo post using its own attachments (JPEG, PNG or WebP) or shown JPEG artifact versions. Attach the photos in App‑AI and ask the thread to prepare the post in Odysseus and stop for review. Leave the tab open after reviewing the screenshot and caption. Approve the exact draft in the same thread when ready to publish. The laptop must stay awake while the thread uses its browser, even when the Hub owns the inbox. This workflow does not require the Instagram API plugin.
+
 On paired devices, the inbox owner relays commands over the registered device connection. The visible tab and its profile stay on the laptop. Both devices need the relay update. You can hand over with a tab open, or open a tab from the laptop after the Hub takes over. The laptop must be awake and reachable for browser commands. Closing the linked tab ends its connection.
 
 ## Vault context

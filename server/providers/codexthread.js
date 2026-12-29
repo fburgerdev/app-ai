@@ -25,6 +25,7 @@ import { buildPolicy, killRefusal } from '../policy.js';
 import { describeTool } from '../activity.js';
 import { buildAppServer } from '../apptools.js';
 import { isToolServer } from '../mcptools.js';
+import { odysseusVersion } from '../odysseus.js';
 import { workbenchTool } from './workbench.js';
 
 const WATCHDOG_MS = 20 * 60_000;
@@ -366,7 +367,7 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
       const started = await conn.request('thread/start', { ...threadSettings, dynamicTools: specs });
       sessionId = started?.thread?.id || null;
       if (sessionId) onEvent?.({ type: 'session', sessionId, codexWorkbenchTool: handlers.has('app/run_workbench_script'),
-        codexOdysseusTools: handlers.has('odysseus/create_tab') ? 'tabs-v2' : handlers.has('odysseus/observe') ? 'input-v1' : null });
+        codexOdysseusTools: odysseusVersion(servers.odysseus) });
     }
     const t = await conn.request('turn/start', { threadId: sessionId, input: [{ type: 'text', text: String(prompt || ''), text_elements: [] }], ...(reasoning ? { effort: reasoning } : {}) });
     turnId = t?.turn?.id || turnId;
