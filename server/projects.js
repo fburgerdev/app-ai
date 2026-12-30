@@ -176,7 +176,7 @@ export function peopleList() {
   try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.md')); } catch { /* no people yet */ }
   for (const file of names) {
     const name = file.slice(0, -3);
-    if (excluded.has(name)) continue;
+    if (name === 'README' || excluded.has(name)) continue;
     let text = '';
     try { text = fs.readFileSync(path.join(dir, file), 'utf8'); } catch { continue; }
     list.push({ name, ...parseOutline('parsePerson', text) });
