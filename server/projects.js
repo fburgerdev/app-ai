@@ -120,6 +120,30 @@ export function causeList() {
   return causeCache.list;
 }
 
+let funCache = { head: null, members: null };
+export function funFocusMembers() {
+  const head = schemaKey();
+  if (funCache.head === head) return funCache.members;
+  const fun = causeList().find((cause) => cause.id === 'fun');
+  if (!fun) {
+    funCache = { head, members: null };
+    return null;
+  }
+  const areas = new Set(fun.areas.map((name) => name.toLowerCase()));
+  const members = new Set([fun.name, ...fun.areas]);
+  const file = indexFile();
+  let groups;
+  try { groups = file ? parseIndexFile(file) : []; } catch { return null; }
+  for (const group of groups) {
+    if (group.isArea && areas.has(group.name.toLowerCase())) {
+      members.add(group.name);
+      for (const project of group.projects) members.add(project.name);
+    }
+  }
+  funCache = { head, members: [...members] };
+  return funCache.members;
+}
+
 // Every note in Core/Areas is an area, whether or not the Projects Index has a heading
 // for it: one that is missing there is added, without projects, so it is never hidden.
 function areaFiles() {

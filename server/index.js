@@ -41,7 +41,7 @@ import { planNow } from './plan.js';
 import { startSelfUpdate, updateStatus, checkNow, lockForUpdate, unlockUpdate, noteMerged, fakeAvailable } from './selfupdate.js';
 import * as gate from './gate.js';
 import { parseMail, closesOnSend } from './mail.js';
-import { getState, setState, reloadState, readPad, writePad, cleanAllowedHost, savedAllowedHosts, MODELS, EFFORTS, TIER_NAMES, isTier } from './state.js';
+import { getState, setState, reloadState, readPad, writePad, cleanAllowedHost, savedAllowedHosts, savedPlugins, watchWorkingHours, MODELS, EFFORTS, TIER_NAMES, isTier } from './state.js';
 import * as drafts from './drafts.js';
 import * as secrets from './secrets.js';
 import { addSecret, SecretError } from './addsecret.js';
@@ -93,7 +93,7 @@ secrets.initSecrets(brain.vaultEnabled() ? config : { ...config, brainDir: '', s
 repos.initRepos(config);
 runner.initRunner(config, { pluginInstructions: threadId => plugins?.draftingInstructions(threadId) });
 extraction.initExtraction(config, () => plugins?.backend(extraction.FILING_PLUGIN)?.filing);
-initOutline(() => selectOutline(getState().plugins[OUTLINE_PLUGIN], plugins?.backend(OUTLINE_PLUGIN)?.outline));
+initOutline(() => selectOutline(savedPlugins()[OUTLINE_PLUGIN], plugins?.backend(OUTLINE_PLUGIN)?.outline));
 google.initGoogle(config, () => {
   const saved = getState().plugins[GMAIL_PLUGIN];
   if (saved) return saved.enabled ? plugins?.backend(GMAIL_PLUGIN)?.gmail || null : null;
@@ -921,6 +921,7 @@ plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'p
   },
 });
 const reconcilePlugins = () => { void plugins.reconcile().catch(error => log(`plugins: ${error.message}`)); };
+watchWorkingHours();
 setInterval(() => { void plugins.runBackground(); }, 5 * 60_000).unref();
 datasync.onReload(() => {
   if (!topology.durable || link.maySyncPeriodically()) return plugins.reconcile();
@@ -1034,7 +1035,7 @@ app.get('/api/search', (req, res) => {
 // The mood line, the model, the effort, the sleep time, the parts of the page switched off
 // and how he arranged the rest (button order, keys, his own reply buttons, the look). Saved as you change them; nothing is sent.
 app.put('/api/settings', (req, res) => {
-  const { mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, hidden, order, keys, replies, look, alt, background } = req.body || {};
+  const { mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, workingHours, hidden, order, keys, replies, look, alt, background } = req.body || {};
   let { focus } = req.body || {};
   if (focus != null && getState().focus.controlledBy === 'pomodoro') {
     return res.status(409).json({ error: 'Pomodoro controls focus. Choose Manual in Wellbeing settings to change it.' });
@@ -1050,7 +1051,7 @@ app.put('/api/settings', (req, res) => {
     } catch { /* the project alone */ }
     focus = { scope: 'project', project: name, members, until: Number(focus.until) || 0 };
   }
-  const settings = setState({ mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, focus, hidden, order, keys, replies, look, alt, background, followChat: req.body?.followChat, seekOpportunities: req.body?.seekOpportunities, includeGmail: req.body?.includeGmail });
+  const settings = setState({ mood, model, effort, tier, askDefault, quick, quickByProvider, sleep, workingHours, focus, hidden, order, keys, replies, look, alt, background, followChat: req.body?.followChat, seekOpportunities: req.body?.seekOpportunities, includeGmail: req.body?.includeGmail });
   if (typeof req.body?.includeGmail === 'boolean') store.events.emit('brain', extraction.extractionStatus());
   res.json(settings);
 });

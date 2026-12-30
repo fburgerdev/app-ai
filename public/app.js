@@ -445,9 +445,8 @@ async function clearPing(t) {
   try { S.threads.set(t.id, (await api('POST', `/api/threads/${t.id}/ping/clear`, {})).thread); } catch (err) { toast(err.message); }
   renderRail();
 }
-// Catch-up (focus off) shows everything. Focus has two scopes (Florian, 23-11-2026):
-// deep work, his own threads on anything; or one project (an area brings its projects,
-// `members`). In both, events and mail replies marked pressing come through and cards
+// Catch-up (focus off) shows everything. Focus can follow deep work, a project or the
+// working-hours schedule. Events and mail replies marked pressing come through and cards
 // wait. His "Later" mark corrects it both ways: `later` true sends any thread under
 // "waiting for later", false keeps any in the queue. The same rule as the server's
 // (store.isLater).
@@ -465,6 +464,7 @@ function isLater(t, focus = focusNow()) {
   if (t.kind === 'event') return false;
   if (t.kind === 'card') return true;
   if (t.kind === 'mail-reply' && t.pressing) return false;
+  if (focus?.scope === 'working-hours') return focus.members.includes(t.project) !== (focus.period === 'fun');
   if (focus?.scope === 'project') return !(focus.members?.length ? focus.members : [focus.project]).includes(t.project);
   return isAppThread(t);
 }
@@ -640,24 +640,28 @@ let pomodoroFocusEndTimer;
 function renderFocus() {
   const b = document.getElementById('focus-toggle');
   const f = focusNow();
+  const scheduled = f?.scope === 'working-hours';
+  const scheduleLabel = f?.period === 'fun' ? 'Focus: Fun' : 'Focus: Work';
   b.classList.toggle('is-on', Boolean(f));
   b.title = f
     ? `Focus on ${f.scope === 'project' ? f.project : 'deep work'}, ${focusUntil(f)}: ${f.scope === 'project' ? 'only its threads' : 'your own threads'}, events, and mail that has to go out today. Everything else waits; no new cards. Click to change.`
     : 'Catch-up: everything, piled-up work, mail, cards and opportunities. Click to focus.';
   const sub = f && f.until ? focusUntil(f) : '';
+  if (scheduled) b.title = `${scheduleLabel} · controlled by your working hours. Click to change the schedule.`;
   clearTimeout(pomodoroFocusEndTimer);
   if (f?.controlledBy === 'pomodoro') {
     b.title = 'Pomodoro controls focus. Click for details.';
     pomodoroFocusEndTimer = setTimeout(() => { renderFocus(); renderRail(); }, Math.max(0, f.until - Date.now()));
   }
   b.replaceChildren(svg('<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>'),
-    h('span', { class: 'top-label' }, f ? (f.scope === 'project' ? `Focus: ${f.project}` : 'Focus') : 'Catch-up'),
+    h('span', { class: 'top-label' }, scheduled ? scheduleLabel : f ? (f.scope === 'project' ? `Focus: ${f.project}` : 'Focus') : 'Catch-up'),
     ...(sub ? [h('span', { class: 'top-sub' }, sub)] : []));
   if (!document.getElementById('focus-pop').hidden) renderFocusPop();
 }
-async function setFocus(value, note) {
+const setFocus = (value, note) => saveFocusSettings({ focus: value }, note);
+async function saveFocusSettings(patch, note) {
   try {
-    S.settings = { ...S.settings, ...(await api('PUT', '/api/settings', { focus: value })) };
+    S.settings = { ...S.settings, ...(await api('PUT', '/api/settings', patch)) };
     toggleFocusPop(false);
     renderFocus(); renderRail(); renderComposer();
     toast(note());
@@ -681,13 +685,39 @@ function focusEndAt() {
   return at.getTime();
 }
 const focusPick = { project: '', until: 'open', day: '' };
+function workingHoursForm(f) {
+  const hours = S.settings.workingHours || {};
+  const from = h('input', { class: 'select', type: 'time', required: true, 'aria-label': 'Work starts', value: hours.from || '09:00' });
+  const to = h('input', { class: 'select', type: 'time', required: true, 'aria-label': 'Work ends', value: hours.to || '17:00' });
+  return h('form', { class: `focus-project${hours.on ? ' is-on' : ''}`, onsubmit: (e) => {
+    e.preventDefault();
+    if (from.value === to.value) { toast('Choose different start and end times.'); return; }
+    const timeZone = hours.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    saveFocusSettings({ workingHours: { on: true, from: from.value, to: to.value, timeZone } }, () =>
+      focusNow()?.scope === 'working-hours' ? 'Working hours saved.' : 'Working hours saved. Waiting for the Fun cause.');
+  } },
+    h('span', { class: 'focus-opt-title' }, 'Working hours'),
+    h('span', { class: 'focus-opt-sub' }, 'During these hours, Fun waits. Outside these hours, Focus shows Fun.'),
+    hours.on && f?.scope !== 'working-hours' ? h('span', { class: 'focus-opt-sub' }, 'Waiting for the Fun cause in the vault.') : null,
+    h('div', { class: 'focus-row' },
+      h('label', {}, 'From ', from), h('label', {}, 'To ', to)),
+    h('div', { class: 'focus-row' },
+      h('button', { type: 'submit', class: 'btn' }, hours.on ? 'Save hours' : 'Use working hours'),
+      hours.on ? h('button', { type: 'button', class: 'btn btn-quiet', onclick: () =>
+        saveFocusSettings({ workingHours: { on: false } }, () => 'Working hours turned off.') }, 'Turn off') : null));
+}
 function renderFocusPop() {
   const pop = document.getElementById('focus-pop');
   const f = focusNow();
+  if (S.settings.workingHours?.on) {
+    pop.replaceChildren(workingHoursForm(f));
+    return;
+  }
   if (f?.controlledBy === 'pomodoro') {
     pop.replaceChildren(h('strong', {}, 'Pomodoro controls focus'),
       h('p', { class: 'panel-note' }, f.project + ', ' + focusUntil(f) + '.'),
-      h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => { toggleFocusPop(false); sleepSchedule.openSettings(); } }, 'Wellbeing settings'));
+      h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => { toggleFocusPop(false); sleepSchedule.openSettings(); } }, 'Wellbeing settings'),
+      workingHoursForm(f));
     return;
   }
   const choices = focusChoices();
@@ -722,7 +752,8 @@ function renderFocusPop() {
           const name = focusPick.project;
           setFocus({ scope: 'project', project: name, until: untilOf() }, () => `Focus on ${name}, ${focusUntil()}.`);
         } }, f?.scope === 'project' ? 'Change focus' : 'Focus on it'),
-      ] : [h('span', { class: 'focus-opt-sub' }, 'No projects found in the Projects Index.')])));
+      ] : [h('span', { class: 'focus-opt-sub' }, 'No projects found in the Projects Index.')])),
+    workingHoursForm(f));
 }
 function toggleFocusPop(open) {
   const pop = document.getElementById('focus-pop');

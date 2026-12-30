@@ -34,10 +34,14 @@ const seed = path.join(dir, 'seed');
 git(dir, 'clone', vault, seed);
 for (const d of ['Core/Projects', 'Core/Areas', 'Core/Causes', 'Core/People', 'Claude']) fs.mkdirSync(path.join(seed, d), { recursive: true });
 fs.writeFileSync(path.join(seed, 'Core', 'Causes', 'Direct Impact.md'), 'id: direct-impact\nareas: [[Campaign]], [[Old area]]\n');
+fs.writeFileSync(path.join(seed, 'Core', 'Causes', 'Fun.md'), 'id: fun\nareas: [[Logical Thinking]], [[Social Life]]\n');
 fs.writeFileSync(path.join(seed, 'Core', 'Causes', 'Networking.md'), 'id: networking\nareas: [[campaign|Campaign]], [[Campaign]]\n');
 fs.writeFileSync(path.join(seed, 'CLAUDE.md'), '# vault\n');
 fs.writeFileSync(path.join(seed, 'Claude', 'Instructions.md'), '# Instructions\n');
 fs.writeFileSync(path.join(seed, 'Core', 'Areas', 'Campaign.md'), '# Campaign\n');
+fs.writeFileSync(path.join(seed, 'Core', 'Areas', 'Logical Thinking.md'), '# Logical Thinking\n');
+fs.writeFileSync(path.join(seed, 'Core', 'Areas', 'Social Life.md'), '# Social Life\n');
+fs.writeFileSync(path.join(seed, 'Core', 'Projects', 'Philosophy.md'), 'Status: active\n');
 fs.writeFileSync(path.join(seed, 'Core', 'Projects', 'Mensa Tracker.md'), '# Mensa Tracker\n\nStatus: active\nrepo: `fburgerdev/website-stuwerke`\n');
 fs.writeFileSync(path.join(seed, 'Core', 'People', 'Anna Karle (PUYK).md'), 'Last contacted: by 18-10-2026 (message)\n\nrole: runs [[PUYK]]\n\nOpen threads: turn her offer into something concrete.\n');
 fs.writeFileSync(path.join(seed, 'Core', 'People', 'Kirk Junker (Prorektor).md'), 'Last contacted: 01-07-2026\n\nOpen threads: none; he no longer holds the office\n');
@@ -48,7 +52,7 @@ fs.mkdirSync(path.join(seed, 'Core', 'Horizons'), { recursive: true });
 fs.writeFileSync(path.join(seed, 'Core', 'Horizons', '30,000 ft Goals.md'), '# 30,000 ft\n\n1. [[Campaign]] — every Mensa plant-based\n');
 fs.writeFileSync(path.join(seed, 'Core', 'Next Actions.md'), '# Next Actions\n\nRules.\n\n- [ ] Call the [[Campaign]] office, 0221 1234\n\n## [[Mensa Tracker]]\n\n- [ ] Call the [[Campaign]] office, 0221 1234\n\n## [[Campaign]]\n\n- [ ] Decide on the stall date\n');
 fs.writeFileSync(path.join(seed, 'Core', 'Someday.md'), '# Someday\n\nIntro.\n\n- Try to get the Kitas in Köln to go plant-based. Noted after the meeting.\n- Look into investing.\n\n## Parked 21-09-2026\n\n- Reschedule the outreach stall.\n');
-fs.writeFileSync(path.join(seed, 'Core', 'Projects', 'Projects Index.md'), '# Projects Index\n\n## [[Campaign]]\n\n- [[Mensa Tracker]] — the website\n');
+fs.writeFileSync(path.join(seed, 'Core', 'Projects', 'Projects Index.md'), '# Projects Index\n\n## [[Campaign]]\n\n- [[Mensa Tracker]] — the website\n\n## [[Logical Thinking]]\n\n- [[Philosophy]]\n');
 git(seed, 'checkout', '-B', 'main'); git(seed, 'add', '-A'); git(seed, 'commit', '-m', 'seed'); git(seed, 'push', 'origin', 'main');
 fs.mkdirSync(data, { recursive: true });
 fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRepo: vault, dataRepo: '', cards: { auto: false } }));
@@ -81,6 +85,7 @@ test('one area can serve multiple causes while its projects stay in one place', 
   const { causes, groups } = (await call('GET', '/api/projects')).data;
   assert.deepEqual(causes, [
     { id: 'direct-impact', name: 'Direct Impact', areas: ['Campaign'] },
+    { id: 'fun', name: 'Fun', areas: ['Logical Thinking', 'Social Life'] },
     { id: 'networking', name: 'Networking', areas: ['Campaign'] },
   ]);
   assert.equal(groups.filter((g) => g.name === 'Campaign').length, 1);
@@ -560,6 +565,47 @@ test('focus on one project: only its threads, an area with its projects, until h
   const off = (await call('PUT', '/api/settings', { focus: false })).data;
   assert.equal(off.focus.on, false);
   await until(async () => (await state()).queue.order.includes(other.id), 'everything again in Catch-up');
+});
+
+test('working hours switch between Fun and the rest of the queue', async () => {
+  const start = (await call('POST', '/api/threads', { text: 'Philosophy notes' })).data.thread;
+  const other = (await call('POST', '/api/threads', { text: 'Campaign notes' })).data.thread;
+  await Promise.all([ready(start.id), ready(other.id)]);
+  await call('POST', `/api/threads/${start.id}/project`, { project: 'Philosophy' });
+  await call('POST', `/api/threads/${other.id}/project`, { project: 'Campaign' });
+
+  const now = Date.now();
+  const hour = (offset) => new Date(now + offset * 3600_000).toISOString().slice(11, 16);
+  const setHours = async (from, to) => (await call('PUT', '/api/settings', {
+    workingHours: { on: true, from, to, timeZone: 'UTC' },
+  })).data.focus;
+  try {
+    const work = await setHours(hour(-2), hour(2));
+    assert.equal(work.scope, 'working-hours');
+    assert.equal(work.period, 'work');
+    assert.deepEqual(work.members, ['Fun', 'Logical Thinking', 'Social Life', 'Philosophy']);
+    const workQueue = (await state()).queue.order;
+    assert.ok(workQueue.includes(other.id) && !workQueue.includes(start.id));
+    const fun = await setHours(hour(2), hour(-2));
+    assert.equal(fun.period, 'fun');
+    const funQueue = (await state()).queue.order;
+    assert.ok(funQueue.includes(start.id) && !funQueue.includes(other.id));
+  } finally {
+    await call('PUT', '/api/settings', { workingHours: { on: false } });
+  }
+  const catchUp = (await state()).queue.order;
+  assert.ok(catchUp.includes(other.id) && catchUp.includes(start.id));
+});
+
+test('working hours use the saved time zone and support overnight schedules', async () => {
+  const { scheduledFocus } = await import('../server/state.js');
+  const hours = { on: true, from: '22:00', to: '06:00', timeZone: 'Europe/Berlin' };
+  const at = (utc) => scheduledFocus(hours, ['Fun'], Date.parse(`2026-07-01T${utc}:00Z`)).period;
+  assert.equal(at('19:59'), 'fun');
+  assert.equal(at('20:00'), 'work');
+  assert.equal(at('03:59'), 'work');
+  assert.equal(at('04:00'), 'fun');
+  assert.equal(scheduledFocus(hours, null, Date.now()), null);
 });
 
 test('focus: only his own threads in the queue, no new cards, and it ends by itself', async () => {

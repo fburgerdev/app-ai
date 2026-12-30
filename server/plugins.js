@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import express from 'express';
-import { getState, setState, setPomodoroAvailable } from './state.js';
+import { getState, savedPlugins, setState, setPomodoroAvailable } from './state.js';
 import { libraryName } from './plugin-libraries.js';
 import { DATA_DIR, THREADS_DIR } from './config.js';
 import * as store from './store.js';
@@ -167,7 +167,7 @@ function privateStorage(id, assertActive) {
 }
 
 function pluginState(id) {
-  const states = getState().plugins;
+  const states = savedPlugins();
   return Object.hasOwn(states, id) ? states[id] || {} : {};
 }
 
