@@ -34,7 +34,7 @@ const git = async (args, cwd, maxBuffer = 8 * 1024 * 1024) =>
   (await execFileP('git', args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer })).stdout;
 
 const APP_KINDS = new Set(['card', 'brain-update', 'mail-reply', 'checkin-active', 'checkin-paused', 'checkin-areas', 'repair', 'prep', 'event']);
-const NOT_NOTES = new Set(['Projects Index', 'People Index', 'PBU Community Members', 'Areas Index']);
+const NOT_NOTES = new Set(['README', 'Projects Index', 'People Index', 'PBU Community Members', 'Areas Index']);
 
 function weekStart(now = new Date()) {
   const d = new Date(now);
@@ -78,7 +78,7 @@ async function vaultChanges() {
     const m = /^([AD])\t(.+)$/.exec(line.trim());
     if (!m) continue;
     const file = m[2];
-    // Only notes directly in a folder; the index and roster files are not things.
+    // Count records directly in each folder, excluding guides, indexes and rosters.
     if (!file.endsWith('.md')) continue;
     const folder = FOLDERS.find((f) => names.some((c) => path.posix.dirname(file) === `${c}/${f}`));
     if (!folder || NOT_NOTES.has(path.posix.basename(file, '.md'))) continue;

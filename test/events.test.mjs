@@ -46,6 +46,7 @@ fs.writeFileSync(path.join(seed, 'Core', 'Projects', 'Mensa Tracker.md'), '# Men
 fs.writeFileSync(path.join(seed, 'Core', 'People', 'Anna Karle (PUYK).md'), 'Last contacted: by 18-10-2026 (message)\n\nrole: runs [[PUYK]]\n\nOpen threads: turn her offer into something concrete.\n');
 fs.writeFileSync(path.join(seed, 'Core', 'People', 'Kirk Junker (Prorektor).md'), 'Last contacted: 01-07-2026\n\nOpen threads: none; he no longer holds the office\n');
 fs.writeFileSync(path.join(seed, 'Core', 'People', 'People Index.md'), '# People Index\n');
+fs.writeFileSync(path.join(seed, 'Core', 'People', 'README.md'), '# People\n\nHow to keep a contact note.\n');
 fs.writeFileSync(path.join(seed, 'Core', 'People', 'Kristine (Veganuary).md'), 'Last contacted: 10-07-2026\nStatus: waiting: KStW news\n\nOpen threads: owes her an update once there is more to say\n');
 fs.writeFileSync(path.join(seed, 'Core', 'People', 'Jürgen (Kitchen).md'), 'Last contacted: 08-10-2026\nStatus: keep warm\n\nOpen threads: keep him warm\n');
 fs.mkdirSync(path.join(seed, 'Core', 'Horizons'), { recursive: true });
@@ -102,6 +103,8 @@ test('people and Someday come with the outline', async () => {
   const tree = (await call('GET', '/api/projects')).data;
   assert.deepEqual(tree.people.map((p) => [p.name, p.group]).sort(), [['Anna Karle (PUYK)', 'move'], ['Jürgen (Kitchen)', 'warm'], ['Kirk Junker (Prorektor)', 'none'], ['Kristine (Veganuary)', 'waiting']]);
   assert.equal(tree.people.find((p) => p.group === 'waiting').waitsFor, 'KStW news');
+  const { rows } = (await call('GET', '/api/stats?fresh=1')).data;
+  assert.equal(rows.find((row) => row.label === 'People added').values.all, 4);
   const area = tree.groups.find((g) => g.name === 'Campaign');
   assert.equal(area.rank, 1);
   assert.equal(area.goal, 'every Mensa plant-based');
