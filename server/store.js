@@ -386,8 +386,7 @@ export function isAppThread(thread) {
 }
 
 // Whether a thread waits outside the queue while he focuses (Florian, 23-11-2026). Focus
-// has two scopes: `deep` (his own threads, on anything) and `project` (only the threads
-// of one project, or of an area and its projects: `focus.members`). In both, events and
+// has deep, project and working-hours scopes. In each, events and
 // mail replies Claude marked pressing (they have to go out today) come through, and
 // cards wait for Catch-up. His own mark wins over all of it: `later` true sends any
 // thread there (even one he wrote in), false keeps any thread in the queue (even one
@@ -398,6 +397,7 @@ export function isLater(thread, focus = null) {
   if (thread.kind === 'event') return false;
   if (thread.kind === 'card') return true;
   if (thread.kind === 'mail-reply' && thread.pressing) return false;
+  if (focus?.scope === 'working-hours') return focus.members.includes(thread.project) !== (focus.period === 'fun');
   if (focus?.scope === 'project') return !(focus.members?.length ? focus.members : [focus.project]).includes(thread.project);
   return isAppThread(thread);
 }

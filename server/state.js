@@ -8,6 +8,7 @@ import { DATA_DIR } from './config.js';
 import { events } from './store.js';
 import { replaceFile } from './util.js';
 import { librarySettings } from './plugin-libraries.js';
+import { funFocusMembers } from './projects.js';
 
 const FILE = path.join(DATA_DIR, 'state.json');
 
@@ -107,6 +108,7 @@ const DEFAULTS = {
   // Off is Catch-up: everything. On, either `deep` (his own threads, until his sleep time)
   // or `project` (one project or area, `members` its names, until he ends it or `until`).
   focus: { on: false, until: 0, scope: 'deep', project: '', members: [] },
+  workingHours: { on: false, from: '09:00', to: '17:00', timeZone: '' },
   plugins: {},
   pluginLibraries: [],
   hidden: [], // parts of the page he switched off in Settings → Layout (keys the page defines)
@@ -167,6 +169,38 @@ const cleanAlt = (alt, base = DEFAULTS.alt) => ({
 });
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+const workClocks = new Map();
+function workClock(timeZone) {
+  if (!workClocks.has(timeZone)) {
+    const clock = new Intl.DateTimeFormat('en-GB', {
+      timeZone: timeZone || undefined, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    });
+    if (workClocks.size >= 8) workClocks.clear();
+    workClocks.set(timeZone, clock);
+  }
+  return workClocks.get(timeZone);
+}
+
+function cleanWorkingHours(patch, base = DEFAULTS.workingHours) {
+  const from = typeof patch?.from === 'string' && HHMM.test(patch.from) ? patch.from : base.from;
+  const to = typeof patch?.to === 'string' && HHMM.test(patch.to) ? patch.to : base.to;
+  let timeZone = base.timeZone;
+  if (typeof patch?.timeZone === 'string' && patch.timeZone.length <= 100) {
+    try { timeZone = workClock(patch.timeZone).resolvedOptions().timeZone; } catch { /* use the saved zone */ }
+  }
+  if (from === to) return { ...base };
+  return { on: typeof patch?.on === 'boolean' ? patch.on : base.on, from, to, timeZone };
+}
+
+export function scheduledFocus(hours, members, now) {
+  if (!hours.on || !members) return null;
+  const time = workClock(hours.timeZone).format(now);
+  const working = hours.from < hours.to
+    ? hours.from <= time && time < hours.to
+    : hours.from <= time || time < hours.to;
+  return { on: true, scope: 'working-hours', period: working ? 'work' : 'fun', members };
+}
+
 export function cleanAllowedHost(value) {
   if (typeof value !== 'string') return '';
   const input = value.trim();
@@ -183,6 +217,7 @@ export function cleanAllowedHost(value) {
 const cleanAllowedHosts = (values) => [...new Set(values.map(cleanAllowedHost).filter(Boolean))];
 
 export function savedAllowedHosts() { return load().allowedHosts; }
+export function savedPlugins() { return load().plugins; }
 
 let state = null;
 
@@ -210,6 +245,7 @@ function load() {
   if (!Object.hasOwn(allTiers(state.quick), state.askDefault)) state.askDefault = DEFAULTS.askDefault;
   state.sleep = { ...DEFAULTS.sleep, ...(state.sleep || {}) };
   state.focus = { ...DEFAULTS.focus, ...(state.focus || {}) };
+  state.workingHours = cleanWorkingHours(state.workingHours);
   if (!state.plugins || typeof state.plugins !== 'object' || Array.isArray(state.plugins)) state.plugins = {};
   state.pluginLibraries = librarySettings(state.pluginLibraries);
   if (state.pomodoro && !Object.hasOwn(state.plugins, 'wellbeing')) {
@@ -244,7 +280,11 @@ export function setPomodoroAvailable(available) {
 }
 
 function effectiveFocus(now) {
-  const { focus, plugins } = load();
+  const { focus, plugins, workingHours } = load();
+  if (workingHours.on) {
+    const scheduled = scheduledFocus(workingHours, funFocusMembers(), now);
+    if (scheduled) return scheduled;
+  }
   const timer = plugins.wellbeing?.data;
   if (pomodoroAvailable && plugins.wellbeing?.enabled && timer?.focusMode === 'pomodoro' &&
       timer.phase === 'work' && timer.until > now && timer.cause?.name) {
@@ -282,6 +322,16 @@ export function getState() {
 export function focusNow(now = Date.now()) {
   const focus = effectiveFocus(now);
   return focus.on ? focus : null;
+}
+
+// Refresh connected inboxes and the queue when the scheduled period or its membership changes.
+export function watchWorkingHours() {
+  const keyOf = (focus) => focus?.scope === 'working-hours' ? JSON.stringify(focus) : '';
+  let sent = keyOf(focusNow());
+  events.on('state', ({ focus }) => { sent = keyOf(focus); });
+  setInterval(() => {
+    if (sent !== keyOf(focusNow())) events.emit('state', getState());
+  }, 5_000).unref();
 }
 
 // What he chose in the switch: true (deep work, as before), false (Catch-up), or
@@ -337,6 +387,9 @@ export function setState(patch) {
   if (patch.supervisorLegacy === false) next.supervisorLegacy = false;
   if (patch.pluginLibraries) next.pluginLibraries = librarySettings(patch.pluginLibraries);
   if (patch.focus != null) { const f = focusFrom(patch.focus, next.sleep); if (f) next.focus = f; }
+  if (patch.workingHours && typeof patch.workingHours === 'object') {
+    next.workingHours = cleanWorkingHours(patch.workingHours, next.workingHours);
+  }
   if (patch.sleep && typeof patch.sleep === 'object') {
     const sl = { ...DEFAULTS.sleep, ...next.sleep };
     if (typeof patch.sleep.on === 'boolean') sl.on = patch.sleep.on;
