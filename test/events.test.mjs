@@ -60,7 +60,13 @@ fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRep
 const oldKey = (text) => createHash('sha1').update(text).digest('hex').slice(0, 16);
 fs.writeFileSync(path.join(data, 'next-action-labels.json'), JSON.stringify({ [oldKey('Call the Campaign office, 0221 1234')]: 'Kampagnenbüro anrufen' }));
 fs.writeFileSync(path.join(data, 'someday-labels.json'), JSON.stringify({ [oldKey('Look into investing.')]: 'Geldanlage' }));
-const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], { env: { ...process.env, ...filingPluginEnv(data), APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data }, stdio: ['ignore', fs.openSync(path.join(dir, 'log'), 'w'), 'inherit'] });
+const pluginEnv = filingPluginEnv(data);
+const wellbeing = path.join(pluginEnv.APP_AI_PLUGINS_DIR, 'shared', 'wellbeing');
+fs.mkdirSync(wellbeing, { recursive: true });
+fs.writeFileSync(path.join(wellbeing, 'plugin.json'), JSON.stringify({ id: 'wellbeing', name: 'Wellbeing', apiVersion: 1, causeFocus: true }));
+fs.writeFileSync(path.join(wellbeing, 'browser.js'), 'export function mount() {}\n');
+fs.writeFileSync(path.join(wellbeing, 'server.mjs'), 'export const update = (_current, _action, timer) => timer;\n');
+const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], { env: { ...process.env, ...pluginEnv, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data }, stdio: ['ignore', fs.openSync(path.join(dir, 'log'), 'w'), 'inherit'] });
 test.after(() => { if (process.env.KEEP) console.log(fs.readFileSync(path.join(dir, 'log'), 'utf8')); });
 test.after(() => cleanup(dir, [server]));
 
@@ -606,6 +612,37 @@ test('working hours use the saved time zone and support overnight schedules', as
   assert.equal(at('03:59'), 'work');
   assert.equal(at('04:00'), 'fun');
   assert.equal(scheduledFocus(hours, null, Date.now()), null);
+});
+
+test('a Pomodoro overrides Working hours and Focus follows the schedule again on stop or expiry', async () => {
+  const plugin = '/api/plugins/wellbeing';
+  const configure = async (from, to) => (await call('PUT', '/api/settings', {
+    workingHours: { on: true, from, to, timeZone: 'UTC' },
+  })).data.focus;
+  const timer = async (value) => {
+    const { status, data } = await call('PUT', plugin, { action: 'timer', value });
+    assert.equal(status, 200);
+    return data.focus;
+  };
+  const now = Date.now();
+  const hour = (offset) => new Date(now + offset * 3600_000).toISOString().slice(11, 16);
+  const cause = { name: 'Fun', members: ['Fun', 'Logical Thinking', 'Social Life', 'Philosophy'] };
+  assert.equal((await call('PUT', plugin, { enabled: true })).status, 200);
+  try {
+    assert.equal((await configure(hour(-2), hour(2))).period, 'work');
+    const active = await timer({ phase: 'work', cause, focusMode: 'manual', until: now + 3 * 3600_000 });
+    assert.equal(active.controlledBy, 'pomodoro');
+    assert.equal(active.project, 'Fun');
+    assert.equal(active.fallback.period, 'fun', 'the schedule is evaluated at the end of the timer');
+    assert.equal((await timer({ phase: 'off' })).period, 'work', 'stopping early uses the current period');
+    assert.equal((await configure(hour(2), hour(-2))).period, 'fun');
+    const short = await timer({ phase: 'work', cause, until: Date.now() + 1500 });
+    assert.equal(short.controlledBy, 'pomodoro');
+    await until(async () => (await state()).settings.focus.period === 'fun', 'Fun resumes when the timer expires');
+  } finally {
+    await call('PUT', plugin, { enabled: false });
+    await call('PUT', '/api/settings', { workingHours: { on: false } });
+  }
 });
 
 test('focus: only his own threads in the queue, no new cards, and it ends by itself', async () => {

@@ -455,7 +455,7 @@ const isAppThread = (t) => APP_KINDS.has(t.kind) && !(t.lastUserAt > 0);
 function focusNow() {
   let f = S.settings.focus;
   const now = Date.now();
-  if (f?.controlledBy === 'pomodoro' && now >= f.until) f = f.manual;
+  if (f?.controlledBy === 'pomodoro' && now >= f.until) f = f.fallback;
   return f?.on && (!f.until || now < f.until) ? f : null;
 }
 const focusOn = () => Boolean(focusNow());
@@ -651,7 +651,7 @@ function renderFocus() {
   clearTimeout(pomodoroFocusEndTimer);
   if (f?.controlledBy === 'pomodoro') {
     b.title = 'Pomodoro controls focus. Click for details.';
-    pomodoroFocusEndTimer = setTimeout(() => { renderFocus(); renderRail(); }, Math.max(0, f.until - Date.now()));
+    pomodoroFocusEndTimer = setTimeout(() => { renderFocus(); renderRail(); renderComposer(); }, Math.max(0, f.until - Date.now()));
   }
   b.replaceChildren(svg('<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>'),
     h('span', { class: 'top-label' }, scheduled ? scheduleLabel : f ? (f.scope === 'project' ? `Focus: ${f.project}` : 'Focus') : 'Catch-up'),
@@ -693,12 +693,12 @@ function workingHoursForm(f) {
     e.preventDefault();
     if (from.value === to.value) { toast('Choose different start and end times.'); return; }
     const timeZone = hours.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
-    saveFocusSettings({ workingHours: { on: true, from: from.value, to: to.value, timeZone } }, () =>
-      focusNow()?.scope === 'working-hours' ? 'Working hours saved.' : 'Working hours saved. Waiting for the Fun cause.');
+    saveFocusSettings({ workingHours: { on: true, from: from.value, to: to.value, timeZone } }, () => 'Working hours saved.');
   } },
     h('span', { class: 'focus-opt-title' }, 'Working hours'),
     h('span', { class: 'focus-opt-sub' }, 'During these hours, Fun waits. Outside these hours, Focus shows Fun.'),
-    hours.on && f?.scope !== 'working-hours' ? h('span', { class: 'focus-opt-sub' }, 'Waiting for the Fun cause in the vault.') : null,
+    hours.on && f?.scope !== 'working-hours' && f?.fallback?.scope !== 'working-hours'
+      ? h('span', { class: 'focus-opt-sub' }, 'Waiting for the Fun cause in the vault.') : null,
     h('div', { class: 'focus-row' },
       h('label', {}, 'From ', from), h('label', {}, 'To ', to)),
     h('div', { class: 'focus-row' },
@@ -709,15 +709,16 @@ function workingHoursForm(f) {
 function renderFocusPop() {
   const pop = document.getElementById('focus-pop');
   const f = focusNow();
-  if (S.settings.workingHours?.on) {
-    pop.replaceChildren(workingHoursForm(f));
-    return;
-  }
   if (f?.controlledBy === 'pomodoro') {
     pop.replaceChildren(h('strong', {}, 'Pomodoro controls focus'),
       h('p', { class: 'panel-note' }, f.project + ', ' + focusUntil(f) + '.'),
+      f.fallback?.scope === 'working-hours' ? h('p', { class: 'panel-note' }, `Then back to ${f.fallback.period === 'fun' ? 'Fun' : 'Work'}.`) : null,
       h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => { toggleFocusPop(false); sleepSchedule.openSettings(); } }, 'Wellbeing settings'),
       workingHoursForm(f));
+    return;
+  }
+  if (S.settings.workingHours?.on) {
+    pop.replaceChildren(workingHoursForm(f));
     return;
   }
   const choices = focusChoices();
@@ -769,8 +770,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !documen
 // It ends by itself: checked every minute, like the event times.
 setInterval(() => {
   const saved = S.settings.focus;
-  const manual = saved?.controlledBy === 'pomodoro' ? saved.manual : saved;
-  if (manual?.on && !focusOn()) {
+  if (saved?.on && saved.controlledBy !== 'pomodoro' && !focusOn()) {
     S.settings = { ...S.settings, focus: { on: false } };
     renderFocus(); renderRail();
   }
