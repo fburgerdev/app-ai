@@ -41,7 +41,7 @@ import { planNow } from './plan.js';
 import { startSelfUpdate, updateStatus, checkNow, lockForUpdate, unlockUpdate, noteMerged, fakeAvailable } from './selfupdate.js';
 import * as gate from './gate.js';
 import { parseMail, closesOnSend } from './mail.js';
-import { getState, setState, reloadState, readPad, writePad, cleanAllowedHost, savedAllowedHosts, savedPlugins, watchWorkingHours, MODELS, EFFORTS, TIER_NAMES, isTier } from './state.js';
+import { getState, setState, reloadState, readPad, writePad, cleanAllowedHost, savedAllowedHosts, savedPlugins, watchTimedFocus, MODELS, EFFORTS, TIER_NAMES, isTier } from './state.js';
 import * as drafts from './drafts.js';
 import * as secrets from './secrets.js';
 import { addSecret, SecretError } from './addsecret.js';
@@ -921,7 +921,7 @@ plugins = mountPlugins(app, process.env.APP_AI_PLUGINS_DIR || path.join(ROOT, 'p
   },
 });
 const reconcilePlugins = () => { void plugins.reconcile().catch(error => log(`plugins: ${error.message}`)); };
-watchWorkingHours();
+watchTimedFocus();
 setInterval(() => { void plugins.runBackground(); }, 5 * 60_000).unref();
 datasync.onReload(() => {
   if (!topology.durable || link.maySyncPeriodically()) return plugins.reconcile();

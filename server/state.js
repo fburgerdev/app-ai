@@ -271,7 +271,7 @@ export function focusEnd(now = Date.now(), sleep = load().sleep) {
   return at.getTime();
 }
 
-// Keep the saved manual selection intact while the installed timer owns focus.
+// Keep the underlying focus intact while the installed timer owns focus.
 let pomodoroAvailable = false;
 export function setPomodoroAvailable(available) {
   if (pomodoroAvailable === available) return;
@@ -279,19 +279,26 @@ export function setPomodoroAvailable(available) {
   events.emit('state', getState());
 }
 
-function effectiveFocus(now) {
-  const { focus, plugins, workingHours } = load();
+function focusWithoutPomodoro(now) {
+  const { focus, workingHours } = load();
   if (workingHours.on) {
     const scheduled = scheduledFocus(workingHours, funFocusMembers(), now);
     if (scheduled) return scheduled;
   }
-  const timer = plugins.wellbeing?.data;
-  if (pomodoroAvailable && plugins.wellbeing?.enabled && timer?.focusMode === 'pomodoro' &&
-      timer.phase === 'work' && timer.until > now && timer.cause?.name) {
+  return focus.on && focus.until && focus.until <= now ? { ...DEFAULTS.focus } : focus;
+}
+
+function effectiveFocus(now) {
+  const wellbeing = load().plugins.wellbeing;
+  const timer = wellbeing?.data;
+  const underlying = focusWithoutPomodoro(now);
+  if (pomodoroAvailable && wellbeing?.enabled &&
+      timer?.phase === 'work' && timer.until > now && timer.cause?.name &&
+      (underlying.scope === 'working-hours' || timer.focusMode === 'pomodoro')) {
     return { controlledBy: 'pomodoro', on: true, until: timer.until, scope: 'project',
       project: timer.cause.name, members: timer.cause.members };
   }
-  return focus.on && focus.until && focus.until <= now ? { ...DEFAULTS.focus } : focus;
+  return underlying;
 }
 
 export function inFocus(now = Date.now()) {
@@ -306,7 +313,7 @@ export function getState() {
   s.automaticProvider = (s.followChat && s.lastChatProvider) || s.background;
   const now = Date.now();
   s.focus = effectiveFocus(now);
-  if (s.focus.controlledBy === 'pomodoro') s.focus.manual = load().focus;
+  if (s.focus.controlledBy === 'pomodoro') s.focus.fallback = focusWithoutPomodoro(s.focus.until);
   // Derived, never saved: every tier with his own buttons, and what quick select shows.
   s.tiers = allTiers(s.quick);
   s.quickNames = quickNames(s.quick);
@@ -324,9 +331,9 @@ export function focusNow(now = Date.now()) {
   return focus.on ? focus : null;
 }
 
-// Refresh connected inboxes and the queue when the scheduled period or its membership changes.
-export function watchWorkingHours() {
-  const keyOf = (focus) => focus?.scope === 'working-hours' ? JSON.stringify(focus) : '';
+// Refresh connected inboxes and the queue when the schedule changes or a Pomodoro expires.
+export function watchTimedFocus() {
+  const keyOf = (focus) => focus?.scope === 'working-hours' || focus?.controlledBy === 'pomodoro' ? JSON.stringify(focus) : '';
   let sent = keyOf(focusNow());
   events.on('state', ({ focus }) => { sent = keyOf(focus); });
   setInterval(() => {
