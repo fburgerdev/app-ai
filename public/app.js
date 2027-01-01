@@ -258,8 +258,8 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 
-// Lists folded to one line that unfold under the pointer (events coming, waiting for later,
-// paused projects). With plain CSS :hover they snapped shut on the slightest move past an
+// Lists folded to one line that unfold under the pointer (waiting for later).
+// With plain CSS :hover they snapped shut on the slightest move past an
 // edge, the jump in height put the pointer back on them, and they flickered. Now they open
 // after a short dwell and close only once the pointer has stayed away for a moment, and the
 // open state outlives the re-renders of the rail and the outline.
@@ -953,14 +953,16 @@ function pathOf(project) {
 // ---------- the outline: every project and area, most recently dealt with first ----------
 //
 // It shows projects, not threads (and below them people and Someday items). A dot marks a project that has open threads; paused
-// projects and areas without a project are grey and at the bottom. Click one to see its
-// threads and what can be done there. Drop a thread on one to file it.
+// projects and areas without a project are grey. Click a row to read its note.
+// Drop a thread on one to file it.
 
-function outlineRow({ name, sub, project, about, touched, open, grey, isArea, hereName, rank }) {
-  return h('div', { class: `out${grey ? ' is-grey' : ''}${hereName === project ? ' is-here' : ''}`, dataset: { drop: 'folder', project, brainRow: `folder:${project}` } },
+function outlineRow({ name, sub, project, about, touched, open, grey, paused, isArea, hereName, rank }) {
+  const dataset = { drop: 'folder', project, brainRow: `folder:${project}` };
+  if (paused) dataset.part = 'tree-paused';
+  return h('div', { class: `out${grey ? ' is-grey' : ''}${hereName === project ? ' is-here' : ''}`, dataset },
     h('button', {
       class: 'out-row', type: 'button',
-      title: `${name}${about ? `\n${about}` : ''}${open ? `\n${open} open ${open === 1 ? 'thread' : 'threads'}` : ''}\nClick to read its note`,
+      title: `${name}${paused ? '\nPaused' : ''}${about ? `\n${about}` : ''}${open ? `\n${open} open ${open === 1 ? 'thread' : 'threads'}` : ''}\nClick to read its note`,
       onclick: () => openPanel({ kind: 'note', link: project }),
     },
     // A ranked area carries its place in 30,000 ft as a quiet marker in front.
@@ -1010,16 +1012,19 @@ function treeNodes() {
   const openIn = (name) => threadsIn(name).filter((x) => x.state !== 'done').length;
   const dealt = (name, vault) => Math.max(vault || 0, ...threadsIn(name).map((x) => x.lastUserTs || 0));
   const byRecent = (a, b) => b.touched - a.touched || a.name.localeCompare(b.name);
-  const projects = t.groups.flatMap((g) => g.projects.map((p) => ({ name: p.name, project: p.name, about: p.about, paused: p.paused, touched: dealt(p.name, p.touched), open: openIn(p.name) })));
-  const active = projects.filter((p) => !p.paused).sort(byRecent);
-  const paused = projects.filter((p) => p.paused).sort(byRecent);
+  const projects = t.groups.flatMap((g) => g.projects.map((p) => ({
+    name: p.name, project: p.name, area: g.isArea ? g.name : '', about: p.about,
+    paused: p.paused, touched: dealt(p.name, p.touched), open: openIn(p.name),
+  }))).sort(byRecent);
+  const pausedCount = projects.filter((p) => p.paused).length;
+  const visibleProjects = partHidden('tree-paused') && !arranging ? projects.filter((p) => !p.paused) : projects;
   const areas = t.groups.filter((g) => g.isArea).map((g) => ({
     name: g.name, project: g.name, isArea: true, about: g.projects.length ? g.projects.map((p) => p.name).join(', ') : 'No project right now',
-    empty: !g.projects.length, open: openIn(g.name),
+    open: openIn(g.name),
     touched: Math.max(dealt(g.name, g.touched), ...g.projects.map((p) => dealt(p.name, p.touched))),
   }));
   const row = (x, grey) => outlineRow({ ...x, grey, hereName });
-  const actionsByFolder = new Map([...active, ...areas, ...(partHidden('tree-paused') && !arranging ? [] : paused)].map((x) => [x.name, []]));
+  const actionsByFolder = new Map([...visibleProjects, ...areas].map((x) => [x.name, []]));
   const unassignedActions = [];
   for (const action of S.next?.actions || []) {
     (actionsByFolder.get(action.project) || unassignedActions).push(action);
@@ -1029,32 +1034,28 @@ function treeNodes() {
     return actions?.length ? h('div', { class: 'out-list is-nested-actions', dataset: { part: 'tree-next' } },
       ...actions.map((a) => nextActionRow(a, true))) : null;
   };
-  const projectRow = (p, grey = false) => [row(p, grey), actionsUnder(p.name)];
+  const projectRow = (p) => [row(p, p.paused), actionsUnder(p.name)];
   const each = 'One thread each, for those without an open thread';
   // Areas: the ranked ones in the order of 30,000 ft (Core/Horizons), each with its
   // number; then a quiet divider; then the ones left out of the ranking, alphabetically
   // and looking the same, since they are outside the ranking, not below it.
   const rankOf = new Map(t.groups.filter((g) => g.isArea && g.rank).map((g) => [g.name, g]));
-  // An area with no active project under it is grey: a caption with nothing below.
+  // An area with no visible project under it is grey.
   const areaRow = (a, bare) => {
     const r = rankOf.get(a.name);
     return row({ ...a, rank: r?.rank || 0, about: `${r ? `${r.rank}. ${r.goal || 'no goal line yet'}\n` : 'Not in the ranking of 30,000 ft Goals.\n'}${a.about}` }, bare);
   };
   const rankedAreas = areas.filter((a) => rankOf.has(a.name)).sort((a, b) => rankOf.get(a.name).rank - rankOf.get(b.name).rank);
   const unrankedAreas = areas.filter((a) => !rankOf.has(a.name)).sort((a, b) => a.name.localeCompare(b.name));
-  // Projects hang under their area: the area is a quiet caption row (its rank in front),
-  // its active projects on a rail below it, most recently dealt with first. Areas come in
-  // the order of 30,000 ft, so the projects of the highest area are on top. An area
-  // without an active project is just its row.
-  const areaOf = new Map(t.groups.flatMap((g) => g.projects.map((p) => [p.name, g.isArea ? g.name : ''])));
+  // Active and paused projects share the same rail below their area.
   const group = (a) => {
-    const mine = active.filter((p) => areaOf.get(p.name) === a.name);
+    const mine = visibleProjects.filter((p) => p.area === a.name);
     return h('div', { class: `area-group${mine.length ? '' : ' is-bare'}` },
       h('div', { class: 'out-list is-flat is-area' }, areaRow(a, !mine.length)),
       actionsUnder(a.name),
-      mine.length ? h('div', { class: 'out-list' }, ...mine.map((p) => projectRow(p))) : null);
+      mine.length ? h('div', { class: 'out-list' }, ...mine.map(projectRow)) : null);
   };
-  const loose = active.filter((p) => !areaOf.get(p.name));
+  const loose = visibleProjects.filter((p) => !p.area);
   const causes = t.causes || [];
   const assignedAreas = new Set(causes.flatMap((cause) => cause.areas));
   const areasInOrder = [...rankedAreas, ...unrankedAreas];
@@ -1075,19 +1076,15 @@ function treeNodes() {
     ...unrankedOutside.map(group),
     loose.length ? h('div', { class: 'area-group' },
       h('div', { class: 'area-none' }, 'No area'),
-      h('div', { class: 'out-list' }, ...loose.map((p) => projectRow(p)))) : null,
+      h('div', { class: 'out-list' }, ...loose.map(projectRow))) : null,
     !projects.length && !areas.length && !causes.length ? h('p', { class: 'tree-note' }, 'No projects in the vault.') : null,
-    // Paused means he is waiting on something, so they are folded away and unfold on hover.
-    paused.length ? hoverFold(h('div', { class: 'out-folded', dataset: { part: 'tree-paused', brainRow: 'paused' } },
-      h('div', { class: 'out-folded-head' }, `${paused.length} paused`),
-      h('div', { class: 'out-list out-folded-list' }, ...paused.map((p) => projectRow({ ...p, sub: areaOf.get(p.name) || '' }, true)))), 'paused') : null,
     // Starting many threads at once, and where the order of the areas comes from: at the
     // foot, out of the way of the list itself.
     h('div', { class: 'tree-foot' },
       h('div', { class: 'tree-bulk', dataset: { part: 'tree-bulk' } },
         h('span', { class: 'tree-foot-label', title: each }, 'Start a thread on every'),
-        bulkButton('active', 'active', active.length, `Start a check-in thread on every active project. ${each}.`),
-        bulkButton('paused', 'paused', paused.length, `Start a thread on every paused project: has what it waits for happened? ${each}.`),
+        bulkButton('active', 'active', projects.length - pausedCount, `Start a check-in thread on every active project. ${each}.`),
+        bulkButton('paused', 'paused', pausedCount, `Start a thread on every paused project: has what it waits for happened? ${each}.`),
         bulkButton('areas', 'area', areas.length, `Start a thread per area about which new project to start there. ${each}.`)),
       h('button', { class: 'tree-sub', type: 'button', title: 'The order of the areas and each area\'s one- to two-year line come from this file. Click to read it.', onclick: () => openPanel({ kind: 'note', link: '30,000 ft Goals' }) },
         rankedAreas.length ? 'Areas in the order of 30,000 ft Goals' : 'No order in 30,000 ft Goals yet')),
@@ -1209,8 +1206,6 @@ function brainScrollPosition(pane) {
     const paneTop = pane.getBoundingClientRect().top;
     const paneBottom = paneTop + pane.clientHeight;
     for (const row of pane.querySelectorAll('[data-brain-row]')) {
-      // The Paused list has its own scroller. Use its outer row as the anchor.
-      if (row.closest('.out-folded-list')) continue;
       const rect = row.getBoundingClientRect();
       if (!rect.height || rect.bottom <= paneTop) continue;
       if (rect.top >= paneBottom) break;
@@ -1225,7 +1220,7 @@ function restoreBrainScroll(pane, { top, anchors }) {
     const rows = new Map([...pane.querySelectorAll('[data-brain-row]')].map((row) => [brainRowKey(row), row]));
     for (const { key, offset } of anchors) {
       const row = rows.get(key);
-      if (!row || row.closest('.out-folded-list')) continue;
+      if (!row) continue;
       const rect = row.getBoundingClientRect();
       if (!rect.height) continue;
       pane.scrollTop += rect.top - pane.getBoundingClientRect().top - offset;
