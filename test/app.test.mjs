@@ -68,6 +68,12 @@ fs.writeFileSync(path.join(seed, 'Core', 'Areas', 'Campaign.md'), '# Campaign\n\
 fs.writeFileSync(path.join(seed, 'Core', 'Projects', 'Motion.md'), '# Motion\n\nThe project note.\n');
 fs.writeFileSync(path.join(seed, 'Core', 'Projects', 'Grant.md'), '# Grant\n\nStatus: paused\nDeadline: —\n\nWaiting for the office.\n');
 fs.writeFileSync(path.join(seed, 'Core', 'Projects', 'Projects Index.md'), '# Projects Index\n\n## [[Campaign]]\n\n- [[Motion]] — a motion\n\n## No area\n\n- [[Grant]] — a grant\n');
+const resolutions = path.join('Core', 'Resolutions 2027.md');
+fs.writeFileSync(path.join(seed, resolutions), [
+  '# Resolutions 2027', '', '## Inbox commitments', '',
+  '- Practise the piano today — Test attribution.', '- Take two walks this week',
+  '- [x] A completed task', '', '## State', '', '- A private note outside the reminder section.', '',
+].join('\n'));
 git(seed, 'checkout', '-B', 'main');
 git(seed, 'add', '-A');
 git(seed, 'commit', '-m', 'seed');
@@ -112,6 +118,18 @@ test('the app starts on Auto, with the five tiers', async () => {
   assert.equal((await call('PUT', '/api/settings', { askDefault: 'enormous' })).data.askDefault, 'low', 'unknown values are ignored');
   assert.equal((await state()).settings.askDefault, 'low', 'saved');
   await call('PUT', '/api/settings', { tier: 'auto', askDefault: 'default' });
+});
+
+test('only inbox commitments are displayed and they follow vault refreshes', async () => {
+  const expected = { note: 'Core/Resolutions 2027.md', items: ['Practise the piano today', 'Take two walks this week'] };
+  assert.deepEqual((await state()).brain.commitments, expected);
+
+  fs.writeFileSync(path.join(seed, resolutions), '# Resolutions 2027\n\n## State\n\n- A different private note.\n');
+  git(seed, 'add', resolutions);
+  git(seed, 'commit', '-m', 'Remove inbox reminders');
+  git(seed, 'push', 'origin', 'main');
+  assert.equal((await call('POST', '/api/brain/refresh', {})).data.commitments, null);
+  assert.equal((await state()).brain.commitments, null);
 });
 
 test('his own quick select buttons: each on its model and effort, the five back when he removes them', async () => {

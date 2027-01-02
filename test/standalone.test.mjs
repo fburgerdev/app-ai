@@ -27,6 +27,7 @@ test('a fresh app can run, store, and reopen a thread with both repos unset', as
   const state = await until(() => call('/api/state'), 'fresh inbox');
   assert.equal(state.config.vaultEnabled, false);
   assert.equal(state.brain.brain.enabled, false);
+  assert.equal(state.brain.commitments, null);
   assert.equal(state.connections.data.enabled, false);
 
   // An old vault directory may still exist after the setting is cleared. Its

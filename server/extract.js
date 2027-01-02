@@ -47,6 +47,7 @@ import { exportThreads } from './threadexport.js';
 import { exportWorkFiles } from './workfiles.js';
 import { overLimit } from './notelimits.js';
 import { refreshSecrets } from './secrets.js';
+import { inboxCommitments } from './commitments.js';
 import * as gate from './gate.js';
 import { block, dateDMY, dateTimeDMY, messageText, renderPrompt, safeFileName, todayLine } from './util.js';
 
@@ -173,6 +174,7 @@ export function extractionStatus() {
     held: state.brainHeld || null, // cut off by the usage limit; runs again by itself at held.until
     last: lastRuns(1)[0] || null,
     brain: brain.brainStatus(),
+    commitments: inboxCommitments(),
   };
 }
 

@@ -11,6 +11,7 @@ import { tailscaleSetupBlock } from '/tailscale-setup.js';
 const $ = (id) => document.getElementById(id);
 const els = {
   app: $('app'), lists: $('rail-lists'), paneQueue: $('pane-queue'), paneFolders: $('pane-folders'), brain: $('brain'), head: $('thread-head'),
+  queueItems: $('queue-items'), commitments: $('inbox-commitments'), commitmentsNote: $('commitments-note'), commitmentsItems: $('commitments-items'),
   scroller: $('scroller'), messages: $('messages'), composer: $('composer'), input: $('input'),
   send: $('send'), spin: $('spin'), sendDone: $('send-done'), agree: $('agree'), picks: $('picks'), defer: $('defer'), attach: $('attach'), fileInput: $('file-input'), attached: $('attached'), panel: $('panel'), quote: $('quote-btn'), toast: $('toast'),
   tier: $('tier'), tabQueue: $('tab-queue'), tabProjects: $('tab-projects'),
@@ -529,6 +530,17 @@ function stackStrip(lead, here = '') {
 }
 
 // ---------- the inbox ----------
+
+function renderCommitments() {
+  const reminders = S.brain?.commitments;
+  els.commitments.hidden = !reminders?.items.length;
+  els.commitmentsItems.replaceChildren(...(reminders?.items || []).map(text => h('li', {}, text)));
+}
+
+els.commitmentsNote.addEventListener('click', () => {
+  const link = S.brain?.commitments?.note;
+  if (link) openPanel({ kind: 'note', link });
+});
 
 function railItem(t) {
   let sub = '';
@@ -1317,7 +1329,7 @@ function renderRail() {
   if (drag?.active) { drag.stale = true; return; }
   if (railPress && Date.now() - railPress < 1200) { railStale = true; setTimeout(() => { if (railStale) { railStale = false; renderRail(); } }, 1300); return; }
   const before = new Map([...els.paneQueue.querySelectorAll('.item')].map((el) => [el.dataset.id, el.getBoundingClientRect().top]));
-  els.paneQueue.replaceChildren(...queueLists());
+  els.queueItems.replaceChildren(...queueLists());
   renderFolders();
   markTabs();
   if (!reducedMotion.matches && before.size) {
@@ -1650,7 +1662,9 @@ function setBrain(status) {
   const vault = status.brain;
   const changed = vault && (S.config.vaultEnabled !== vault.enabled || S.config.vaultWritable !== vault.writable || S.config.brainRepo !== vault.repo);
   const notesChanged = JSON.stringify(S.brain?.brain?.notes) !== JSON.stringify(vault?.notes);
+  const commitmentsChanged = JSON.stringify(S.brain?.commitments) !== JSON.stringify(status.commitments);
   S.brain = status;
+  if (commitmentsChanged) renderCommitments();
   if (changed || outlineChanged) {
     Object.assign(S.config, { vaultEnabled: vault.enabled, vaultWritable: vault.writable, brainRepo: vault.repo });
     S.projects = null;
@@ -5880,6 +5894,7 @@ async function load() {
   S.queue = state.queue;
   S.cards = state.cards;
   S.brain = state.brain;
+  renderCommitments();
   renderSettings();
   if (els.settings.open) openSettings();
   renderFocus();
