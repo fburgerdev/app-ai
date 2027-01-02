@@ -356,6 +356,29 @@ body.is-dragging .group-drop { display: block; }
 }
 .rail-pane[hidden] { display: none; }
 
+.inbox-commitments {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 5px 8px 8px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid var(--line);
+  background: var(--rail);
+}
+.commitments-note { font-size: 12px; }
+.inbox-commitments ul {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  margin: 3px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

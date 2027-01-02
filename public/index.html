@@ -68,7 +68,13 @@
           </div>
         </div>
         <div id="rail-lists" class="rail-lists">
-          <div id="pane-queue" class="rail-pane" role="tabpanel" aria-label="Inbox"></div>
+          <div id="pane-queue" class="rail-pane" role="tabpanel" aria-label="Inbox">
+            <section id="inbox-commitments" class="inbox-commitments" aria-label="Commitments" hidden>
+              <button id="commitments-note" class="link commitments-note" type="button" title="Open the source note">Commitments</button>
+              <ul id="commitments-items"></ul>
+            </section>
+            <div id="queue-items"></div>
+          </div>
           <div id="pane-folders" class="rail-pane" role="tabpanel" aria-label="Brain" hidden></div>
         </div>
         <div id="brain" class="brain"></div>
